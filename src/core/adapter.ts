@@ -234,15 +234,12 @@ export interface AgentAdapter {
 	forker?: ConversationForker;
 	/** The most characters of text a tool result may carry to the agent; more is cut with a note on how to read the rest. Absent passes results whole. */
 	maxToolResultChars?: number;
+	/** How the agent receives client tools for a new session; absent lists each tool directly. */
+	toolPresentation?(settings: AgentSettings): 'catalog' | undefined;
 	/** Whether the session that reads the model list must declare the tool bridge (the agent's own config names it). */
 	declaresBridgeOnModelLookup?: boolean;
 	/** Whether the agent's own tools must be turned off for this session (the chat's tools are used instead). */
 	disableBuiltInTools?(settings: AgentSettings): boolean;
-	/**
-	 * Whether the chat's tools are listed to the agent behind two tools, one that describes them and one
-	 * that runs them, instead of one by one: for an agent that silently leaves tools out of a large list.
-	 */
-	defersTools?(settings: AgentSettings): boolean;
 	/** Turns an error from the agent into the error the caller should see; `undefined` keeps the original. */
 	mapError?(error: unknown): Error | undefined;
 	/** Gets the whole child environment (process env plus `launch().env`) and returns the one to spawn with; may also remove variables. */

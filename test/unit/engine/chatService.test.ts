@@ -129,14 +129,14 @@ describe('ChatService', () => {
 		expect(created).toHaveBeenCalledTimes(1);
 	});
 
-	it('lists the tools behind describe and call when the adapter defers them for its settings', async () => {
+	it.each(['on', 'off'])('uses the adapter tool presentation with tool search %s', async toolSearch => {
 		const registerSession = vi.fn((..._args: unknown[]) => Promise.resolve({ url: 'http://127.0.0.1:1/mcp', token: 'token' }));
-		const defersTools = vi.fn((settings: Record<string, unknown>) => settings.toolSearch !== 'off');
+		const toolPresentation = vi.fn((settings: Record<string, unknown>) => settings.toolSearch === 'off' ? undefined : 'catalog' as const);
 		const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-engine-'));
 		const chat = service('normal', {
-			adapter: { ...adapter, defersTools },
+			adapter: { ...adapter, toolPresentation },
 			bridge: { registerSession, updateTools: () => undefined, unregisterSession: () => undefined },
-			resolveLaunch: () => Promise.resolve({ entryPath: MOCK_AGENT, installDir: '', storageDir, workspaceFolder: process.cwd(), settings: { toolSearch: 'on' } }),
+			resolveLaunch: () => Promise.resolve({ entryPath: MOCK_AGENT, installDir: '', storageDir, workspaceFolder: process.cwd(), settings: { toolSearch } }),
 		});
 		// After the service's own clean-up, which stops the agent that runs in the folder.
 		cleanups.push(async () => {
@@ -149,8 +149,8 @@ describe('ChatService', () => {
 
 		await chat.respond(request('chat-deferred'), () => undefined, new AbortController().signal);
 
-		expect(defersTools).toHaveBeenCalledWith({ toolSearch: 'on' });
-		expect(registerSession.mock.calls[0][2]).toMatchObject({ deferTools: true });
+		expect(toolPresentation).toHaveBeenCalledWith({ toolSearch });
+		expect(registerSession.mock.calls[0][2]).toMatchObject({ toolPresentation: toolSearch === 'off' ? undefined : 'catalog' });
 	});
 
 	it('gives every chat its own session', async () => {

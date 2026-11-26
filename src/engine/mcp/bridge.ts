@@ -10,6 +10,7 @@ import { TOOL_SERVER_NAME } from '../../core/toolServer';
 import { Emitter, type CancellationToken, type Disposable } from '../acp/emitter';
 import type { ToolDef } from '../model/chat';
 import type { Log } from '../ports/host';
+import { CATALOG_TOOLS, ToolCatalog, ToolCatalogError } from './toolCatalog';
 
 /** Where an ACP session reaches its own tool set. */
 export interface McpServerEndpoint {
@@ -59,26 +60,14 @@ interface McpSession {
 	readonly execute: McpToolExecutor;
 	/** The most characters of text a result may carry to the agent; absent passes results whole. */
 	readonly maxResultChars?: number;
-	/** Whether the tools are listed behind {@link DESCRIBE_TOOLS} and {@link CALL_TOOL} instead of one by one. */
-	readonly deferTools: boolean;
+	readonly catalog?: ToolCatalog;
 }
 
 /** What an agent session needs from the bridge besides its tools. */
 export interface McpSessionOptions {
 	readonly maxResultChars?: number;
-	/**
-	 * List the tools behind {@link DESCRIBE_TOOLS} and {@link CALL_TOOL}, for an agent that cannot
-	 * take a large tool list: one that leaves tools out once the list grows past its own budget.
-	 */
-	readonly deferTools?: boolean;
+	readonly toolPresentation?: 'catalog';
 }
-
-/** The tool a deferring session lists to read the description and input schema of its other tools. */
-export const DESCRIBE_TOOLS = 'describe_tools';
-/** The tool a deferring session lists to run its other tools. */
-export const CALL_TOOL = 'call_tool';
-/** How much of a tool's description the list in {@link DESCRIBE_TOOLS} carries. */
-const TOOL_SUMMARY_CHARS = 120;
 
 interface JsonRpcMessage {
 	readonly jsonrpc?: string;
@@ -169,7 +158,7 @@ export class McpBridge implements Disposable {
 		await this.ensureStarted();
 
 		const token = crypto.randomUUID();
-		this.sessions.set(token, { tools, listed: new Map(tools.map(tool => [tool.name, tool])), execute, maxResultChars: options.maxResultChars, deferTools: options.deferTools ?? false });
+		this.sessions.set(token, { tools, listed: new Map(tools.map(tool => [tool.name, tool])), execute, maxResultChars: options.maxResultChars, catalog: options.toolPresentation === 'catalog' ? new ToolCatalog(this.log, options.maxResultChars) : undefined });
 
 		const address = this.server?.address() as AddressInfo | null;
 		if (!address || typeof address === 'string') {
@@ -491,14 +480,13 @@ export class McpBridge implements Disposable {
 				return {};
 
 			case 'tools/list': {
-				this.log(`Listing ${session.listed.size} tool(s) for an agent session${session.deferTools ? ` behind ${DESCRIBE_TOOLS} and ${CALL_TOOL}` : ''}`, 'debug');
-				// By name, so a request that lists the same tools in another order does not change the agent's tool block.
-				const listed = [...session.listed.values()].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
-				if (session.deferTools) {
-					return { tools: deferringTools(listed) };
-				}
+				this.log(`Listing ${session.listed.size} tool(s) for an agent session`, 'debug');
+				const tools = session.catalog
+					? session.listed.size > 0 ? CATALOG_TOOLS : []
+					: [...session.listed.values()].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 				return {
-					tools: listed.map(tool => ({
+					// By name, so a request that lists the same tools in another order does not change the agent's tool block.
+					tools: tools.map(tool => ({
 						name: tool.name,
 						description: tool.description,
 						inputSchema: tool.inputSchema ?? { type: 'object', properties: {} },
@@ -509,16 +497,6 @@ export class McpBridge implements Disposable {
 			}
 
 			case 'tools/call':
-				if (session.deferTools) {
-					const request = (message.params ?? {}) as { name?: unknown; arguments?: unknown };
-					const args = (request.arguments ?? {}) as { names?: unknown; name?: unknown; arguments?: unknown };
-					if (request.name === DESCRIBE_TOOLS) {
-						return describeTools(args.names, session);
-					}
-					if (request.name === CALL_TOOL) {
-						return this.callTool({ name: args.name, arguments: args.arguments }, session, response);
-					}
-				}
 				return this.callTool(message.params, session, response);
 
 			default:
@@ -541,12 +519,37 @@ export class McpBridge implements Disposable {
 
 	private async callTool(params: unknown, session: McpSession, response: http.ServerResponse): Promise<unknown> {
 		const request = (params ?? {}) as { name?: unknown; arguments?: unknown };
-		const name = request.name;
-		if (typeof name !== 'string' || name.length === 0) {
+		const requestedName = request.name;
+		if (typeof requestedName !== 'string' || requestedName.length === 0) {
 			throw new McpError("tools/call requires a tool name", -32602);
 		}
+		let name = requestedName;
 		// Arguments can quote commands and file contents, so they are debug-level.
 		this.log(`tools/call ${name} arguments: ${stringify(request.arguments ?? {})}`, 'debug');
+		let input: unknown = request.arguments === undefined ? {} : request.arguments;
+		if (session.catalog) {
+			if (name !== 'tool_catalog' && name !== 'call_tool') {
+				throw new McpError('Use tool_catalog to read tool definitions and call_tool to execute them.', -32602);
+			}
+			try {
+				if (name === 'tool_catalog') {
+					return { content: [{ type: 'text', text: session.catalog.query(session.tools, input) }] };
+				}
+				const call = session.catalog.call(session.tools, input);
+				name = call.name;
+				input = call.input;
+				this.log(`Catalog call forwarded as ${name}`, 'debug');
+			} catch (error) {
+				if (!(error instanceof ToolCatalogError)) {
+					throw error;
+				}
+				this.log(error.message, 'warn');
+				const limit = Math.max(0, Math.min(session.maxResultChars ?? 3_000, 3_000));
+				return { content: [{ type: 'text', text: error.message.slice(0, limit) }], isError: true };
+			}
+		} else {
+			input ??= {};
+		}
 
 		if (!session.tools.some(tool => tool.name === name)) {
 			return { content: [{ type: 'text', text: `Tool ${name} is not available in this session.` }], isError: true };
@@ -564,7 +567,7 @@ export class McpBridge implements Disposable {
 			// The caller of the language model request owns tool execution: it can
 			// run tools this extension cannot see, such as the ones of a Copilot
 			// agent session.
-			const forwarded = await session.execute(name, request.arguments ?? {}, cancellation.token);
+			const forwarded = await session.execute(name, input, cancellation.token);
 			if (forwarded) {
 				this.log(`Returned tool ${name} to the caller of the request`, 'debug');
 				const content = toMcpContent(forwarded.content);
@@ -588,66 +591,6 @@ export class McpBridge implements Disposable {
 			cancellation.dispose();
 		}
 	}
-}
-
-/** The first sentence or line of a tool's description, short enough to list every tool in one description. */
-function summaryOf(description: string): string {
-	const first = description.split(/\n|(?<=\.)\s/)[0].trim();
-	return first.length > TOOL_SUMMARY_CHARS ? `${first.slice(0, TOOL_SUMMARY_CHARS - 1)}…` : first;
-}
-
-/** The two tools a deferring session lists in place of its own, given those sorted by name. */
-function deferringTools(listed: readonly ToolDef[]): object[] {
-	const index = listed.map(tool => `- ${tool.name}: ${summaryOf(tool.description)}`).join('\n');
-	return [
-		{
-			name: CALL_TOOL,
-			description: `Runs one of the tools listed by ${DESCRIBE_TOOLS}. Pass its name and arguments that match the input schema ${DESCRIBE_TOOLS} returned for it.`,
-			inputSchema: {
-				type: 'object',
-				properties: {
-					name: { type: 'string', description: 'The name of the tool to run.' },
-					arguments: { type: 'object', description: 'The arguments of the tool, as its input schema describes them.' },
-				},
-				required: ['name', 'arguments'],
-			},
-		},
-		{
-			name: DESCRIBE_TOOLS,
-			description: `Returns the full description and input schema of tools of this server, which are run with ${CALL_TOOL}. Describe a tool before its first use, and ask only for the tools you need. The tools are:\n${index}`,
-			inputSchema: {
-				type: 'object',
-				properties: {
-					names: { type: 'array', items: { type: 'string' }, description: 'The names of the tools to describe.' },
-				},
-				required: ['names'],
-			},
-		},
-	];
-}
-
-/**
- * The description and input schema of each named tool. A schema is never cut, since one cut short
- * would be worse than none: the first tool is described whole, and a later one that would take the
- * answer past the session's result limit is left to a call of its own.
- */
-function describeTools(names: unknown, session: McpSession): object {
-	const requested = Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
-	let used = 0;
-	const described = requested.map(name => {
-		const tool = session.tools.find(candidate => candidate.name === name);
-		if (!tool) {
-			return { name, error: 'No tool of this name is available.' };
-		}
-		const entry = { name, description: tool.description, inputSchema: tool.inputSchema ?? { type: 'object', properties: {} } };
-		const size = JSON.stringify(entry).length;
-		if (used > 0 && session.maxResultChars !== undefined && used + size > session.maxResultChars) {
-			return { name, note: 'Not described here, to keep this answer short. Describe it in a call of its own.' };
-		}
-		used += size;
-		return entry;
-	});
-	return { content: [{ type: 'text', text: JSON.stringify(described) }] };
 }
 
 function isLoopbackHost(host: string | undefined): boolean {

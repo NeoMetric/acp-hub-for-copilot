@@ -282,14 +282,14 @@ describe('google hooks', () => {
 		expect(googleAdapter.disableBuiltInTools?.({ useAgentBuiltInTools: true })).toBe(false);
 	});
 
-	it('lists the hub tools behind describe and call unless tool search is off', () => {
+	it('uses the paged catalog unless tool search is off', () => {
 		const toolSearch = googleAdapter.settings.find(setting => setting.key === 'toolSearch');
 
 		expect(toolSearch?.default).toBe('on');
 		expect(toolSearch?.options).toEqual(['on', 'off']);
-		expect(googleAdapter.defersTools?.({})).toBe(true);
-		expect(googleAdapter.defersTools?.({ toolSearch: 'on' })).toBe(true);
-		expect(googleAdapter.defersTools?.({ toolSearch: 'off' })).toBe(false);
+		expect(googleAdapter.toolPresentation?.({})).toBe('catalog');
+		expect(googleAdapter.toolPresentation?.({ toolSearch: 'on' })).toBe('catalog');
+		expect(googleAdapter.toolPresentation?.({ toolSearch: 'off' })).toBeUndefined();
 	});
 
 	it('turns built-in tools off in favour of the hub tools', () => {
