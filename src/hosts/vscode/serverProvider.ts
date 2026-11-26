@@ -37,6 +37,14 @@ export interface ServerProviderDeps {
 	};
 	/** Whether the sidebar's state lets the picker offer this agent; `false` offers nothing, `undefined` (state not known yet) keeps the saved list. */
 	readonly isOffered?: () => boolean | undefined;
+	/** Builds the body of a chat request in place of the agent one; the instruction files are then not looked up. */
+	readonly body?: (
+		model: vscode.LanguageModelChatInformation,
+		agentId: string,
+		messages: readonly vscode.LanguageModelChatRequestMessage[],
+		options: vscode.ProvideLanguageModelChatResponseOptions,
+		windowFolder: string,
+	) => unknown;
 }
 
 /**
@@ -105,12 +113,16 @@ export class ServerProvider implements vscode.LanguageModelChatProvider<vscode.L
 			const reached = performance.now();
 			// Pointers to instruction files are a help; a chat still starts without them.
 			let files: readonly CustomFile[] = [];
-			try {
-				files = await this.deps.prompt.files(workspaceFoldersOf(messages));
-			} catch (error) {
-				this.deps.log(`Could not look for instruction files: ${messageOf(error)}`, 'warn');
+			if (!this.deps.body) {
+				try {
+					files = await this.deps.prompt.files(workspaceFoldersOf(messages));
+				} catch (error) {
+					this.deps.log(`Could not look for instruction files: ${messageOf(error)}`, 'warn');
+				}
 			}
-			const body = bodyOf(model, this.deps.agentId, messages, options, this.deps.windowFolder(), { replace: this.deps.prompt.replace(this.deps.agentId), files });
+			const body = this.deps.body
+				? this.deps.body(model, this.deps.agentId, messages, options, this.deps.windowFolder())
+				: bodyOf(model, this.deps.agentId, messages, options, this.deps.windowFolder(), { replace: this.deps.prompt.replace(this.deps.agentId), files });
 			const built = performance.now();
 			this.deps.log(`Reaching the server took ${Math.round(reached - asked)} ms and building the request ${Math.round(built - reached)} ms.`, 'debug');
 			let first = true;

@@ -23,10 +23,11 @@ import { syncModels } from './hosts/vscode/syncModels';
 import { PromptFiles } from './hosts/vscode/promptFiles';
 import { replaceSystemPromptOf } from './hosts/vscode/promptSections';
 import { ServerLink } from './hosts/vscode/serverLink';
-import { ServerProvider } from './hosts/vscode/serverProvider';
+import { providerBodyOf } from './hosts/vscode/requestMapping';
+import { ServerProvider, type ServerProviderDeps } from './hosts/vscode/serverProvider';
 import { warmAgents } from './hosts/vscode/warmAgents';
 import { accountVendor, readAccounts } from './core/accounts';
-import { changedAgents, offeredIn } from './sidebar/agentChanges';
+import { changedAgents, offeredIn, providerOffered } from './sidebar/agentChanges';
 import { SidebarHost } from './sidebar/host';
 import { SidebarRelay } from './sidebar/relay';
 import type { ControlState } from './ui/messages';
@@ -136,7 +137,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	// The last state the sidebar drew; a provider offers nothing for an entry that state switched off or dropped.
 	let drawn: ControlState | undefined;
 
-	const registerProvider = (agentId: string, vendor: string): void => {
+	const registerProvider = (agentId: string, vendor: string, body?: ServerProviderDeps['body']): void => {
 		const provider = new ServerProvider({
 			agentId,
 			vendor,
@@ -148,6 +149,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			windowFolder: () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? agentsDir,
 			prompt: { replace: id => replaceSystemPromptOf(config, id), files: folders => promptFiles.get(folders) },
 			isOffered: () => drawn ? offeredIn(drawn, agentId) : undefined,
+			...(body ? { body } : {}),
 		});
 		let registration: vscode.Disposable;
 		try {
@@ -187,6 +189,20 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	}
 
+	// A key-based provider is a group of its own too, offered while it is on and has a key.
+	const providerVendors = new Map<string, { vendor: string; displayName: string }>();
+	const registerKeyProvider = (id: string, vendor: string, displayName: string): void => {
+		providerVendors.set(id, { vendor, displayName });
+		if (providers.has(id)) {
+			return;
+		}
+		try {
+			registerProvider(id, vendor, providerBodyOf);
+		} catch (error) {
+			log(`Could not register the model provider ${id}: ${messageOf(error)}`, 'warn');
+		}
+	};
+
 	// The manifest names the picker groups, so an installed extension lists one per account; a development host never writes its own source.
 	const manifestFile = path.join(extensionDir, 'package.json');
 	const baseVendors = new Set(REGISTRY.agents.map(agent => vendorOf(agent.id)));
@@ -195,7 +211,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			return;
 		}
 		try {
-			const changed = syncAccountVendors({ packageJson: manifestFile, vendors: [...accountVendors.values()], baseVendors });
+			const changed = syncAccountVendors({ packageJson: manifestFile, vendors: [...accountVendors.values(), ...providerVendors.values()], baseVendors });
 			if (changed) {
 				void vscode.window.showInformationMessage('Reload the window to update the account groups in the model picker.', 'Reload Window').then(answer => {
 					if (answer === 'Reload Window') {
@@ -239,6 +255,12 @@ export function activate(context: vscode.ExtensionContext): void {
 		accountVendors.clear();
 		for (const entry of state.agents.filter(agent => agent.accountOf !== undefined)) {
 			registerAccount(entry.id, entry.vendor, entry.displayName);
+		}
+		providerVendors.clear();
+		for (const entry of state.providers ?? []) {
+			if (providerOffered(entry)) {
+				registerKeyProvider(entry.id, entry.vendor, entry.displayName);
+			}
 		}
 		syncManifest();
 		for (const agentId of changedAgents(drawn, state)) {
@@ -289,7 +311,7 @@ export function activate(context: vscode.ExtensionContext): void {
 					endpoint: state.endpoint,
 					agents: [
 						...REGISTRY.agents.map(agent => ({ id: agent.id, displayName: agent.displayName, vendor: vendorOf(agent.id) })),
-						...[...accountVendors].map(([id, account]) => ({ id, displayName: account.displayName, vendor: account.vendor })),
+						...[...accountVendors, ...providerVendors].map(([id, account]) => ({ id, displayName: account.displayName, vendor: account.vendor })),
 					],
 					names: new ModelNames(shared.store.state),
 					state: shared.store.state,

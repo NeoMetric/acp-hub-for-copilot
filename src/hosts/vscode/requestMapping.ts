@@ -72,7 +72,7 @@ export function bodyOf(
 		model: `${agentId}/${acpModelValue(model.id)}`,
 		stream: true,
 		stream_options: { include_usage: true },
-		messages: messages.flatMap(wireMessagesOf),
+		messages: messages.flatMap(message => wireMessagesOf(message)),
 		...(tools.length > 0 ? { tools: tools.map(toolOf) } : {}),
 		...(effort === undefined ? {} : { reasoning_effort: effort }),
 		acp: {
@@ -88,15 +88,48 @@ export function bodyOf(
 	return body;
 }
 
+/**
+ * The body for a key-based provider's model, the way a plain OpenAI endpoint
+ * gets it: the workbench's messages as they are, system prompt included, and
+ * none of the hub's own sections. `acp` carries only what the provider path reads.
+ */
+export function providerBodyOf(
+	model: vscode.LanguageModelChatInformation,
+	providerId: string,
+	messages: readonly vscode.LanguageModelChatRequestMessage[],
+	options: vscode.ProvideLanguageModelChatResponseOptions,
+	windowFolder: string,
+): unknown {
+	const effort = effortOf(options);
+	const tools = options.tools ?? [];
+	const body = {
+		model: `${providerId}/${acpModelValue(model.id)}`,
+		stream: true,
+		stream_options: { include_usage: true },
+		messages: messages.flatMap(message => wireMessagesOf(message, text => text)),
+		...(tools.length > 0 ? { tools: tools.map(toolOf) } : {}),
+		...(effort === undefined ? {} : { reasoning_effort: effort }),
+		acp: {
+			chatId: chatIdOf(messages, options),
+			sessionKey: sessionKey(messages, options),
+			cwd: resolveCwd(workspaceFoldersOf(messages), windowFolder),
+		},
+	};
+	return body;
+}
+
+/** What is done to the text of a message on its way out. */
+type TextFilter = (text: string) => string;
+
 /** One workbench message as the server reads it: one message, or a tool result beside it. */
-function wireMessagesOf(message: vscode.LanguageModelChatRequestMessage): WireMessage[] {
+function wireMessagesOf(message: vscode.LanguageModelChatRequestMessage, strip: TextFilter = stripHostSections): WireMessage[] {
 	const role = roleOf(message);
 	if (role === 'system') {
-		const content = outgoingTextOf(message);
+		const content = outgoingTextOf(message, strip);
 		return content === undefined ? [] : [{ role, content }];
 	}
 	if (role === 'assistant') {
-		const content = outgoingTextOf(message);
+		const content = outgoingTextOf(message, strip);
 		const calls = message.content.flatMap(wireCallOf);
 		if (content === undefined && calls.length === 0) {
 			return [];
@@ -115,13 +148,13 @@ function wireMessagesOf(message: vscode.LanguageModelChatRequestMessage): WireMe
 		content = [];
 	};
 	for (const part of message.content) {
-		const result = wireResultOf(part);
+		const result = wireResultOf(part, strip);
 		if (result) {
 			flush();
 			wire.push(result);
 			continue;
 		}
-		const item = wireContentOf(part);
+		const item = wireContentOf(part, strip);
 		if (item) {
 			content.push(item);
 		}
@@ -138,8 +171,8 @@ function roleOf(message: vscode.LanguageModelChatRequestMessage): 'system' | 'us
 }
 
 /** The text of a message as it is forwarded: the host's own sections belong to no agent. */
-function outgoingTextOf(message: vscode.LanguageModelChatRequestMessage): string | undefined {
-	const text = textPartsOf(message).map(stripHostSections).join('\n');
+function outgoingTextOf(message: vscode.LanguageModelChatRequestMessage, strip: TextFilter): string | undefined {
+	const text = textPartsOf(message).map(strip).join('\n');
 	return text.trim().length > 0 ? text : undefined;
 }
 
@@ -147,12 +180,12 @@ function textPartsOf(message: vscode.LanguageModelChatRequestMessage): string[] 
 	return message.content.flatMap(part => typeof part === 'string' ? [part] : part instanceof vscode.LanguageModelTextPart ? [part.value] : []);
 }
 
-function wireContentOf(part: unknown): WireContent | undefined {
+function wireContentOf(part: unknown, strip: TextFilter): WireContent | undefined {
 	const text = typeof part === 'string' ? part
 		: part instanceof vscode.LanguageModelTextPart ? part.value
 			: undefined;
 	if (text !== undefined) {
-		const stripped = stripHostSections(text);
+		const stripped = strip(text);
 		return stripped.trim().length === 0 ? undefined : { type: 'text', text: stripped };
 	}
 	if (part instanceof vscode.LanguageModelDataPart && part.mimeType.startsWith('image/')) {
@@ -168,11 +201,11 @@ function wireCallOf(part: unknown): WireToolCall[] {
 }
 
 /** A tool result as the `tool` message that answers its call. */
-function wireResultOf(part: unknown): WireMessage | undefined {
+function wireResultOf(part: unknown, strip: TextFilter): WireMessage | undefined {
 	if (!(part instanceof vscode.LanguageModelToolResultPart)) {
 		return undefined;
 	}
-	const content = (part.content as readonly unknown[]).flatMap(item => wireContentOf(item) ?? []);
+	const content = (part.content as readonly unknown[]).flatMap(item => wireContentOf(item, strip) ?? []);
 	const failed = (part as { readonly isError?: boolean }).isError === true;
 	return { role: 'tool', tool_call_id: part.callId, content: failed ? failureOf(content) : content };
 }
