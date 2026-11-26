@@ -1,0 +1,6 @@
+{
+	"providers": [
+		{ "type": "opencode-go", "idPrefix": "opencode", "displayName": "OpenCode Go", "defaultBaseUrl": "https://opencode.ai/inference/go/v1", "keyHelpUrl": "https://opencode.ai/console" },
+		{ "type": "openrouter", "idPrefix": "openrouter", "displayName": "OpenRouter", "defaultBaseUrl": "https://openrouter.ai/api/v1", "keyPrefix": "sk-or-", "keyHelpUrl": "https://openrouter.ai/keys" }
+	]
+}

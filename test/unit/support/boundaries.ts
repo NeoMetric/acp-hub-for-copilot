@@ -10,4 +10,5 @@ export const allowedAdapterCoreImports = [
 	'sessionFingerprint',
 	'protocol',
 	'processHost',
+	'provider',
 ] as const;
