@@ -189,7 +189,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	}
 
-	// A key-based provider is a group of its own too, offered while it is on and has a key.
+	// A key-based provider is a group of its own too, registered once it is on and has a key.
 	const providerVendors = new Map<string, { vendor: string; displayName: string }>();
 	const registerKeyProvider = (id: string, vendor: string, displayName: string): void => {
 		providerVendors.set(id, { vendor, displayName });
@@ -258,8 +258,11 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 		providerVendors.clear();
 		for (const entry of state.providers ?? []) {
+			// The group stays in the manifest whatever the switch says, so turning a provider off asks for no reload.
 			if (providerOffered(entry)) {
 				registerKeyProvider(entry.id, entry.vendor, entry.displayName);
+			} else {
+				providerVendors.set(entry.id, { vendor: entry.vendor, displayName: entry.displayName });
 			}
 		}
 		syncManifest();
