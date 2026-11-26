@@ -124,3 +124,17 @@ export function effortWiresOf(efforts: readonly string[]): EffortWire[] {
 export function defaultEffortOf(efforts: readonly string[]): string | undefined {
 	return efforts.includes('medium') ? 'medium' : efforts[0];
 }
+
+/** The headers with `layer` on top: a name in the layer replaces any earlier name that differs only in case. */
+export function layerHeaders(base: Record<string, string>, layer: Record<string, string>): Record<string, string> {
+	const out = { ...base };
+	for (const [name, value] of Object.entries(layer)) {
+		for (const existing of Object.keys(out)) {
+			if (existing.toLowerCase() === name.toLowerCase()) {
+				delete out[existing];
+			}
+		}
+		out[name] = value;
+	}
+	return out;
+}

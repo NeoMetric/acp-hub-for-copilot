@@ -1,4 +1,5 @@
-import { ProviderHttpError, type KeyCheck, type ProviderAdapter, type ProviderCall, type ProviderModel, type ProviderTypeEntry } from '../../core/provider';
+import { createHash } from 'node:crypto';
+import { ProviderHttpError, layerHeaders, type KeyCheck, type ProviderAdapter, type ProviderCall, type ProviderModel, type ProviderTypeEntry } from '../../core/provider';
 
 type Json = Record<string, unknown>;
 
@@ -27,7 +28,7 @@ function messageOf(body: unknown): string | undefined {
 async function getJson(call: ProviderCall, path: string, signal: AbortSignal): Promise<unknown> {
 	const response = await call.fetch(`${call.baseUrl}${path}`, {
 		method: 'GET',
-		headers: { ...call.headers, Authorization: `Bearer ${call.key}`, Accept: 'application/json' },
+		headers: layerHeaders(call.headers, { Authorization: `Bearer ${call.key}`, Accept: 'application/json' }),
 		signal,
 	});
 	let body: unknown;
@@ -87,7 +88,10 @@ export const openRouterBehaviour: Omit<ProviderAdapter, keyof ProviderTypeEntry>
 	},
 
 	requestHeaders(turn) {
-		return { 'X-Title': 'ACP Hub', 'x-session-id': turn.conversationId };
+		// OpenRouter accepts at most 256 characters; a longer id is sent as a stable digest.
+		const id = turn.conversationId;
+		const session = id.length > 256 ? `acp-${createHash('sha256').update(id).digest('hex').slice(0, 32)}` : id;
+		return { 'X-Title': 'ACP Hub', 'x-session-id': session };
 	},
 
 	prepareBody(body) {

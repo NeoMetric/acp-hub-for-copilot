@@ -153,6 +153,9 @@ export class ProviderControl {
 
 	private async removeNow(id: string): Promise<void> {
 		const { directory, catalog, secrets, writeConfig } = this.deps;
+		if (!directory.find(id)) {
+			return;
+		}
 		// The record goes first so a lookup still running finds no provider and saves nothing.
 		await this.writeRecords(directory.list().map(provider => provider.record).filter(record => record.id !== id));
 		await secrets.delete(id);
@@ -166,6 +169,9 @@ export class ProviderControl {
 
 	setEnabled(id: string, enabled: boolean): Promise<void> {
 		return this.locked(async () => {
+			if (!this.deps.directory.find(id)) {
+				return;
+			}
 			await this.deps.writeConfig(settingKey(id, 'enabled'), enabled);
 			this.changed(id);
 		});

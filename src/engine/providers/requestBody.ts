@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { layerHeaders } from '../../core/provider';
 import { validateHeader } from '../../core/providerRecords';
 
 type Json = Record<string, unknown>;
@@ -70,19 +71,14 @@ export function upstreamBodyOf(body: Record<string, unknown>, model: string): Re
 }
 
 export function upstreamHeadersOf(input: { key: string; stream: boolean; version: string; adapterHeaders: Record<string, string>; extra: Record<string, string> }): Record<string, string> {
-	const headers: Record<string, string> = {
+	const hub: Record<string, string> = {
 		Authorization: `Bearer ${input.key}`,
 		'Content-Type': 'application/json',
 		Accept: input.stream ? 'text/event-stream' : 'application/json',
 		'User-Agent': `acp-hub/${input.version}`,
-		...input.adapterHeaders,
 	};
-	for (const [name, value] of Object.entries(input.extra)) {
-		if (validateHeader(name, value) === undefined) {
-			headers[name] = value;
-		}
-	}
-	return headers;
+	const allowed = Object.fromEntries(Object.entries(input.extra).filter(([name, value]) => validateHeader(name, value) === undefined));
+	return layerHeaders(layerHeaders(hub, input.adapterHeaders), allowed);
 }
 /** The text with every occurrence of the key replaced, so a key never reaches a log or an error message. */
 export function redactKey(text: string, key: string | undefined): string {

@@ -1,5 +1,5 @@
 import type { UsageReading, UsageWindow } from '../../core/adapter';
-import { ProviderHttpError, type ProviderAdapter, type ProviderCall, type ProviderModel, type ProviderTypeEntry } from '../../core/provider';
+import { ProviderHttpError, layerHeaders, type ProviderAdapter, type ProviderCall, type ProviderModel, type ProviderTypeEntry } from '../../core/provider';
 
 type Json = Record<string, unknown>;
 
@@ -23,7 +23,7 @@ function messageOf(body: unknown): string | undefined {
 async function getJson(call: ProviderCall, path: string, signal: AbortSignal): Promise<unknown> {
 	const response = await call.fetch(`${call.baseUrl}${path}`, {
 		method: 'GET',
-		headers: { ...call.headers, Authorization: `Bearer ${call.key}`, Accept: 'application/json' },
+		headers: layerHeaders(call.headers, { Authorization: `Bearer ${call.key}`, Accept: 'application/json' }),
 		signal,
 	});
 	let body: unknown;
