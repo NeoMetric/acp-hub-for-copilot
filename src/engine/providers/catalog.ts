@@ -63,7 +63,8 @@ export class ProviderCatalog {
 			key = call.key;
 			const models = await withinTimeout(provider.adapter.listModels(call, AbortSignal.timeout(timeoutMs)), timeoutMs);
 			const entries = models.map(model => entryOf(provider, model));
-			if (entries.length > 0) {
+			// A provider removed while the lookup ran must not get its list saved again.
+			if (entries.length > 0 && directory.find(id)) {
 				await state.update(modelsStateKey(id), entries);
 			}
 			return entries;

@@ -21,6 +21,7 @@ import type { UsageHistorySurface } from '../ui/messages';
 import { ModelNames } from '../engine/models/modelNames';
 import { ProviderCatalog } from '../engine/providers/catalog';
 import { ProviderDirectory } from '../engine/providers/directory';
+import { ProviderControl } from '../engine/providers/control';
 import type { ProviderRuntime } from '../engine/providers/runtime';
 import { MODEL_CREATED } from '../hosts/http/server';
 import { createUsageHistorySurface } from '../hosts/http/usageSurface';
@@ -75,6 +76,8 @@ export interface HeadlessGateways extends HeadlessComposition {
 	/** The host the gateway runs in, which also writes the settings the control page changes. */
 	readonly host: HeadlessHost;
 	readonly control: ControlSurface;
+	/** The dashboard's operations on the key-based providers. */
+	readonly providerControl: ProviderControl;
 	/** The cache and usage figures the page shows, as the chat services record them. */
 	readonly usage: UsageStore;
 	/** The token usage of finished turns, kept day by day. */
@@ -145,8 +148,19 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		recordTurn: (providerId, turnUsage, workspace) => {
 			ledger.record({ at: Date.now(), agent: providerId, workspace, usage: turnUsage });
 			usage.recordTurn(providerId, turnUsage, false);
+			providerControl.afterTurn(providerId);
 		},
 	};
+	const providerControl = new ProviderControl({
+		directory,
+		catalog: providers.catalog,
+		secrets: host.secrets,
+		state: host.state,
+		writeConfig: (key, value) => host.writeSetting(key, value),
+		// Read on every call: accounts and providers are added while the server runs.
+		takenIds: () => new Set([...adapters.map(adapter => adapter.id), ...directory.list().map(provider => provider.id)]),
+		log,
+	});
 	const usageHistory = createUsageHistorySurface({
 		ledger,
 		agents: () => [
@@ -374,6 +388,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		addAccountAdapter,
 		removeAccountAdapter,
 		control,
+		providerControl,
 		usage,
 		ledger,
 		usageHistory,

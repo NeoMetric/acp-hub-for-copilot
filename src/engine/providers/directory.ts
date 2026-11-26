@@ -26,6 +26,14 @@ export class ProviderDirectory {
 		this.fetch = deps.fetch ?? globalThis.fetch;
 	}
 
+	adapterList(): readonly ProviderAdapter[] {
+		return this.adapters;
+	}
+
+	adapterOf(type: string): ProviderAdapter | undefined {
+		return this.adapters.find(adapter => adapter.type === type);
+	}
+
 	list(): ConfiguredProvider[] {
 		const warn = (message: string) => {
 			if (!this.warned.has(message)) {

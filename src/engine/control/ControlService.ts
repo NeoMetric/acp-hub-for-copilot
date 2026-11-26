@@ -10,6 +10,7 @@ import type { AgentAdapter, AgentSettings, LaunchContext } from '../../core/adap
 import { ModelNames } from '../models/modelNames';
 import { signInWithApiKey, signOut as clearCredentials } from '../../core/auth';
 import { getInstallState, installAgent, uninstallAgent, type InstallEnvironment, type InstallState } from '../../core/installers';
+import type { ProviderRecord } from '../../core/providerRecords';
 import { readAgentSettings, settingKey } from '../../core/settings';
 import type { UsageState, UsageStore } from '../chat/usage';
 import type { ConfigReader, SecretStore, StateStore } from '../ports/state';
@@ -18,7 +19,7 @@ import type { ConfigReader, SecretStore, StateStore } from '../ports/state';
 export type SettingValue = string | number | boolean | string[];
 
 /** What the host's configuration can be written with: a setting, an account list, or `undefined` to remove the key. */
-export type ConfigValue = SettingValue | AccountRecord[] | undefined;
+export type ConfigValue = SettingValue | AccountRecord[] | ProviderRecord[] | Record<string, string> | undefined;
 
 /** What signing an agent in produced. */
 export interface SignInOutcome {
