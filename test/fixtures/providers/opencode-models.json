@@ -1,0 +1,14 @@
+{
+	"object": "list",
+	"data": [
+		{
+			"id": "glm-5.3", "object": "model", "type": "chat", "name": "GLM-5.3", "family": "glm",
+			"limit": { "context": 200000, "output": 32000 },
+			"capabilities": { "tools": { "supported": true }, "reasoning": { "effort": ["low", "medium", "high"] } },
+			"modalities": { "input": ["text", "image/png"], "output": ["text"] }
+		},
+		{ "id": "bare-model", "object": "model" },
+		{ "id": "embed-1", "object": "model", "type": "embedding", "name": "Embed 1" },
+		{ "id": "decide-1", "object": "model", "type": "decision", "name": "Decide 1" }
+	]
+}
