@@ -160,6 +160,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		// Read on every call: accounts and providers are added while the server runs.
 		takenIds: () => new Set([...adapters.map(adapter => adapter.id), ...directory.list().map(provider => provider.id)]),
 		log,
+		usage,
 	});
 	const usageHistory = createUsageHistorySurface({
 		ledger,

@@ -121,8 +121,9 @@ export class ControlPage {
 	constructor(private readonly control: ControlSurface, private readonly host: ControlPageHost, private readonly models?: ModelsSurface, private readonly usage?: UsageHistorySurface, private readonly server?: ServerSurface, private readonly providers?: ProviderControl) {
 		providers?.onChange(() => { void this.publish(); });
 		control.onUsageChange(agentId => {
+			// A provider's turn also lands here; it has no sign-in, and the surface knows only agents.
 			// A read that proves the account makes an earlier sign-in complaint stale.
-			if (control.usage(agentId).signedIn === true) {
+			if (control.agents().some(adapter => adapter.id === agentId) && control.usage(agentId).signedIn === true) {
 				this.errors.delete(agentId);
 			}
 			void this.publish();

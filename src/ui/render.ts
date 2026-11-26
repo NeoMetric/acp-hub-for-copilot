@@ -562,11 +562,15 @@ function renderProvider(provider: ProviderCardState, ui: ProviderUi): string {
 			+ `<div class="actions"><button class="secondary" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
 			+ `<button class="secondary" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
 		: `<button class="secondary" data-action="removeProvider" data-provider="${id}"${disabled}>Remove</button>`;
-	const meters = provider.usage.status === 'unsupported' ? '' : `<div class="usage">${provider.usage.windows.map(renderWindow).join('')}`
-		+ (provider.usage.status === 'loading' ? '<div class="note">Loading usage...</div>' : '')
-		+ (provider.usage.note ? `<div class="note">${escapeHtml(provider.usage.note)}</div>` : '')
-		+ (provider.usage.error ? `<div class="error">${escapeHtml(provider.usage.error)}</div>` : '')
-		+ `<button class="link" data-action="refreshProviderUsage" data-provider="${id}">Refresh usage</button></div>`;
+	const { usage } = provider;
+	const hasMeters = usage.status !== 'unsupported';
+	const meters = !hasMeters && usage.windows.length === 0 && !usage.cacheMisses ? '' : `<div class="usage">${usage.windows.map(renderWindow).join('')}`
+		+ (usage.cacheMisses ? renderCacheMisses(usage.cacheMisses) : '')
+		+ (usage.status === 'loading' ? '<div class="note">Loading usage...</div>' : '')
+		+ (usage.note ? `<div class="note">${escapeHtml(usage.note)}</div>` : '')
+		+ (usage.error ? `<div class="error">${escapeHtml(usage.error)}</div>` : '')
+		+ (hasMeters ? `<button class="link" data-action="refreshProviderUsage" data-provider="${id}">Refresh usage</button>` : '')
+		+ `</div>`;
 	return `<section class="card" data-provider-card="${id}">`
 		+ `<div class="card-head"><h2>${escapeHtml(provider.displayName)}</h2>`
 		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}> Enabled</label></div></div>`

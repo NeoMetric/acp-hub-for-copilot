@@ -39,6 +39,8 @@ export class ProviderControl {
 		writeConfig(key: string, value: ConfigValue): Promise<void>;
 		takenIds(): ReadonlySet<string>;
 		log: Log;
+		/** Where finished turns leave their cache figures; the same store the agent cards read. */
+		usage?: { get(agentId: string): UsageState };
 		now?: () => number;
 		timeoutMs?: number;
 	}) { }
@@ -72,12 +74,22 @@ export class ProviderControl {
 		return this.deps.catalog.savedOf(id).length;
 	}
 
+	/** The meters the provider reports, with the cache figures its turns measured. */
 	meters(id: string): UsageState {
 		const provider = this.deps.directory.find(id);
-		if (provider && !provider.adapter.readMeters) {
-			return { status: 'unsupported', extraWindows: [] };
+		const own: UsageState = provider && !provider.adapter.readMeters
+			? { status: 'unsupported', extraWindows: [] }
+			: this.meterStates.get(id) ?? { status: 'idle', extraWindows: [] };
+		const turns = this.deps.usage?.get(id);
+		if (!turns) {
+			return own;
 		}
-		return this.meterStates.get(id) ?? { status: 'idle', extraWindows: [] };
+		return {
+			...own,
+			extraWindows: [...own.extraWindows, ...turns.extraWindows],
+			...(turns.lastModelCall ? { lastModelCall: turns.lastModelCall } : {}),
+			...(turns.cacheMisses ? { cacheMisses: turns.cacheMisses } : {}),
+		};
 	}
 
 	async add(type: string, label: string, key: string): Promise<ProviderOutcome> {
