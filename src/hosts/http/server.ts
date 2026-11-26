@@ -19,6 +19,7 @@ import { ModelNames } from '../../engine/models/modelNames';
 import type { ChatMessage, ChatRequest, ChatRole, Part, PromptSection, ToolDef } from '../../engine/model/chat';
 import type { StreamEvent } from '../../engine/model/stream';
 import type { Log } from '../../engine/ports/host';
+import type { ProviderControl } from '../../engine/providers/control';
 import { ControlPage } from '../../ui/controlPage';
 import type { ControlAction, ControlState, ModelsSurface, ServerSurface, UsageHistorySurface } from '../../ui/messages';
 import { ACTION_ROUTE, EVENTS_ROUTE, STATE_ROUTE } from '../../ui/transport';
@@ -120,6 +121,8 @@ export interface ControlPageOptions {
 	readonly copyToClipboard?: (text: string) => Promise<void>;
 	/** What the page shows of this server, and lets the user change; without it the page has no server view. */
 	readonly server?: ServerSurface;
+	/** The key-based providers the page lists and edits; without it the page has no Providers section. */
+	readonly providers?: ProviderControl;
 	/** The built page bundle; `dist/sidebar.js`, beside `dist/server.js`, by default. */
 	readonly bundle?: string;
 	/** The page's stylesheet; `media/sidebar.css` next to the bundles by default. */
@@ -163,7 +166,7 @@ function openPage(options: ControlPageOptions, log: Log, models: ModelsSurface |
 	const control = new ControlPage(options.control, {
 		openExternal: options.openExternal ?? (async url => { log(`The page shows this sign-in URL: ${url}`); }),
 		copyToClipboard: options.copyToClipboard ?? (async text => { log(`The page asked to copy: ${text}`); }),
-	}, models, usage, options.server);
+	}, models, usage, options.server, options.providers);
 	return { control, bundle: options.bundle ?? pageBundlePath(), style: options.style ?? pageStylePath() };
 }
 

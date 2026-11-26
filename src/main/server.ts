@@ -101,7 +101,7 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
 	});
 	let boundPort = port;
 	const surface = createServerSurface({ config, token, env, port: () => boundPort, stop: () => stop('SIGTERM') });
-	const server = createServer({ composition, token, page: { control: composition.control, server: surface }, onShutdown: () => stop('SIGTERM') });
+	const server = createServer({ composition, token, page: { control: composition.control, server: surface, providers: composition.providerControl }, onShutdown: () => stop('SIGTERM') });
 
 	server.listen(port, '127.0.0.1', () => {
 		const address = server.address();

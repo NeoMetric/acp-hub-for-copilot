@@ -64,6 +64,39 @@ export interface AgentCardState {
 	accountsEnabled?: boolean;
 }
 
+/** One key-based provider as the page draws it. The key itself never travels; `hasKey` says one is saved. */
+export interface ProviderCardState {
+	id: string;
+	type: string;
+	typeName: string;
+	label: string;
+	/** `<typeName> · <label>`. */
+	displayName: string;
+	/** The picker group id of this provider; the same as `displayName`. */
+	vendor: string;
+	enabled: boolean;
+	baseUrl: string;
+	defaultBaseUrl: string;
+	/** The extra headers the user saved. */
+	headers: Record<string, string>;
+	hasKey: boolean;
+	keyStatus: 'ok' | 'rejected' | 'unchecked' | 'checking';
+	modelCount: number;
+	usage: UsageView;
+	/** Text for the operation in progress. */
+	busy?: string;
+	error?: string;
+}
+
+/** A provider type the page can add, as the server describes it. */
+export interface ProviderTypeView {
+	type: string;
+	displayName: string;
+	defaultBaseUrl: string;
+	keyPrefix?: string;
+	keyHelpUrl?: string;
+}
+
 /** The names the Models page edits: each agent's provider and its models, with the name the agent itself gives them. */
 export interface ModelsView {
 	agents: Array<{
@@ -152,6 +185,11 @@ export interface ControlState {
 	models?: ModelsView;
 	/** Present when the host keeps a history of what the turns spent. */
 	usage?: UsageHistoryView;
+	/** Present when the host has key-based providers. */
+	providers?: ProviderCardState[];
+	providerTypes?: ProviderTypeView[];
+	/** What the last Add provider did, when it has something to say. */
+	providerNotice?: string;
 	/** What the last Models action did. */
 	notice?: string;
 	/** Whether the models are being read from the agents now. */
@@ -183,6 +221,13 @@ export type FromWebview =
 	| { type: 'setProviderName'; agentId: string; name: string }
 	| { type: 'setModelName'; agentId: string; model: string; name: string }
 	| { type: 'refreshModels' }
+	| { type: 'addProvider'; providerType: string; label: string; key: string }
+	| { type: 'removeProvider' | 'refreshProviderModels' | 'refreshProviderUsage'; providerId: string }
+	| { type: 'setProviderEnabled'; providerId: string; enabled: boolean }
+	| { type: 'replaceProviderKey'; providerId: string; key: string }
+	/** An empty `baseUrl` restores the default. */
+	| { type: 'setProviderBaseUrl'; providerId: string; baseUrl: string }
+	| { type: 'setProviderHeaders'; providerId: string; headers: Record<string, string> }
 	| { type: 'setRetentionDays'; days: number }
 	| { type: 'setServerPort'; port: number }
 	| { type: 'restartServer' }

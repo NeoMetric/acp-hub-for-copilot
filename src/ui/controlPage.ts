@@ -6,8 +6,48 @@
 import type { AgentAdapter } from '../core/adapter';
 import { PER_ACCOUNT_SETTINGS, typeIdOf } from '../core/accounts';
 import { canUninstall } from '../core/installers';
+import type { UsageState } from '../engine/chat/usage';
 import type { ControlSurface } from '../engine/control/ControlService';
-import type { AgentCardState, ControlAction, ControlState, ModelsSurface, ServerSurface, SettingValue, SettingView, UsageHistorySurface } from './messages';
+import type { ProviderControl, ProviderOutcome } from '../engine/providers/control';
+import type { AgentCardState, ControlAction, ControlState, ModelsSurface, ProviderCardState, ServerSurface, SettingValue, SettingView, UsageHistorySurface, UsageView } from './messages';
+
+type ProviderAction = Extract<ControlAction, { type: 'addProvider' | 'removeProvider' | 'setProviderEnabled' | 'replaceProviderKey' | 'setProviderBaseUrl' | 'setProviderHeaders' | 'refreshProviderModels' | 'refreshProviderUsage' }>;
+
+const PROVIDER_ACTIONS: ReadonlySet<string> = new Set(['addProvider', 'removeProvider', 'setProviderEnabled', 'replaceProviderKey', 'setProviderBaseUrl', 'setProviderHeaders', 'refreshProviderModels', 'refreshProviderUsage']);
+
+function isProviderAction(action: ControlAction): action is ProviderAction {
+	return PROVIDER_ACTIONS.has(action.type);
+}
+
+/** The page sends JSON that nothing else has checked, so each field an action needs is tested before it is used. */
+function providerActionValid(action: Record<string, unknown>): boolean {
+	const strings = (...names: string[]) => names.every(name => typeof action[name] === 'string');
+	switch (action.type) {
+		case 'addProvider': return strings('providerType', 'label', 'key');
+		case 'replaceProviderKey': return strings('providerId', 'key');
+		case 'setProviderBaseUrl': return strings('providerId', 'baseUrl');
+		case 'setProviderEnabled': return strings('providerId') && typeof action.enabled === 'boolean';
+		case 'setProviderHeaders': {
+			const headers = action.headers;
+			return strings('providerId') && typeof headers === 'object' && headers !== null && !Array.isArray(headers)
+				&& Object.values(headers).every(value => typeof value === 'string');
+		}
+		default: return strings('providerId');
+	}
+}
+
+/** The usage a card shows, from what the engine knows of one agent or provider. */
+function usageViewOf(usage: UsageState): UsageView {
+	return {
+		status: usage.status,
+		windows: [...(usage.reading?.windows ?? []), ...usage.extraWindows,
+			...(usage.lastModelCall ? [{ label: 'Last model call cache hit rate', usedPercent: usage.lastModelCall.hitRate }] : [])],
+		note: usage.reading?.note,
+		error: usage.error,
+		fetchedAt: usage.fetchedAt,
+		cacheMisses: usage.cacheMisses,
+	};
+}
 
 /** What the page asks of the host it runs in; neither part touches a window or a DOM. */
 export interface ControlPageHost {
@@ -73,7 +113,13 @@ export class ControlPage {
 	private refreshing = false;
 	private modelsQueue: Promise<void> = Promise.resolve();
 
-	constructor(private readonly control: ControlSurface, private readonly host: ControlPageHost, private readonly models?: ModelsSurface, private readonly usage?: UsageHistorySurface, private readonly server?: ServerSurface) {
+	private readonly providerBusy = new Map<string, string>();
+	private readonly providerErrors = new Map<string, string>();
+	/** What the last Add provider said, when it had something to say. */
+	private providerNotice: string | undefined;
+
+	constructor(private readonly control: ControlSurface, private readonly host: ControlPageHost, private readonly models?: ModelsSurface, private readonly usage?: UsageHistorySurface, private readonly server?: ServerSurface, private readonly providers?: ProviderControl) {
+		providers?.onChange(() => { void this.publish(); });
 		control.onUsageChange(agentId => {
 			// A read that proves the account makes an earlier sign-in complaint stale.
 			if (control.usage(agentId).signedIn === true) {
@@ -123,6 +169,13 @@ export class ControlPage {
 
 		if (action.type === 'setProviderName' || action.type === 'setModelName' || action.type === 'refreshModels') {
 			await this.runModels(action);
+			return;
+		}
+
+		if (isProviderAction(action)) {
+			if (this.providers && providerActionValid(action as unknown as Record<string, unknown>)) {
+				await this.handleProvider(action, this.providers);
+			}
 			return;
 		}
 
@@ -257,7 +310,87 @@ export class ControlPage {
 			...(this.models ? { models: await this.models.view(), notice: this.notice, refreshing: this.refreshing } : {}),
 			...(this.usage ? { usage: await this.usage.view() } : {}),
 			...(this.server ? { server: this.server.view() } : {}),
+			...(this.providers ? { providers: await this.providerCards(this.providers), providerTypes: this.providers.types().map(({ type, displayName, defaultBaseUrl, keyPrefix, keyHelpUrl }) => ({ type, displayName, defaultBaseUrl, keyPrefix, keyHelpUrl })), providerNotice: this.providerNotice } : {}),
 		};
+	}
+
+	private async providerCards(providers: ProviderControl): Promise<ProviderCardState[]> {
+		const cards: ProviderCardState[] = [];
+		for (const provider of providers.list()) {
+			cards.push({
+				id: provider.id,
+				type: provider.adapter.type,
+				typeName: provider.adapter.displayName,
+				label: provider.record.label,
+				displayName: provider.displayName,
+				vendor: provider.displayName,
+				enabled: providers.isEnabled(provider.id),
+				baseUrl: provider.baseUrl,
+				defaultBaseUrl: provider.adapter.defaultBaseUrl,
+				headers: { ...provider.headers },
+				hasKey: await providers.hasKey(provider.id),
+				keyStatus: providers.keyStatus(provider.id),
+				modelCount: providers.modelCount(provider.id),
+				usage: usageViewOf(providers.meters(provider.id)),
+				busy: this.providerBusy.get(provider.id),
+				error: this.providerErrors.get(provider.id),
+			});
+		}
+		return cards;
+	}
+
+	private async handleProvider(action: ProviderAction, providers: ProviderControl): Promise<void> {
+		switch (action.type) {
+			case 'addProvider':
+				this.providerNotice = undefined;
+				try {
+					this.providerNotice = (await providers.add(action.providerType, action.label, action.key)).message;
+				} catch (error) {
+					this.providerNotice = errorText(error);
+				}
+				await this.publish();
+				return;
+			case 'removeProvider':
+				await this.runProvider(action.providerId, 'Removing...', async () => { await providers.remove(action.providerId); });
+				return;
+			case 'setProviderEnabled':
+				await this.runProvider(action.providerId, undefined, async () => { await providers.setEnabled(action.providerId, action.enabled); });
+				return;
+			case 'replaceProviderKey':
+				await this.runProvider(action.providerId, 'Checking the key...', () => providers.replaceKey(action.providerId, action.key));
+				return;
+			case 'setProviderBaseUrl':
+				await this.runProvider(action.providerId, undefined, () => providers.setBaseUrl(action.providerId, action.baseUrl));
+				return;
+			case 'setProviderHeaders':
+				await this.runProvider(action.providerId, undefined, () => providers.setHeaders(action.providerId, action.headers));
+				return;
+			case 'refreshProviderModels':
+				await this.runProvider(action.providerId, 'Reading models...', () => providers.refreshModels(action.providerId));
+				return;
+			case 'refreshProviderUsage':
+				await this.runProvider(action.providerId, undefined, () => providers.refreshMeters(action.providerId, true));
+				return;
+		}
+	}
+
+	/** Runs one operation on a provider's card; a refusal or a warning becomes the card's error line. */
+	private async runProvider(id: string, busyText: string | undefined, operation: () => Promise<ProviderOutcome | void>): Promise<void> {
+		this.providerErrors.delete(id);
+		if (busyText) {
+			this.providerBusy.set(id, busyText);
+			await this.publish();
+		}
+		try {
+			const outcome = await operation();
+			if (outcome?.message) {
+				this.providerErrors.set(id, outcome.message);
+			}
+		} catch (error) {
+			this.providerErrors.set(id, errorText(error));
+		}
+		this.providerBusy.delete(id);
+		await this.publish();
 	}
 
 	/** Runs the Models actions one after another: a save of several names sends them together, and each one rewrites the same value. */
@@ -389,15 +522,7 @@ export class ControlPage {
 			enabled: this.control.isEnabled(adapter.id),
 			visible: this.visibleAgents!.has(typeId),
 			settings: settingViews,
-			usage: {
-				status: usage.status,
-				windows: [...(usage.reading?.windows ?? []), ...usage.extraWindows,
-					...(usage.lastModelCall ? [{ label: 'Last model call cache hit rate', usedPercent: usage.lastModelCall.hitRate }] : [])],
-				note: usage.reading?.note,
-				error: usage.error,
-				fetchedAt: usage.fetchedAt,
-				cacheMisses: usage.cacheMisses,
-			},
+			usage: usageViewOf(usage),
 			busy: this.busy.get(adapter.id),
 			installPercent: this.installProgress.get(adapter.id),
 			signInUrl: this.signInUrls.get(adapter.id),

@@ -55,6 +55,15 @@ export class ProviderControl {
 		return this.deps.directory.list();
 	}
 
+	isEnabled(id: string): boolean {
+		return this.deps.directory.isEnabled(id);
+	}
+
+	/** Whether a key is saved; the key itself never leaves the secret store. */
+	async hasKey(id: string): Promise<boolean> {
+		return (await this.deps.directory.keyOf(id)) !== undefined;
+	}
+
 	keyStatus(id: string): KeyStatus {
 		return this.statuses.get(id) ?? 'unchecked';
 	}
