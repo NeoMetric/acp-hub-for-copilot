@@ -523,11 +523,15 @@ function renderProviderAdd(types: ProviderTypeView[], ui: ProviderUi): string {
 	const options = types.map(type => `<option value="${escapeHtml(type.type)}"${type.type === chosen?.type ? ' selected' : ''}>${escapeHtml(type.displayName)}</option>`).join('');
 	const placeholder = chosen?.keyPrefix ? ` placeholder="${escapeHtml(chosen.keyPrefix)}..."` : '';
 	const notice = ui.notice ? `<div class="error">${escapeHtml(ui.notice)}</div>` : '';
+	const help = chosen?.keyHelpUrl && /^https?:\/\//i.test(chosen.keyHelpUrl)
+		? `<div class="note"><a href="${escapeHtml(chosen.keyHelpUrl)}" target="_blank" rel="noopener">Get a key</a></div>`
+		: '';
 	return `<div class="add-agent">`
 		+ `<div class="setting"><div class="setting-heading"><span class="setting-label">Add provider</span></div>`
 		+ `<select aria-label="Provider type" data-provider-add="type">${options}</select></div>`
 		+ `<div class="key-entry"><input type="text" aria-label="Label" placeholder="Label" data-provider-add="label" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(ui.add?.label ?? '')}">`
 		+ `<input type="password" aria-label="API key" data-provider-add="key" autocomplete="off" spellcheck="false"${placeholder}></div>`
+		+ help
 		+ `<div class="actions"><button data-action="addProvider">Add</button></div>`
 		+ notice
 		+ `</div>`;
