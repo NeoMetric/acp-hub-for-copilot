@@ -1,3 +1,4 @@
+import type { ProviderAdapter } from './provider';
 import { findProviderAdapter } from './providers';
 import type { ConfigReader } from './settings';
 
@@ -79,7 +80,7 @@ export function validateBaseUrl(url: string): string | undefined {
 }
 
 /** The stored records; an entry that cannot be used is dropped and reported. */
-export function readProviders(config: ConfigReader, warn: (message: string) => void = () => { }): ProviderRecord[] {
+export function readProviders(config: ConfigReader, warn: (message: string) => void = () => { }, adapterOf: (type: string) => Pick<ProviderAdapter, 'idPrefix'> | undefined = findProviderAdapter): ProviderRecord[] {
 	const stored = config.get<unknown>(PROVIDERS_KEY);
 	if (!Array.isArray(stored)) {
 		return [];
@@ -92,7 +93,7 @@ export function readProviders(config: ConfigReader, warn: (message: string) => v
 			warn(`An entry of acpHub.${PROVIDERS_KEY} is not a provider and was ignored.`);
 			continue;
 		}
-		const adapter = findProviderAdapter(record.type);
+		const adapter = adapterOf(record.type);
 		if (!adapter) {
 			warn(`The provider "${record.id}" has an unknown type and was ignored.`);
 		} else if (!ID_SHAPE.test(record.id) || record.id !== providerIdOf(adapter.idPrefix, record.label)) {
