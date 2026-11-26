@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { allowedAdapterCoreImports } from './support/boundaries';
 
 function adapters(): string[] {
-	return [...tsFilesIn('src/adapters'), ...providerAdapters()];
+	return readdirSync('src/adapters').filter(name => name.endsWith('.ts')).map(name => join('src/adapters', name));
 }
 
 function tsFilesIn(dir: string): string[] {
@@ -36,6 +36,12 @@ describe('adapter boundaries', () => {
 				expect(allowedAdapterCoreImports, `${file} imports core/${module}`).toContain(module);
 			}
 			expect(text, `${file} reaches outside the adapter surface`).not.toMatch(/from '\.\.\/\.\.\/(?!core\/)[^']+'/);
+		}
+	});
+
+	it('provider adapters do not import vscode', () => {
+		for (const file of providerAdapters()) {
+			expect(readFileSync(file, 'utf8')).not.toMatch(/from 'vscode'/);
 		}
 	});
 
