@@ -16,6 +16,9 @@ describe('provider records', () => {
 		expect(validateProviderLabel('a'.repeat(21), new Set(), 'opencode')).toMatch(/1 to 20/);
 		expect(validateProviderLabel('wörk', new Set(), 'opencode')).toMatch(/letters, digits/);
 		expect(validateProviderLabel('- -', new Set(), 'opencode')).toMatch(/letters, digits/);
+		for (const label of ['-a', 'a-', 'a -']) {
+			expect(validateProviderLabel(label, new Set(), 'opencode')).toMatch(/start or end with a hyphen/);
+		}
 		expect(validateProviderLabel('Work', new Set(['opencode-work']), 'opencode')).toMatch(/already/);
 		expect(validateProviderLabel('Work', new Set(['claude', 'claude-work']), 'opencode')).toBeUndefined();
 	});

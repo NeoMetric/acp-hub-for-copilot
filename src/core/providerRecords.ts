@@ -35,7 +35,11 @@ export function validateProviderLabel(label: string, takenIds: ReadonlySet<strin
 	if (!/^[A-Za-z0-9 -]+$/.test(trimmed) || !/[A-Za-z0-9]/.test(trimmed)) {
 		return 'The label may use letters, digits, spaces and hyphens only.';
 	}
-	if (takenIds.has(providerIdOf(idPrefix, trimmed))) {
+	const id = providerIdOf(idPrefix, trimmed);
+	if (!ID_SHAPE.test(id)) {
+		return 'The label cannot start or end with a hyphen.';
+	}
+	if (takenIds.has(id)) {
 		return 'An agent, account or provider with this name already exists.';
 	}
 	return undefined;
