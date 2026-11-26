@@ -1,0 +1,22 @@
+{
+	"data": [
+		{
+			"id": "anthropic/claude-x", "name": "Anthropic: Claude X", "context_length": 200000,
+			"architecture": { "input_modalities": ["text", "image"], "output_modalities": ["text"] },
+			"top_provider": { "context_length": 200000, "max_completion_tokens": 64000 },
+			"supported_parameters": ["max_tokens", "tools", "reasoning", "temperature"]
+		},
+		{
+			"id": "meta/llama-y", "name": "Meta: Llama Y", "context_length": 131072,
+			"architecture": { "input_modalities": ["text"], "output_modalities": ["text"] },
+			"top_provider": { "context_length": 131072, "max_completion_tokens": null },
+			"supported_parameters": ["max_tokens", "temperature"]
+		},
+		{
+			"id": "vendor/image-z", "name": "Vendor: Image Z", "context_length": 8000,
+			"architecture": { "input_modalities": ["text"], "output_modalities": ["image"] },
+			"top_provider": { "context_length": 8000, "max_completion_tokens": null },
+			"supported_parameters": ["max_tokens"]
+		}
+	]
+}
