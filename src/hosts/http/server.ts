@@ -25,7 +25,7 @@ import type { ControlAction, ControlState, ModelsSurface, ServerSurface, UsageHi
 import { ACTION_ROUTE, EVENTS_ROUTE, STATE_ROUTE } from '../../ui/transport';
 import { rememberExtras, ToolCallParking, type RequestExtras } from './host';
 import { forwardProviderChat } from './providerRoute';
-import { createModelsSurface } from './modelsSurface';
+import { createModelsSurface, type ModelsSurfaceDeps } from './modelsSurface';
 import { API_VERSION, SERVER_NAME, MODELS_REFRESH_ROUTE, SHUTDOWN_ROUTE, WARM_ROUTE, type AcpPromptSection, type AcpRequestExtras, type HealthWire, type ModelWire, type ModelsRefreshWire } from './wire';
 
 /** The package version esbuild bakes into the bundle; it is undefined when the sources run unbundled. */
@@ -170,6 +170,17 @@ function openPage(options: ControlPageOptions, log: Log, models: ModelsSurface |
 	return { control, bundle: options.bundle ?? pageBundlePath(), style: options.style ?? pageStylePath() };
 }
 
+/** What the Models page needs of the key-based providers, or nothing when the composition has none. */
+function providerSource(composition: HeadlessComposition): ModelsSurfaceDeps['providers'] {
+	const runtime = composition.providers;
+	return runtime && {
+		list: () => runtime.directory.list(),
+		isEnabled: id => runtime.directory.isEnabled(id),
+		savedOf: id => runtime.catalog.savedOf(id),
+		refresh: id => runtime.catalog.refresh(id),
+	};
+}
+
 /**
  * The engine behind an OpenAI-compatible surface: chat completions over SSE or
  * one JSON body, the model list, a health probe, and the control page the
@@ -186,7 +197,7 @@ export function createServer(options: HttpServerOptions): http.Server {
 		const service = composition.serviceOf(adapter.id);
 		return service !== undefined && service.enabled && await isInstalled(service, composition);
 	};
-	const models = options.page && createModelsSurface({ adapters: composition.adapters, usable, names, source: catalog });
+	const models = options.page && createModelsSurface({ adapters: composition.adapters, usable, names, source: catalog, providers: providerSource(composition) });
 	const page = options.page ? openPage(options.page, composition.host.log, models, composition.usageHistory) : undefined;
 	const context: ServerContext = {
 		composition,

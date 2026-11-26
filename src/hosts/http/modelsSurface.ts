@@ -24,10 +24,19 @@ export interface ModelsSurfaceDeps {
 		/** A lookup now, which may start the agent. */
 		refresh(adapter: AgentAdapter): Promise<ModelEntry[]>;
 	};
+	/** Key-based providers, which are listed and renamed like agents; one that is not enabled is not offered. */
+	readonly providers?: {
+		list(): Array<{ id: string; displayName: string }>;
+		savedOf(id: string): ModelEntry[];
+		refresh(id: string): Promise<ModelEntry[]>;
+		isEnabled(id: string): boolean;
+	};
 }
 
 export function createModelsSurface(deps: ModelsSurfaceDeps): ModelsSurface {
 	const { adapters, names } = deps;
+
+	const enabledProviders = (): Array<{ id: string; displayName: string }> => (deps.providers?.list() ?? []).filter(provider => deps.providers!.isEnabled(provider.id));
 
 	/** The agent's models as saved, or none when it is not offered; the saved list is what the pickers keep when the agent cannot answer. */
 	const modelsOf = async (adapter: AgentAdapter): Promise<ModelEntry[]> => {
@@ -37,7 +46,10 @@ export function createModelsSurface(deps: ModelsSurfaceDeps): ModelsSurface {
 		return deps.source.savedOf(adapter.id);
 	};
 
-	const defaultProviders = (): Map<string, string> => new Map(adapters.map(adapter => [adapter.id, adapter.displayName]));
+	const defaultProviders = (): Map<string, string> => new Map([
+		...adapters.map((adapter): [string, string] => [adapter.id, adapter.displayName]),
+		...enabledProviders().map((provider): [string, string] => [provider.id, provider.displayName]),
+	]);
 
 	/** Saves a name and answers the notice; a refused name says why and stores nothing, so the page can show it. */
 	const save = async (write: () => Promise<void>): Promise<string> => {
@@ -63,6 +75,13 @@ export function createModelsSurface(deps: ModelsSurfaceDeps): ModelsSurface {
 					models: entries.map(entry => ({ value: entry.value, name: names.modelName(adapter.id, entry.value, entry.info.name), default: entry.info.name })),
 				});
 			}
+			for (const provider of enabledProviders()) {
+				agents.push({
+					agentId: provider.id,
+					provider: { name: names.providerName(provider.id, provider.displayName), default: provider.displayName },
+					models: deps.providers!.savedOf(provider.id).map(entry => ({ value: entry.value, name: names.modelName(provider.id, entry.value, entry.info.name), default: entry.info.name })),
+				});
+			}
 			return { agents };
 		},
 
@@ -71,6 +90,10 @@ export function createModelsSurface(deps: ModelsSurfaceDeps): ModelsSurface {
 		async setModelName(agentId, model, name): Promise<string> {
 			const adapter = adapters.find(item => item.id === agentId);
 			if (!adapter) {
+				if (enabledProviders().some(provider => provider.id === agentId)) {
+					const saved = deps.providers!.savedOf(agentId);
+					return save(() => names.setModel(agentId, model, name, saved.map(entry => ({ value: entry.value, name: entry.info.name }))));
+				}
 				return `There is no agent called ${agentId}.`;
 			}
 			const entries = await modelsOf(adapter);
@@ -90,6 +113,15 @@ export function createModelsSurface(deps: ModelsSurfaceDeps): ModelsSurface {
 					}
 				} catch {
 					// The saved list stands, and the adapter that failed is not named.
+				}
+			}
+			for (const provider of enabledProviders()) {
+				try {
+					if ((await deps.providers!.refresh(provider.id)).length > 0) {
+						refreshed.push(provider.id);
+					}
+				} catch {
+					// The saved list stands, and the provider that failed is not named.
 				}
 			}
 			return refreshed.length > 0 ? `Refreshed ${refreshed.join(', ')}.` : NOTHING_REFRESHED;
