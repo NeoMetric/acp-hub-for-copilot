@@ -70,7 +70,7 @@ describe('upstreamHeadersOf', () => {
 
 describe('redactKey', () => {
 	it('redacts the key', () => {
-		expect(redactKey('bad key sk-123 given', 'sk-123')).toBe('bad key [redacted] given');
+		expect(redactKey('bad key sk-123 given', 'sk-123')).toBe('bad key *** given');
 		expect(redactKey('x', undefined)).toBe('x');
 	});
 });

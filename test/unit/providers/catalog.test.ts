@@ -81,7 +81,7 @@ describe('provider directory and catalog', () => {
 		expect(await catalog.modelsOf(ID)).toHaveLength(2);
 		await catalog.refresh(ID);
 		expect(logs.some(line => line.includes('sk-secret'))).toBe(false);
-		expect(logs.some(line => line.includes('[redacted]') || line.includes(ID))).toBe(true);
+		expect(logs.some(line => line.includes('down ***'))).toBe(true);
 		expect(catalog.savedOf(ID)).toHaveLength(2);
 		await catalog.forget(ID);
 		expect(catalog.savedOf(ID)).toEqual([]);
