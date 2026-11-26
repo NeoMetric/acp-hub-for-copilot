@@ -18,6 +18,11 @@ import type { ToolBridge } from '../engine/chat/types';
 import { UsageStore } from '../engine/chat/usage';
 import { DEFAULT_RETAIN_DAYS, UsageLedger } from '../engine/usage/ledger';
 import type { UsageHistorySurface } from '../ui/messages';
+import { ModelNames } from '../engine/models/modelNames';
+import { ProviderCatalog } from '../engine/providers/catalog';
+import { ProviderDirectory } from '../engine/providers/directory';
+import type { ProviderRuntime } from '../engine/providers/runtime';
+import { MODEL_CREATED } from '../hosts/http/server';
 import { createUsageHistorySurface } from '../hosts/http/usageSurface';
 import type { ChatRequest } from '../engine/model/chat';
 import { ControlService, type ControlSurface } from '../engine/control/ControlService';
@@ -59,6 +64,8 @@ export interface HeadlessComposition {
 	reportedWindowsOf?(agentId: string): ReadonlyMap<string, number>;
 	/** The usage history the page charts; a composition without one simply offers no Usage view. */
 	readonly usageHistory?: UsageHistorySurface;
+	/** The key-based providers and their models; a composition without one serves agents alone. */
+	readonly providers?: ProviderRuntime;
 	/** Stops every agent and releases the sessions of every chat. */
 	close(): Promise<void>;
 }
@@ -131,9 +138,21 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		retainDays: host.settings.get<number>('usage.retentionDays') ?? DEFAULT_RETAIN_DAYS,
 		log,
 	});
+	const directory = new ProviderDirectory({ settings: host.settings, secrets: host.secrets, log });
+	const providers: ProviderRuntime = {
+		directory,
+		catalog: new ProviderCatalog({ directory, state: host.state, names: new ModelNames(host.state), created: MODEL_CREATED, log }),
+		recordTurn: (providerId, turnUsage, workspace) => {
+			ledger.record({ at: Date.now(), agent: providerId, workspace, usage: turnUsage });
+			usage.recordTurn(providerId, turnUsage, false);
+		},
+	};
 	const usageHistory = createUsageHistorySurface({
 		ledger,
-		agents: () => adapters.map(adapter => ({ id: adapter.id, displayName: adapter.displayName })),
+		agents: () => [
+			...adapters.map(adapter => ({ id: adapter.id, displayName: adapter.displayName })),
+			...directory.list().map(provider => ({ id: provider.id, displayName: provider.displayName })),
+		],
 		writeRetention: days => host.writeSetting('usage.retentionDays', days),
 	});
 	/** The context windows each agent reported, which narrow the windows its models are served with. */
@@ -350,6 +369,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 	return {
 		host,
 		adapters,
+		providers,
 		serviceOf: agentId => services.get(agentId),
 		addAccountAdapter,
 		removeAccountAdapter,

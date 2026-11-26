@@ -23,6 +23,7 @@ import { ControlPage } from '../../ui/controlPage';
 import type { ControlAction, ControlState, ModelsSurface, ServerSurface, UsageHistorySurface } from '../../ui/messages';
 import { ACTION_ROUTE, EVENTS_ROUTE, STATE_ROUTE } from '../../ui/transport';
 import { rememberExtras, ToolCallParking, type RequestExtras } from './host';
+import { forwardProviderChat } from './providerRoute';
 import { createModelsSurface } from './modelsSurface';
 import { API_VERSION, SERVER_NAME, MODELS_REFRESH_ROUTE, SHUTDOWN_ROUTE, WARM_ROUTE, type AcpPromptSection, type AcpRequestExtras, type HealthWire, type ModelWire, type ModelsRefreshWire } from './wire';
 
@@ -49,7 +50,7 @@ const SESSION_COOKIE = 'acp_hub_token';
 const SESSION_COOKIE_MAX_AGE_S = 30 * 24 * 60 * 60;
 
 /** The `created` of every model: clients only need it stable, so the moment this process started serving will do. */
-const MODEL_CREATED = Math.floor(Date.now() / 1000);
+export const MODEL_CREATED = Math.floor(Date.now() / 1000);
 
 /** How often an open stream writes a comment, so a proxy or a client's idle timer does not close it. */
 const DEFAULT_KEEP_ALIVE_MS = 15_000;
@@ -301,7 +302,9 @@ async function handle(context: ServerContext, request: http.IncomingMessage, res
 				methodNotAllowed(response, ['POST']);
 				return;
 			}
-			sendJson(response, 200, { refreshed: await catalog.refreshAll(usable) } satisfies ModelsRefreshWire);
+			const refreshed = await catalog.refreshAll(usable);
+			refreshed.push(...await refreshProviders(composition));
+			sendJson(response, 200, { refreshed } satisfies ModelsRefreshWire);
 			return;
 		}
 		if (route === '/v1/models') {
@@ -594,7 +597,31 @@ async function sendModels(catalog: ModelCatalog, composition: HeadlessCompositio
 			data.push(...await publishedModelsOf(adapter, catalog));
 		}
 	}
+	data.push(...await providerModels(composition));
 	sendJson(response, 200, { object: 'list', data });
+}
+
+/** The models of every enabled provider, looked up in parallel; a provider that fails adds none, so the list never fails because of one. */
+async function providerModels(composition: HeadlessComposition): Promise<ModelWire[]> {
+	const providers = composition.providers;
+	if (!providers) {
+		return [];
+	}
+	const lists = await Promise.all(providers.directory.list()
+		.filter(provider => providers.directory.isEnabled(provider.id))
+		.map(provider => providers.catalog.modelsOf(provider.id).catch(() => [])));
+	return lists.flat();
+}
+
+/** Reads the models of every enabled provider again, and answers the provider ids that gave a list. */
+async function refreshProviders(composition: HeadlessComposition): Promise<string[]> {
+	const providers = composition.providers;
+	if (!providers) {
+		return [];
+	}
+	const enabled = providers.directory.list().filter(provider => providers.directory.isEnabled(provider.id));
+	const lists = await Promise.all(enabled.map(provider => providers.catalog.refresh(provider.id).catch(() => [])));
+	return enabled.filter((_, index) => lists[index].length > 0).map(provider => provider.id);
 }
 
 /** `GET /v1/models/{id}`: one model, whose id may carry a `/` of its own, as `claude/sonnet` does. */
@@ -606,6 +633,16 @@ async function sendModel(catalog: ModelCatalog, composition: HeadlessComposition
 				continue;
 			}
 			const found = (await publishedModelsOf(adapter, catalog)).find(model => model.id === id);
+			if (found) {
+				sendJson(response, 200, found);
+				return;
+			}
+		}
+		const providers = composition.providers;
+		const target = splitModelId(id);
+		const provider = target && providers?.directory.find(target.agentId);
+		if (providers && provider && providers.directory.isEnabled(provider.id)) {
+			const found = (await providers.catalog.modelsOf(provider.id).catch(() => [])).find(model => model.id === id);
 			if (found) {
 				sendJson(response, 200, found);
 				return;
@@ -791,6 +828,29 @@ async function complete(context: ServerContext, request: http.IncomingMessage, r
 		sendError(response, 400, messageOf(error), 'invalid_request_error', 'invalid_body');
 		return;
 	}
+	const model = typeof body.model === 'string' ? body.model.trim() : '';
+	const target = splitModelId(model);
+	// A provider's chat branches off before any agent-path check; provider and agent ids never collide.
+	const provider = target && composition.providers?.directory.find(target.agentId);
+	if (target && provider && composition.providers) {
+		if (!composition.providers.directory.isEnabled(provider.id)) {
+			sendError(response, 404, `The provider of model "${model}" is disabled; enable it on the control page.`, 'invalid_request_error', 'model_not_found');
+			return;
+		}
+		await forwardProviderChat({
+			runtime: composition.providers,
+			provider,
+			model: target.model,
+			publicModel: model,
+			body,
+			request,
+			response,
+			keepAliveMs: context.keepAliveMs,
+			version: VERSION,
+			log: composition.host.log,
+		});
+		return;
+	}
 	// The sampling knobs a client sends — temperature, top_p, max_tokens, stop, seed
 	// and the rest — are accepted and ignored: the agent owns its own sampling.
 	const unsupported = unsupportedOf(body);
@@ -798,8 +858,6 @@ async function complete(context: ServerContext, request: http.IncomingMessage, r
 		sendError(response, 400, unsupported, 'invalid_request_error', 'unsupported_parameter');
 		return;
 	}
-	const model = typeof body.model === 'string' ? body.model.trim() : '';
-	const target = splitModelId(model);
 	if (!target) {
 		sendError(response, 404, `Unknown model "${model}"; a model id looks like "<agentId>/<modelId>".`, 'invalid_request_error', 'model_not_found');
 		return;

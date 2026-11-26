@@ -15,7 +15,13 @@ import type { ToolBridge } from '../../../src/engine/chat/types';
 import { McpBridge } from '../../../src/engine/mcp/bridge';
 import type { Part } from '../../../src/engine/model/chat';
 import { createHeadlessHost, type HeadlessHost } from '../../../src/hosts/http/host';
-import { createServer } from '../../../src/hosts/http/server';
+import { createServer, MODEL_CREATED } from '../../../src/hosts/http/server';
+import type { ProviderAdapter } from '../../../src/core/provider';
+import type { ProviderRecord } from '../../../src/core/providerRecords';
+import { ModelNames } from '../../../src/engine/models/modelNames';
+import { ProviderCatalog } from '../../../src/engine/providers/catalog';
+import { ProviderDirectory } from '../../../src/engine/providers/directory';
+import type { ProviderRuntime } from '../../../src/engine/providers/runtime';
 
 export const MOCK_AGENT = path.resolve(__dirname, '..', '..', 'fixtures', 'mock-acp-agent.cjs');
 export const NO_LOG = (): void => undefined;
@@ -101,9 +107,20 @@ export interface HarnessAgent {
 	readonly launch?: () => Promise<LaunchContext | undefined>;
 }
 
+/** The key-based providers a test serves beside its agents. */
+export interface HarnessProviders {
+	readonly records: ProviderRecord[];
+	/** The API key of each provider, by provider id. */
+	readonly keys?: Record<string, string>;
+	readonly adapters: ProviderAdapter[];
+	/** How long a model lookup may take; the catalog's own default otherwise. */
+	readonly listTimeoutMs?: number;
+}
+
 export interface ServerOptions {
 	readonly token?: string;
 	readonly toolCallWaitMs?: number;
+	readonly providers?: HarnessProviders;
 }
 
 /** A server that is listening, with what the test needs to drive it. */
@@ -147,9 +164,23 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 			refineWindow: (model, size) => { windowsOf(adapter.id).set(model, size); },
 		}));
 	}
+	let providers: ProviderRuntime | undefined;
+	if (options.providers) {
+		await host.writeSetting('providers', options.providers.records);
+		for (const [id, key] of Object.entries(options.providers.keys ?? {})) {
+			await host.secrets.set(id, key);
+		}
+		const directory = new ProviderDirectory({ settings: host.settings, secrets: host.secrets, adapters: options.providers.adapters, log: NO_LOG });
+		providers = {
+			directory,
+			catalog: new ProviderCatalog({ directory, state: host.state, names: new ModelNames(host.state), created: MODEL_CREATED, log: NO_LOG, timeoutMs: options.providers.listTimeoutMs }),
+			recordTurn: () => undefined,
+		};
+	}
 	const composition: HeadlessComposition = {
 		host,
 		adapters: agents.map(agent => agent.adapter),
+		providers,
 		serviceOf: id => services.get(id),
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => { await Promise.all([...services.values()].map(service => service.close())); },
