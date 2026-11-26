@@ -124,8 +124,8 @@ export async function streamChat(endpoint: ServerEndpoint, body: unknown, signal
 			if (typeof delta.content === 'string' && delta.content.length > 0) {
 				onEvent({ type: 'text', text: delta.content });
 			}
-			// OpenRouter names its thinking `reasoning`; it counts only when `reasoning_content` is not in the same delta.
-			const thinking = delta.reasoning_content === undefined ? delta.reasoning : delta.reasoning_content;
+			// OpenRouter names its thinking `reasoning`; it counts when `reasoning_content` is absent, null or empty.
+			const thinking = typeof delta.reasoning_content === 'string' && delta.reasoning_content.length > 0 ? delta.reasoning_content : delta.reasoning;
 			if (typeof thinking === 'string' && thinking.length > 0) {
 				onEvent({ type: 'thought', text: thinking });
 			}
