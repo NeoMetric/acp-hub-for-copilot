@@ -134,7 +134,7 @@ export interface ProviderError { readonly status: number; readonly message: stri
 - **Models.** They come from `GET {baseUrl}/models`. `context_length` becomes the context window and `top_provider.max_completion_tokens` the max output. `supported_parameters` containing `tools` sets tool calling. `architecture.input_modalities` containing `image` sets image input. `supported_parameters` containing `reasoning` gives the efforts `low`, `medium` and `high`. Only models whose output modalities include text are kept.
 - **Key check.** The model list is public, so `checkKey` calls OpenRouter's key-info endpoint instead.
 - **Effort.** `prepareBody` moves `reasoning_effort` into OpenRouter's `reasoning: { effort }` when the body has no `reasoning` of its own.
-- **Headers.** OpenRouter's optional attribution headers (`X-Title: ACP Hub`) are sent. The session header is sent only if OpenRouter documents one; see "Left to the builder".
+- **Headers.** OpenRouter's optional attribution headers (`X-Title: ACP Hub`) are sent. OpenRouter's docs now prefer `X-OpenRouter-Title` and still accept `X-Title`. OpenRouter documents an `x-session-id` header (sticky routing and observability, at most 256 characters; a `session_id` body field wins if both are sent). The hub sends it from `conversationId`.
 
 ### Model metadata on the wire
 
@@ -150,7 +150,7 @@ A provider model becomes a `ModelWire`:
   - `defaultEffort` is `medium` when the model offers it, otherwise the first effort. `effortTitle` is the shared `EFFORT_TITLE`.
 - When the list gives no numbers, the context window defaults to 128,000 and the max output to 16,384.
 
-Lists are saved where agents' lists are saved (`state.json`, key `server.models.<providerId>`, `modelsStateKey`). A saved list answers at once while a refresh runs in the background, as `ModelCatalog` does for agents. A provider that fails to list keeps its saved list. A provider with no saved list and a failing lookup publishes nothing; it never publishes a placeholder `default` model. Lookups are bounded by a timeout, so `/v1/models` never waits long on a provider.
+Lists are saved where agents' lists are saved (`state.json`, key `server.models.<providerId>`, `modelsStateKey`). A saved list answers at once while a refresh runs in the background, as `ModelCatalog` does for agents. A provider that fails to list keeps its saved list. A provider with no saved list and a failing lookup publishes nothing; it never publishes a placeholder `default` model. Lookups are bounded by a 10 s timeout (`PROVIDER_LIST_TIMEOUT_MS`), so `/v1/models` never waits long on a provider.
 
 ### Stored configuration
 
@@ -171,9 +171,7 @@ Lists are saved where agents' lists are saved (`state.json`, key `server.models.
    1. the `x-chat-id` header;
    2. `acp.chatId`;
    3. `acp.sessionKey`;
-   4. otherwise a stable id the server derives from the provider id and the conversation's first user message.
-
-   The last one is the same idea as the host's existing chat identity for stock clients; reuse it if it fits without dragging in the engine.
+   4. otherwise a stable id the server derives from the provider id and the conversation's first user message: `acp-` plus the first 32 hex characters of `sha256(providerId + "\n" + first user message text)`.
 3. **Upstream body.** The client's body is copied with these changes only:
    - `model` becomes the provider's own model id.
    - `acp` is removed.
@@ -196,9 +194,9 @@ Lists are saved where agents' lists are saved (`state.json`, key `server.models.
 6. **Unstreamed reply.** The reply is parsed, `model` is rewritten, `usage` is captured, and the reply is returned.
 7. **Errors.**
    - An upstream non-2xx is answered with the upstream status and an OpenAI-shaped `{ error: { message, type, code } }`. The message is built from the upstream's own error message, after `mapError`.
-   - A network failure or a timeout before the first byte answers 502, or 504 for the timeout.
-   - Once a stream has started, a failure ends it with an error chunk in the shape the agent path already uses for a failed stream.
-   - The key never appears in any message.
+   - A network failure or a timeout before the first byte answers 502, or 504 for the timeout. The wait for headers is 120 s (`PROVIDER_HEADERS_TIMEOUT_MS`). There is no total chat timeout beyond the client's.
+   - Once a stream has started, a failure ends it with the agent path's error chunk, `{ error: { message, type: 'server_error', code: 'provider_error', param: null } }`, then `data: [DONE]`.
+   - The key never appears in any message. It is masked as `***` in every message the hub sends or logs.
 8. **Usage.**
    - The captured usage is mapped to `AcpTokenUsage`. The default OpenAI mapping is:
      - cached = `prompt_tokens_details.cached_tokens`;
@@ -223,7 +221,7 @@ The hub keeps no state between requests on this path.
 
 This is the server's control page, and so also the sidebar.
 
-- **`ControlState` additions** (`src/ui/messages.ts`): `providers?: ProviderCardState[]` and `providerTypes?: Array<{ type; displayName; defaultBaseUrl; keyPrefix?; keyHelpUrl? }>`. `AgentCardState` and `agents` do not change.
+- **`ControlState` additions** (`src/ui/messages.ts`): `providers?: ProviderCardState[]` and `providerTypes?: Array<{ type; displayName; defaultBaseUrl; keyPrefix?; keyHelpUrl? }>`. `providerNotice?: string` holds the message of the last refused add and is shown on the Add row. `AgentCardState` and `agents` do not change.
 - **`ProviderCardState`** holds:
   - `id`, `type`, `typeName`, `label`, `displayName` (`<typeName> · <label>`) and `vendor` (the picker group, the same as `displayName`);
   - `enabled`, `baseUrl`, `defaultBaseUrl`, `headers` (the names and values the user saved) and `hasKey`;
@@ -252,7 +250,7 @@ This is the server's control page, and so also the sidebar.
   - On **Replace key**, a rejected key is not saved, the old key stays, and the card says why.
   - When the check cannot reach the provider, the key is saved with a warning and the status is `unchecked`.
   - A successful add refreshes the provider's models at once.
-- **Meters.** They are read on Refresh usage, and after a turn at most once a minute.
+- **Meters.** They are read on Refresh usage, and after a turn at most once a minute. A meter read is bounded by a 10 s timeout, the same as the model list.
 - **Server side.** The operations live in a new `ProviderControl` beside `ControlService` (its own file under `src/engine/providers/`), and `ControlPage` composes both. `ControlService` does not change.
 - **Neutrality.** Nothing on the page names a provider type in code, as for agents; the type list comes from the state.
 
@@ -279,10 +277,6 @@ This is client-side work, only in `src/hosts/vscode` and `src/extension.ts`.
 
 ## Left to the builder
 
-- **OpenRouter's session header.** Confirm whether OpenRouter documents a per-conversation session header and what it is called. If it does, send it from `conversationId`; if not, send none.
-- **The derived conversation id.** Pick how the fallback is computed. It must be stable across the turns of one conversation and must not need the agent engine.
-- **Timeouts.** Choose the connect timeout, the model-list timeout (short) and the meter timeout. Chat requests have no total timeout beyond the client's.
-- **Error chunk format.** Match whatever the agent path already emits when a stream fails after it has started.
 - **Card styling and wording.** Follow the existing cards and the house writing style.
 - **File split.** How `ProviderService`, `ProviderCatalog` and `ProviderControl` divide among files under `src/engine/providers/`, as long as the agent files listed under Anti-goals stay unchanged except where they compose the new parts.
 - **Tests.**

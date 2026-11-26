@@ -20,6 +20,8 @@ Client-specific code lives only under that client's host folder. For VS Code tha
 
 Agent knowledge is not client knowledge. How an agent names tools, takes a system prompt or reports usage belongs in `src/adapters` and `registry/agents.json`, written so that it holds for any client.
 
+`src/adapters/providers` is server code, so this rule covers it.
+
 If a change seems to need client knowledge in the server, put it in the client instead. If the server has to carry something, make it a neutral field of the wire contract (`src/hosts/http/wire.ts`) that the client fills in.
 
 The design behind this rule is `docs/superpowers/specs/2026-11-22-client-owned-system-prompt-design.md`.

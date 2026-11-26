@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Key-based providers. A plain HTTP model API reached with an API key, such as OpenCode Go or OpenRouter, can now be added on the control page beside the agents. A provider has its own key, switch, base URL and extra headers, and its models appear as `<providerId>/<model>`. Its usage shows on the usage chart. Known limitation: the VS Code picker does not send thinking back, so a reasoning model that needs `reasoning_content` on tool-call turns may refuse.
+
 ## 1.2.1
 
 - Fix **Manage sign-in** for Claude opening two browser tabs. The Claude login program opened a second sign-in page of its own next to the one the hub opens, and finishing in that tab did not give you the code to paste. Only the page that shows the code opens now.

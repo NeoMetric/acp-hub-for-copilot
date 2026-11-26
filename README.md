@@ -76,6 +76,16 @@ Claude and Codex can have more than one account (Windows only for now); Antigrav
 - **Reload** the VS Code window after adding or removing an account.
 - **Remove account** deletes its login, API key, chats and folder.
 
+## Key-based providers
+
+A key-based provider is a plain HTTP model API that you reach with an API key. It sits beside your agents. OpenCode Go and OpenRouter are supported.
+
+- **Add** one in the **Providers** section of the control page: pick the type, give it a label (1 to 20 letters, digits, spaces or hyphens) and paste the key. A key the provider rejects is not saved.
+- **Ids.** The provider id is `<idPrefix>-<label slug>`, and its models are `<providerId>/<model>`.
+- **One key** per provider. To use two keys, add two providers.
+- **Remove** deletes the provider, its key and its saved model list.
+- **Known limitation.** The VS Code picker does not send thinking back. A reasoning model that needs `reasoning_content` on tool-call turns may refuse the request.
+
 ## Settings and usage
 
 Configure each agent from its card or in `~/.acp-hub/config.json`. The cards show plan limits, cache hit rates and cache misses where the agent reports them.
