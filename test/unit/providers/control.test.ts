@@ -163,6 +163,44 @@ describe('ProviderControl', () => {
 		expect(await store.secrets.get(ID)).toBe('sk-new');
 	});
 
+	it('lets only one of two concurrent adds of the same label succeed, keeping its key', async () => {
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		checkKey = async () => { await gate; return { ok: true }; };
+		const { control } = build();
+		const first = control.add('opencode-go', 'work', KEY);
+		const second = control.add('opencode-go', 'work', 'sk-second');
+		await new Promise(resolve => setTimeout(resolve, 10));
+		release();
+		const outcomes = await Promise.all([first, second]);
+		expect(outcomes.filter(outcome => outcome.ok)).toHaveLength(1);
+		expect(outcomes.find(outcome => !outcome.ok)?.message).toMatch(/already/);
+		expect(config.providers).toEqual([{ id: ID, type: 'opencode-go', label: 'work' }]);
+		expect(await store.secrets.get(ID)).toBe(KEY);
+	});
+
+	it('does not save a replacement key for a provider removed during the check', async () => {
+		const { control } = build();
+		await control.add('opencode-go', 'work', KEY);
+		let release!: () => void;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		checkKey = async () => { await gate; return { ok: true }; };
+		const { control: other } = build();
+		const replacing = other.replaceKey(ID, 'sk-new');
+		await new Promise(resolve => setTimeout(resolve, 10));
+		await other.remove(ID);
+		release();
+		expect((await replacing).ok).toBe(false);
+		expect(await store.secrets.get(ID)).toBeUndefined();
+	});
+
+	it('keeps two overlapping edits of one provider', async () => {
+		const { control } = build();
+		await control.add('opencode-go', 'work', KEY);
+		await Promise.all([control.setBaseUrl(ID, 'https://other.test/v1'), control.setHeaders(ID, { 'X-Team': 'a' })]);
+		expect((config.providers as unknown[])[0]).toMatchObject({ baseUrl: 'https://other.test/v1', headers: { 'X-Team': 'a' } });
+	});
+
 	it('removes record, key, saved models and enabled setting', async () => {
 		const { control } = build();
 		await control.add('opencode-go', 'work', KEY);

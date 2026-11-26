@@ -29,6 +29,7 @@ export class ProviderControl {
 	private readonly meterReads = new Map<string, Promise<void>>();
 	private readonly lastMeterRead = new Map<string, number>();
 	private readonly listeners = new Set<(id: string) => void>();
+	private chain: Promise<unknown> = Promise.resolve();
 
 	constructor(private readonly deps: {
 		directory: ProviderDirectory;
@@ -84,7 +85,7 @@ export class ProviderControl {
 		const secret = key.trim();
 		const keyProblem = validateApiKey(secret, adapter.keyPrefix);
 		if (keyProblem?.severity === 'error') {
-			return { ok: false, message: keyProblem.message };
+			return { ok: false, message: redactKey(keyProblem.message, secret) };
 		}
 		const id = providerIdOf(adapter.idPrefix, label);
 		this.setStatus(id, 'checking');
@@ -95,15 +96,27 @@ export class ProviderControl {
 			return { ok: false, message: redactKey(`The provider rejected the key: ${check.message}`, secret) };
 		}
 		const record: ProviderRecord = { id, type: adapter.type, label: label.trim() };
-		await this.deps.secrets.set(id, secret);
-		try {
-			await this.writeRecords([...directory.list().map(provider => provider.record), record]);
-			await this.deps.writeConfig(settingKey(id, 'enabled'), true);
-		} catch (error) {
-			await this.deps.secrets.delete(id);
-			this.statuses.delete(id);
-			this.changed(id);
-			return { ok: false, message: redactKey(`Could not save the provider: ${messageOf(error)}`, secret) };
+		const saved = await this.locked(async (): Promise<ProviderOutcome | undefined> => {
+			// The check ran outside the lock, so the label may have been taken meanwhile.
+			const taken = new Set([...this.deps.takenIds(), ...directory.list().map(provider => provider.id)]);
+			const problem = validateProviderLabel(label, taken, adapter.idPrefix);
+			if (problem) {
+				return { ok: false, message: problem };
+			}
+			await this.deps.secrets.set(id, secret);
+			try {
+				await this.writeRecords([...directory.list().map(provider => provider.record), record]);
+				await this.deps.writeConfig(settingKey(id, 'enabled'), true);
+			} catch (error) {
+				await this.deps.secrets.delete(id);
+				this.statuses.delete(id);
+				this.changed(id);
+				return { ok: false, message: redactKey(`Could not save the provider: ${messageOf(error)}`, secret) };
+			}
+			return undefined;
+		});
+		if (saved) {
+			return saved;
 		}
 		this.setStatus(id, check.ok ? 'ok' : 'unchecked');
 		await this.deps.catalog.refresh(id);
@@ -113,7 +126,11 @@ export class ProviderControl {
 		return message ? { ok: true, message: redactKey(message, secret) } : { ok: true };
 	}
 
-	async remove(id: string): Promise<void> {
+	remove(id: string): Promise<void> {
+		return this.locked(() => this.removeNow(id));
+	}
+
+	private async removeNow(id: string): Promise<void> {
 		const { directory, catalog, secrets, writeConfig } = this.deps;
 		// The record goes first so a lookup still running finds no provider and saves nothing.
 		await this.writeRecords(directory.list().map(provider => provider.record).filter(record => record.id !== id));
@@ -126,9 +143,11 @@ export class ProviderControl {
 		this.changed(id);
 	}
 
-	async setEnabled(id: string, enabled: boolean): Promise<void> {
-		await this.deps.writeConfig(settingKey(id, 'enabled'), enabled);
-		this.changed(id);
+	setEnabled(id: string, enabled: boolean): Promise<void> {
+		return this.locked(async () => {
+			await this.deps.writeConfig(settingKey(id, 'enabled'), enabled);
+			this.changed(id);
+		});
 	}
 
 	async replaceKey(id: string, key: string): Promise<ProviderOutcome> {
@@ -139,16 +158,28 @@ export class ProviderControl {
 		const secret = key.trim();
 		const keyProblem = validateApiKey(secret, provider.adapter.keyPrefix);
 		if (keyProblem?.severity === 'error') {
-			return { ok: false, message: keyProblem.message };
+			return { ok: false, message: redactKey(keyProblem.message, secret) };
 		}
 		const previous = this.keyStatus(id);
 		this.setStatus(id, 'checking');
 		const check = await this.check(provider.adapter, { baseUrl: provider.baseUrl, key: secret, headers: provider.headers, fetch: this.deps.directory.fetch });
 		if (!check.ok && check.rejected) {
-			this.setStatus(id, previous);
+			if (this.deps.directory.find(id)) {
+				this.setStatus(id, previous);
+			}
 			return { ok: false, message: redactKey(`The provider rejected the key: ${check.message}. The old key is kept.`, secret) };
 		}
-		await this.deps.secrets.set(id, secret);
+		const gone = await this.locked(async () => {
+			// The provider may have been removed during the check; its key must not come back.
+			if (!this.deps.directory.find(id)) {
+				return true;
+			}
+			await this.deps.secrets.set(id, secret);
+			return false;
+		});
+		if (gone) {
+			return { ok: false, message: 'This provider was removed.' };
+		}
 		this.setStatus(id, check.ok ? 'ok' : 'unchecked');
 		const warnings = [keyProblem?.message, check.ok ? undefined : `The key was saved, but the provider could not be reached to check it: ${check.message}`];
 		const message = warnings.filter(Boolean).join(' ');
@@ -257,16 +288,25 @@ export class ProviderControl {
 		}
 	}
 
-	private async edit(id: string, change: (record: ProviderRecord) => void): Promise<ProviderOutcome> {
-		const records = this.deps.directory.list().map(provider => provider.record);
-		const record = records.find(candidate => candidate.id === id);
-		if (!record) {
-			return { ok: false, message: 'This provider is not configured.' };
-		}
-		change(record);
-		await this.writeRecords(records);
-		this.changed(id);
-		return { ok: true };
+	private edit(id: string, change: (record: ProviderRecord) => void): Promise<ProviderOutcome> {
+		return this.locked(async () => {
+			const records = this.deps.directory.list().map(provider => provider.record);
+			const record = records.find(candidate => candidate.id === id);
+			if (!record) {
+				return { ok: false, message: 'This provider is not configured.' };
+			}
+			change(record);
+			await this.writeRecords(records);
+			this.changed(id);
+			return { ok: true };
+		});
+	}
+
+	/** Runs one change at a time, so two of them never read the records and then each write over the other. */
+	private locked<T>(work: () => Promise<T>): Promise<T> {
+		const run = this.chain.then(work, work);
+		this.chain = run.catch(() => undefined);
+		return run;
 	}
 
 	private writeRecords(records: ProviderRecord[]): Promise<void> {
