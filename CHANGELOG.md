@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix Google chats losing tools such as `powershell`, `task` and `ask_user` once a chat offers many tools. The Antigravity CLI declares a server's tools only up to a size budget it shares with its own skills and agents, and silently drops the largest ones past it; the model then said it had no shell. A new Google setting, **Tool search** (on by default), lists the chat's tools behind two tools instead: `describe_tools` names every tool and returns the description and schema of the ones asked for, and `call_tool` runs one under its own name, so the client still sees and confirms the real tool. A tool's first use takes one extra lookup. Off declares every tool directly, as before. Applies to chats started after the change; an open Google chat misses the cache once when it next starts a session.
 - Key-based providers. A plain HTTP model API reached with an API key, such as OpenCode Go or OpenRouter, can now be added on the control page beside the agents. A provider has its own key, switch, base URL and extra headers, and its models appear as `<providerId>/<model>`. Its usage shows on the usage chart. Known limitation: the VS Code picker does not send thinking back, so a reasoning model that needs `reasoning_content` on tool-call turns may refuse.
 
 ## 1.2.1

@@ -96,6 +96,7 @@ Configure each agent from its card or in `~/.acp-hub/config.json`. The cards sho
   - **Google (Antigravity)**: keep it off. With it on, Google gets Copilot's prompt as it is and answers every request with a 429.
   - **Tool names**: the extension's tools come from an MCP server named `hub`, so the model sees `mcp__hub__*` (Claude, Codex) or `mcp_hub_*` (Google).
 - **Tool search** (Claude): loads tool descriptions only when needed, shrinking large requests.
+- **Tool search** (Google, on by default): the model sees two tools, `describe_tools` and `call_tool`, that describe and run the others. Antigravity silently drops the largest tools once a server's tool list passes its size budget, so with this off a chat with many tools can lose tools such as `powershell`.
 - **Default thinking effort**: used when a request names none. Claude starts at High; Codex and Antigravity leave it to the agent.
 
 ## Privacy and permissions

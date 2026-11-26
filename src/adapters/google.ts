@@ -269,6 +269,10 @@ export const googleAdapter: AgentAdapter = {
 	// file tools off the model then reasons for minutes about how to get at the content, so results are cut below that size.
 	maxToolResultChars: 3_500,
 	disableBuiltInTools: settings => !booleanSetting(settings, 'useAgentBuiltInTools'),
+	// The agent declares a server's tools only up to a size budget it shares with its skills and
+	// agents, and silently drops the largest ones past it, even from the list of tools it would load
+	// on demand. Two small tools that describe and run the others always fit.
+	defersTools: settings => stringSetting(settings, 'toolSearch', 'on') !== 'off',
 	mapError: mapQuotaError,
 	mergeConfig,
 	sessionParams,

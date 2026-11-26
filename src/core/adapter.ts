@@ -238,6 +238,11 @@ export interface AgentAdapter {
 	declaresBridgeOnModelLookup?: boolean;
 	/** Whether the agent's own tools must be turned off for this session (the chat's tools are used instead). */
 	disableBuiltInTools?(settings: AgentSettings): boolean;
+	/**
+	 * Whether the chat's tools are listed to the agent behind two tools, one that describes them and one
+	 * that runs them, instead of one by one: for an agent that silently leaves tools out of a large list.
+	 */
+	defersTools?(settings: AgentSettings): boolean;
 	/** Turns an error from the agent into the error the caller should see; `undefined` keeps the original. */
 	mapError?(error: unknown): Error | undefined;
 	/** Gets the whole child environment (process env plus `launch().env`) and returns the one to spawn with; may also remove variables. */

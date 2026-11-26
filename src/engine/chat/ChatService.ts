@@ -725,7 +725,10 @@ export class ChatService {
 	}
 
 	private async createChatSession(key: string, agent: AgentApi, owner: string, modelId: string, tools: readonly ToolDef[], context: ChatContext, reuse?: Reuse, effort?: string, lap?: Lap): Promise<ChatSession> {
-		const endpoint = await this.deps.bridge.registerSession(tools, (name, input, signal) => this.executeTool(key, name, input, signal), { maxResultChars: this.deps.adapter.maxToolResultChars });
+		const endpoint = await this.deps.bridge.registerSession(tools, (name, input, signal) => this.executeTool(key, name, input, signal), {
+			maxResultChars: this.deps.adapter.maxToolResultChars,
+			deferTools: this.deps.adapter.defersTools?.(this.settings ?? {}) ?? false,
+		});
 		lap?.(`tool bridge registered (${tools.length} tool(s))`);
 		try {
 			// A request that offers no tools is the host's own, such as a chat title: the
