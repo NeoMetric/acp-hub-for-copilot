@@ -53,12 +53,14 @@ export class ProviderCatalog {
 
 	private async lookup(id: string): Promise<ModelEntry[]> {
 		const { directory, state, log, timeoutMs = PROVIDER_LIST_TIMEOUT_MS } = this.deps;
-		const provider = directory.find(id);
-		const call = provider ? await directory.callOf(id) : undefined;
-		if (!provider || !call) {
-			return [];
-		}
+		let key: string | undefined;
 		try {
+			const provider = directory.find(id);
+			const call = provider ? await directory.callOf(id) : undefined;
+			if (!provider || !call) {
+				return [];
+			}
+			key = call.key;
 			const models = await withinTimeout(provider.adapter.listModels(call, AbortSignal.timeout(timeoutMs)), timeoutMs);
 			const entries = models.map(model => entryOf(provider, model));
 			if (entries.length > 0) {
@@ -67,7 +69,7 @@ export class ProviderCatalog {
 			return entries;
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			log(redactKey(`Could not read the models of ${id}: ${message}`, call.key), 'warn');
+			log(redactKey(`Could not read the models of ${id}: ${message}`, key), 'warn');
 			return [];
 		}
 	}

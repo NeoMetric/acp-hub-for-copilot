@@ -113,6 +113,12 @@ describe('provider directory and catalog', () => {
 		expect((await build().directory.callOf(ID))?.headers).toEqual({});
 	});
 
+	it('answers [] and logs when the key cannot be read', async () => {
+		store.secrets.get = async () => { throw new Error('secrets.json is unreadable'); };
+		expect(await build().catalog.modelsOf(ID)).toEqual([]);
+		expect(logs.some(line => line.includes('unreadable'))).toBe(true);
+	});
+
 	it('reads the enabled switch live', () => {
 		const { directory } = build();
 		expect(directory.isEnabled(ID)).toBe(true);
