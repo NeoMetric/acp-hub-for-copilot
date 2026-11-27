@@ -49,8 +49,8 @@ describe('the page nav', () => {
 	});
 
 	it('marks the view being shown as pressed', () => {
-		expect(renderNav('docs', { models: false, usage: false })).toMatch(/aria-pressed="true">Docs</);
-		expect(renderNav('server', { models: false, usage: false, server: true })).toMatch(/aria-pressed="true">Server settings</);
+		expect(renderNav('docs', { models: false, usage: false })).toMatch(/aria-current="page">Docs</);
+		expect(renderNav('server', { models: false, usage: false, server: true })).toMatch(/aria-current="page">Server settings</);
 	});
 });
 
@@ -93,7 +93,7 @@ describe('the docs view', () => {
 describe('the server header', () => {
 	it('links the address with the token and shows a green dot while the server is alive', () => {
 		const html = renderServerHeader(SERVER);
-		expect(html).toContain('status-dot alive');
+		expect(html).toContain('dot ok');
 		expect(html).toContain('href="http://127.0.0.1:8791/?token=abc"');
 		expect(html).toContain('target="_blank"');
 		expect(html).toContain('>127.0.0.1:8791<');
@@ -101,7 +101,7 @@ describe('the server header', () => {
 
 	it('shows a red dot and no link when the server does not answer', () => {
 		const html = renderServerHeader({ ...SERVER, alive: false });
-		expect(html).toContain('status-dot down');
+		expect(html).toContain('dot signal');
 		expect(html).not.toContain('href=');
 		expect(html).toContain('Server not reachable');
 		expect(html).toContain('127.0.0.1:8791');
@@ -116,7 +116,7 @@ describe('the server header', () => {
 describe('the server-down panel', () => {
 	it('says the server is not running, with the reason and a button to start one', () => {
 		const html = renderServerDown('The server on port 8791 is not running.');
-		expect(html).toContain('status-dot down');
+		expect(html).toContain('dot signal');
 		expect(html).toContain('Server not running');
 		expect(html).toContain('data-action="startServer"');
 		expect(html).toContain('The server on port 8791 is not running.');
@@ -424,7 +424,7 @@ describe('account cards', () => {
 	it('draws accounts as rows inside their type card', () => {
 		const html = renderCards([base(), work()]);
 		expect(html.match(/<section class="card"/g)).toHaveLength(1);
-		expect(html).toContain('<section class="card" data-agent="base">');
+		expect(html).toContain('<section class="card" data-agent="base" tabindex="-1">');
 		expect(html).toMatch(/data-action="setAccountsEnabled" data-agent="base"/);
 		expect(html).toMatch(/data-account="base"[^]*Default[^]*data-action="setEnabled" data-agent="base"/);
 		expect(html).toMatch(/data-account="base-work"[^]*Work[^]*data-action="setEnabled" data-agent="base-work"/);

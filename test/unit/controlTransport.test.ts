@@ -229,9 +229,9 @@ describe('the control transport', () => {
 		const httpRoot = new FakeRoot();
 		const http = httpChannel(withServer);
 		mountPage(http.transport, httpRoot as unknown as HTMLElement);
-		await vi.waitFor(() => expect(httpRoot.innerHTML).toContain('server-status'));
+		await vi.waitFor(() => expect(httpRoot.innerHTML).toContain('class="status"'));
 
-		expect(webviewRoot.innerHTML).toContain('status-dot alive');
+		expect(webviewRoot.innerHTML).toContain('dot ok');
 		expect(webviewRoot.innerHTML).toContain('127.0.0.1:8791');
 		expect(webviewRoot.innerHTML).toBe(httpRoot.innerHTML);
 	});

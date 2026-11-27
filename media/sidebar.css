@@ -940,10 +940,6 @@ main {
 
 /* Transitional: gives the old markup a basic look in the new tokens until
  * Tasks 4-6 rework each area. Each task deletes the rules for what it moves. */
-body {
-	padding: 8px;
-}
-
 .card,
 .docs-section {
 	margin-bottom: 12px;
@@ -954,9 +950,7 @@ body {
 }
 
 .card-head,
-.actions,
-.page-nav,
-.server-status {
+.actions {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -967,19 +961,9 @@ body {
 	margin-bottom: 8px;
 }
 
-.actions,
-.page-nav {
+.actions {
 	flex-wrap: wrap;
 	margin-bottom: 8px;
-}
-
-.server-status {
-	margin-bottom: 8px;
-	padding: 8px 12px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--panel);
-	font-family: var(--font-mono);
 }
 
 .bar-fill {

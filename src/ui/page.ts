@@ -5,9 +5,10 @@
 
 /// <reference lib="dom" />
 
+import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { GLOBAL_SETTINGS_ID, renderCards, renderModels, renderNav, renderProviders, renderServerDown, renderServerHeader, renderServerSettings, renderUsageView, type PageView, type UsageRange } from './render';
+import { GLOBAL_SETTINGS_ID, renderAttention, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -254,7 +255,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	function draw(): void {
 		if (linkError !== undefined) {
-			root.innerHTML = renderServerDown(linkError, starting);
+			root.innerHTML = `<div class="app">${renderServerDown(linkError, starting)}</div>`;
 			return;
 		}
 		const available = { models: models !== undefined, usage: usage !== undefined, server: server !== undefined };
@@ -275,7 +276,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 					: view === 'server' && server
 						? renderServerSettings(server, draftPort, portError)
 						: renderAgents();
-		root.innerHTML = (server ? renderServerHeader(server) : '') + renderNav(view, available) + body;
+		root.innerHTML = `<div class="app">${renderTopBar(view, available, server, false)}${renderAttention(attentionOf(agents, providers))}<main>${body}</main></div>`;
 		restoreKeyDrafts();
 		restoreCodeDrafts();
 		restoreNameDrafts();
@@ -285,6 +286,15 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			input?.focus();
 			input?.select();
 		}
+	}
+
+	/** Switches to the agents view and brings the card to the eye; the DOM calls are guarded for a root without them. */
+	function showCard(id: string): void {
+		view = 'agents';
+		draw();
+		const card = (root.querySelector?.(`section[data-agent="${id}"], section[data-provider-card="${id}"]`) as HTMLElement | null | undefined);
+		card?.scrollIntoView?.({ block: 'center' });
+		card?.focus?.();
 	}
 
 	/** Sends the typed port when it is one, and otherwise keeps it in the field with the reason. */
@@ -357,6 +367,10 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (action === 'showAgents' || action === 'showModels' || action === 'showUsage' || action === 'showDocs' || action === 'showServer') {
 			view = action === 'showModels' ? 'models' : action === 'showUsage' ? 'usage' : action === 'showDocs' ? 'docs' : action === 'showServer' ? 'server' : 'agents';
 			draw();
+			return;
+		}
+		if (action === 'showCard') {
+			showCard(target.dataset.target ?? '');
 			return;
 		}
 		if (action === 'saveServerPort') {

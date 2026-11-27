@@ -6,6 +6,7 @@
 import type { UsageWindow } from '../core/adapter';
 import { formatTokens } from './chart';
 import { escapeHtml } from './html';
+import type { AttentionItem } from './attention';
 import { SERVER_COMMAND } from './serverCommand';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingView, UsageHistoryView, UsagePoint } from './messages';
 import { renderAreaChart, renderChartLegend } from './chart';
@@ -189,7 +190,7 @@ function renderCard(agent: AgentCardState, settingsOpen: boolean, keyOpen: boole
 	const id = escapeHtml(agent.id);
 	const checked = agent.enabled ? ' checked' : '';
 
-	return `<section class="card" data-agent="${id}">`
+	return `<section class="card" data-agent="${id}" tabindex="-1">`
 		+ `<div class="card-head"><h2>${escapeHtml(agent.displayName)}</h2>`
 		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setEnabled" data-agent="${id}"${checked}> Enabled</label>${renderGear(agent, settingsOpen)}</div></div>`
 		+ `<div class="actions">${renderInstall(agent)}${renderAccount(agent)}</div>`
@@ -262,7 +263,7 @@ function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], set
 	}).join('');
 	// The type entry's error comes from adding or removing an account, so it belongs to the card, not to the Default row.
 	const cardError = type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '';
-	return `<section class="card" data-agent="${id}">`
+	return `<section class="card" data-agent="${id}" tabindex="-1">`
 		+ `<div class="card-head"><h2>${escapeHtml(type.displayName)}</h2>`
 		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setAccountsEnabled" data-agent="${id}"${type.accountsEnabled ? ' checked' : ''}> Enabled</label>${renderGear(type, settingsOpen)}</div></div>`
 		+ `<div class="actions">${renderInstall(type)}</div>`
@@ -285,7 +286,7 @@ export interface PageViews {
 export function renderNav(view: PageView, available: PageViews = { models: true, usage: false }): string {
 	const actions: Record<PageView, string> = { agents: 'showAgents', models: 'showModels', usage: 'showUsage', docs: 'showDocs', server: 'showServer' };
 	const tab = (target: PageView, label: string): string =>
-		`<button class="${view === target ? '' : 'secondary'}" data-action="${actions[target]}" aria-pressed="${view === target}">${label}</button>`;
+		`<button data-action="${actions[target]}"${view === target ? ' aria-current="page"' : ''}>${label}</button>`;
 	const tabs = [
 		tab('agents', 'Agents'),
 		...(available.models ? [tab('models', 'Models')] : []),
@@ -293,20 +294,46 @@ export function renderNav(view: PageView, available: PageViews = { models: true,
 		tab('docs', 'Docs'),
 		...(available.server ? [tab('server', 'Server settings')] : []),
 	];
-	return `<nav class="page-nav">${tabs.join('')}</nav>`;
+	return `<nav class="tabs" aria-label="Views">${tabs.join('')}</nav>`;
 }
 
 /**
- * The strip above the tabs: where the server answers, with the page's own address and token as a link, and a
- * dot that is green while the server is there. A server that is not there has nothing to open.
+ * The status at the right of the top bar: where the server answers, with the page's own address and token as a
+ * link, and a dot that is green while the server is there. A server that is not there has nothing to open.
  */
 export function renderServerHeader(server: ServerView): string {
 	const address = `127.0.0.1:${server.port}`;
 	if (!server.alive) {
-		return `<div class="server-status"><span class="status-dot down" role="img" aria-label="Server not reachable"></span><span>Server not reachable (${escapeHtml(address)})</span></div>`;
+		return `<div class="status"><span class="dot signal" role="img" aria-label="Server not reachable"></span><b>Not reachable</b><span class="mono">${escapeHtml(address)}</span></div>`;
 	}
-	return `<div class="server-status"><span class="status-dot alive" role="img" aria-label="Server running"></span>`
-		+ `<a class="server-link" href="${escapeHtml(server.url)}" target="_blank" rel="noopener" title="Open the dashboard in your browser">${escapeHtml(address)}</a></div>`;
+	return `<div class="status"><span class="dot ok" role="img" aria-label="Server running"></span><b>Running</b>`
+		+ `<a class="mono" href="${escapeHtml(server.url)}" target="_blank" rel="noopener" title="Open the dashboard in your browser">${escapeHtml(address)}</a></div>`;
+}
+
+const SERVER_DOWN_STATUS = `<div class="status"><span class="dot signal" role="img" aria-label="Server not running"></span><b>Not running</b></div>`;
+
+/**
+ * The top bar: the brand, the tabs and the server status. A page with no server shows the brand and a status
+ * that says so, and no tabs, since there is nothing to switch between.
+ */
+export function renderTopBar(view: PageView, available: PageViews, server: ServerView | undefined, down: boolean): string {
+	const brand = '<div class="brand">ACP Hub</div>';
+	if (down) {
+		return `<header class="topbar">${brand}${SERVER_DOWN_STATUS}</header>`;
+	}
+	return `<header class="topbar">${brand}${renderNav(view, available)}${server ? renderServerHeader(server) : ''}</header>`;
+}
+
+/** The line under the top bar: the one thing that needs the user, with its button, or a quiet all-clear. */
+export function renderAttention(item: AttentionItem | undefined): string {
+	if (!item) {
+		return '<div class="attention quiet"><span class="dot ok"></span><span>All agents ready</span></div>';
+	}
+	const id = escapeHtml(item.targetId);
+	const button = item.kind === 'signIn'
+		? `<button class="btn signal" data-action="signIn" data-agent="${id}">Sign in</button>`
+		: `<button class="btn signal" data-action="showCard" data-target="${id}">Show</button>`;
+	return `<div class="attention"><span class="dot signal"></span><span><b>${escapeHtml(item.text)}</b></span>${button}</div>`;
 }
 
 /**
@@ -315,19 +342,15 @@ export function renderServerHeader(server: ServerView): string {
  * that button is not what they want.
  */
 export function renderServerDown(reason: string, starting = false): string {
-	return `<div class="server-status down">`
-		+ `<span class="status-dot down" role="img" aria-label="Server not running"></span>`
-		+ `<span class="server-down-label">Server not running</span>`
+	return renderTopBar('agents', { models: false, usage: false }, undefined, true)
+		+ `<main><div class="server-down-help">`
 		+ `<button data-action="startServer"${starting ? ' disabled' : ''}>${starting ? 'Starting…' : 'Start server'}</button>`
-		+ `</div>`
-		+ `<div class="server-down-help">`
 		+ `<div class="note">${escapeHtml(reason)}</div>`
 		+ `<div class="note">Or run it yourself: paste this in a terminal.</div>`
 		+ `<pre><code>${escapeHtml(SERVER_COMMAND)}</code></pre>`
 		+ `<div class="note">Or set <code>acpHub.server.autoStart</code> to on, and a window starts it for you.</div>`
-		+ `</div>`;
+		+ `</div></main>`;
 }
-
 /** The Server settings view: the port, which applies after a restart, and the restart itself. */
 export function renderServerSettings(server: ServerView, draftPort: string | undefined, error?: string): string {
 	const locked = server.portFromEnv ? ' disabled' : '';
@@ -488,7 +511,7 @@ export function renderModels(models: ModelsView, notice?: string, options: { ref
 				+ `<div class="card-controls"><button data-action="saveNames" data-agent="${id}">Save</button><button class="secondary" data-action="cancelNames" data-agent="${id}">Cancel</button></div></div>`
 			: `<div class="card-head"><h2>${nameText(agent.provider.name, agent.provider.default)}</h2>`
 				+ `<button class="icon-button" data-action="editNames" data-agent="${id}" aria-label="Rename ${escapeHtml(agent.provider.name)} and its models" title="Rename">✎</button></div>`;
-		return `<section class="card" data-agent="${id}">${head}${rows}${empty}</section>`;
+		return `<section class="card" data-agent="${id}" tabindex="-1">${head}${rows}${empty}</section>`;
 	}).join('');
 	return `<div class="note">Names shown in the model pickers. Use the pencil to rename a provider and its models; clearing a name restores the agent's own.</div>`
 		+ status
@@ -575,7 +598,7 @@ function renderProvider(provider: ProviderCardState, ui: ProviderUi): string {
 		+ (usage.error ? `<div class="error">${escapeHtml(usage.error)}</div>` : '')
 		+ (hasMeters ? `<button class="link" data-action="refreshProviderUsage" data-provider="${id}">Refresh usage</button>` : '')
 		+ `</div>`;
-	return `<section class="card" data-provider-card="${id}">`
+	return `<section class="card" data-provider-card="${id}" tabindex="-1">`
 		+ `<div class="card-head"><h2>${escapeHtml(provider.displayName)}</h2>`
 		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}> Enabled</label></div></div>`
 		+ `<div class="actions"><span class="badge">${escapeHtml(keyText)}</span><button class="secondary" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace key</button></div>`

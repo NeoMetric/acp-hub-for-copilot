@@ -44,21 +44,21 @@ describe('the server header and views of the page', () => {
 	it('draws the header and the nav, with Docs and Server settings, when the host has a server', () => {
 		const { root } = mount(STATE);
 
-		expect(root.innerHTML).toContain('class="server-link"');
+		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).toContain('data-action="showDocs"');
 		expect(root.innerHTML).toContain('data-action="showServer"');
-		expect(root.innerHTML.indexOf('server-status')).toBeLessThan(root.innerHTML.indexOf('page-nav'));
+		expect(root.innerHTML.indexOf('class="tabs"')).toBeLessThan(root.innerHTML.indexOf('class="status"'));
 	});
 
 	it('keeps the header on every view', () => {
 		const { root, button } = mount(STATE);
 
 		root.fire('click', button('showDocs'));
-		expect(root.innerHTML).toContain('class="server-link"');
+		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).toContain('docs-view');
 
 		root.fire('click', button('showServer'));
-		expect(root.innerHTML).toContain('class="server-link"');
+		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).toContain('data-server-port');
 	});
 
@@ -67,8 +67,8 @@ describe('the server header and views of the page', () => {
 
 		deliver({ ...STATE, server: { ...SERVER, alive: false } });
 
-		expect(root.innerHTML).toContain('status-dot down');
-		expect(root.innerHTML).not.toContain('status-dot alive');
+		expect(root.innerHTML).toContain('dot signal');
+		expect(root.innerHTML).not.toContain('Running');
 	});
 
 	it('sends the port that was typed when Save is clicked', () => {
@@ -123,7 +123,7 @@ describe('a page whose host reaches no server', () => {
 		expect(root.innerHTML).toContain('Server not running');
 		expect(root.innerHTML).toContain('The server on port 8791 is not running.');
 		expect(root.innerHTML).toContain('data-action="startServer"');
-		expect(root.innerHTML).not.toContain('page-nav');
+		expect(root.innerHTML).not.toContain('class="tabs"');
 	});
 
 	it('sends startServer when the button is clicked, and says it is starting', () => {
@@ -142,7 +142,7 @@ describe('a page whose host reaches no server', () => {
 
 		deliver(STATE);
 
-		expect(root.innerHTML).toContain('class="server-link"');
+		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).not.toContain('Server not running');
 	});
 });
