@@ -242,6 +242,11 @@ export function activate(context: vscode.ExtensionContext): void {
 	});
 	const sidebar = new SidebarHost(relay, {
 		assetUri: relative => vscode.Uri.joinPath(context.extensionUri, relative),
+		theme: () => {
+			const kind = vscode.window.activeColorTheme.kind;
+			return kind === vscode.ColorThemeKind.Light || kind === vscode.ColorThemeKind.HighContrastLight ? 'light' : 'dark';
+		},
+		onThemeChange: listener => vscode.window.onDidChangeActiveColorTheme(() => listener()),
 	});
 
 	// An agent that was installed, uninstalled, switched on or off, signed in or given a key changes

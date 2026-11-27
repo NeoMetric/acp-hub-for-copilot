@@ -121,6 +121,7 @@ export enum StatusBarAlignment { Left = 1, Right = 2 }
 export enum ConfigurationTarget { Global = 1, Workspace = 2, WorkspaceFolder = 3 }
 export enum ProgressLocation { Notification = 15 }
 export enum InputBoxValidationSeverity { Info = 1, Warning = 2, Error = 3 }
+export enum ColorThemeKind { Light = 1, Dark = 2, HighContrast = 3, HighContrastLight = 4 }
 
 export interface MockStatusBarItem {
 	name?: string;
@@ -150,6 +151,8 @@ export const window = {
 		return item;
 	},
 	createOutputChannel: () => ({}),
+	activeColorTheme: { kind: ColorThemeKind.Dark },
+	onDidChangeActiveColorTheme: (_listener: () => void) => ({ dispose() {} }),
 	showInformationMessage: async (..._args: unknown[]): Promise<unknown> => undefined,
 	showWarningMessage: async (..._args: unknown[]): Promise<unknown> => undefined,
 	showErrorMessage: async (..._args: unknown[]): Promise<unknown> => undefined,

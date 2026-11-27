@@ -27,3 +27,5 @@ media/icon.jpg
 docs/**
 scripts/**
 storage-paths.json
+.impeccable/**
+PRODUCT.md

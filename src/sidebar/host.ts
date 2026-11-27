@@ -12,6 +12,10 @@ import type { ControlTransport } from '../ui/transport';
 export interface SidebarPageDeps {
 	/** Uri of a file inside the extension folder, for example `dist/sidebar.js`. */
 	assetUri(relativePath: string): vscode.Uri;
+	/** The window's colour theme, which the page reads from `data-theme`; without it the page follows the system. */
+	theme?: () => 'light' | 'dark';
+	/** Tells when the theme changed, so an open view is rebuilt with the new one. */
+	onThemeChange?: (listener: () => void) => { dispose(): void };
 }
 
 /**
@@ -37,7 +41,10 @@ export class SidebarHost implements vscode.WebviewViewProvider {
 		});
 		this.unsubscribe = unsubscribe;
 		view.webview.onDidReceiveMessage((action: ControlAction) => { this.transport.send(action); });
+		// A new page reloads, sends `ready` and gets the state again.
+		const themeWatch = this.deps.onThemeChange?.(() => { view.webview.html = this.buildHtml(view.webview); });
 		view.onDidDispose(() => {
+			themeWatch?.dispose();
 			unsubscribe();
 			if (this.unsubscribe === unsubscribe) {
 				this.unsubscribe = undefined;
@@ -52,11 +59,14 @@ export class SidebarHost implements vscode.WebviewViewProvider {
 		const csp = [
 			`default-src 'none'`,
 			`style-src ${webview.cspSource} 'unsafe-inline'`,
+			`font-src ${webview.cspSource}`,
 			`script-src 'nonce-${nonce}'`,
 		].join('; ');
+		const theme = this.deps.theme?.();
+		const themeAttribute = theme ? ` data-theme="${theme}"` : '';
 
 		return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en"${themeAttribute}>
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
