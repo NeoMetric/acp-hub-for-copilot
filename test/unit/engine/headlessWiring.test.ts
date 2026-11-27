@@ -157,8 +157,12 @@ describe('headless composition wiring', () => {
 		expect(view.days[0]?.v.some(tokens => tokens > 0)).toBe(true);
 	});
 
-	it('reads the transcript detail from config.json', async () => {
+	it('defaults to full restoration and respects an explicitly saved compact setting', async () => {
 		const composition = gateway();
+		expect(composition.transcriptOptions().detail).toBe('full');
+
+		await composition.host.writeSetting('resume.transcriptDetail', 'compact');
+
 		expect(composition.transcriptOptions().detail).toBe('compact');
 
 		await composition.host.writeSetting('resume.transcriptDetail', 'full');

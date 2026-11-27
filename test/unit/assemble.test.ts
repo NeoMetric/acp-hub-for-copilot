@@ -48,7 +48,8 @@ describe('buildPromptBlocks catching a session up', () => {
 		const transcript = (blocks[0] as { text: string }).text;
 		expect(transcript).toContain('<conversation_since_your_last_turn>');
 		expect(transcript).toContain('User: 2');
-		expect(transcript).toContain('Assistant: codex reply\n[called tools: run]');
+		expect(transcript).toContain('Assistant: codex reply\n[tool call run: {}]');
+		expect(transcript).toContain('[tool result: output]');
 		expect(transcript).toContain('Assistant: codex done');
 		expect(transcript).toContain('User: 3');
 		expect(transcript).toContain('Assistant: codex reply 3');
@@ -70,6 +71,55 @@ describe('buildPromptBlocks catching a session up', () => {
 
 		expect((blocks[0] as { text: string }).text).toContain('<conversation_so_far>');
 		expect((blocks[0] as { text: string }).text).not.toContain('<conversation_since_your_last_turn>');
+	});
+});
+
+describe('buildPromptBlocks restoration detail', () => {
+	it('restores old messages beyond the compact size limit and tool results by default', () => {
+		const earlier = `oldest-message-${'x'.repeat(50000)}`;
+		const messages = [user(earlier), assistant(toolCall('c', 'run')), user(toolResult('c')), user('continue')];
+		const blocks = buildPromptBlocks(messages, 3, 3, true, session, log);
+		const transcript = (blocks[0] as { text: string }).text;
+
+		expect(transcript.includes(earlier)).toBe(true);
+		expect(transcript).toContain('[tool result: output]');
+	});
+
+	it.each([true, false])('restores all text, tool arguments and results in full mode (new session: %s)', restoreContext => {
+		const input = { command: 'argument-'.repeat(200) };
+		const output = 'result-'.repeat(1000);
+		const earlier = 'oldest-message-'.repeat(4000);
+		const messages = [
+			user('already seen'), assistant('own reply'),
+			user(earlier),
+			assistant('checking', { type: 'tool-call', callId: 'c', name: 'run', input }),
+			user({ type: 'tool-result', callId: 'c', content: [{ type: 'text', text: output }] }),
+			assistant('finished'), user('continue'),
+		];
+		const blocks = buildPromptBlocks(messages, restoreContext ? 6 : 1, 6, restoreContext, session, log, {
+			detail: 'full', maxCharacters: 100, maxToolResultCharacters: 10,
+		});
+		const transcript = (blocks[0] as { text: string }).text;
+
+		expect(transcript).toContain(`User: ${earlier}`);
+		expect(transcript).toContain(`[tool call run: ${JSON.stringify(input)}]`);
+		expect(transcript).toContain(`[tool result: ${output}]`);
+		expect(transcript).not.toContain('character(s) cut');
+		expect(blocks[1]).toEqual({ type: 'text', text: 'continue' });
+	});
+
+	it('keeps compact restoration bounded and omits tool details', () => {
+		const messages = [user(`oldest-message-${'x'.repeat(50000)}`), assistant(toolCall('c', 'run')), user(toolResult('c')), assistant('recent reply'), user('continue')];
+		const blocks = buildPromptBlocks(messages, 4, 4, true, session, log, {
+			detail: 'compact', maxCharacters: 100, maxToolResultCharacters: 10,
+		});
+		const transcript = (blocks[0] as { text: string }).text;
+
+		expect(transcript).not.toContain('oldest-message');
+		expect(transcript).toContain('[called tools: run]');
+		expect(transcript).toContain('[tool results omitted]');
+		expect(transcript).toContain('Assistant: recent reply');
+		expect(transcript).not.toContain('output');
 	});
 });
 

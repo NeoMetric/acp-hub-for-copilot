@@ -28,9 +28,9 @@ function renderInfo(label: string, description: string): string {
 }
 
 /** An undefined `agentId` renders a setting that applies to every agent. */
-function renderSetting(agentId: string | undefined, setting: SettingView): string {
+function renderSetting(agentId: string | undefined, setting: SettingView, disabled = false): string {
 	const owner = agentId === undefined ? 'data-global="true"' : `data-agent="${escapeHtml(agentId)}"`;
-	const attributes = `${owner} data-key="${escapeHtml(setting.key)}" data-type="${setting.type}" title="${escapeHtml(setting.description)}"`;
+	const attributes = `${owner} data-key="${escapeHtml(setting.key)}" data-type="${setting.type}" title="${escapeHtml(setting.description)}"${disabled ? ' disabled' : ''}`;
 	const optionsHelp = (setting.options ?? []).map((option, index) => setting.optionDescriptions?.[index] ? `${option}: ${setting.optionDescriptions[index]}` : '').filter(Boolean).join(' ');
 	const info = renderInfo(setting.label, [setting.description, optionsHelp].filter(Boolean).join(' '));
 	const label = `<span class="lbl">${escapeHtml(setting.label)}${info}</span>`;
@@ -766,10 +766,11 @@ export function renderGlobalSettings(settings: SettingView[], open: boolean): st
 	if (settings.length === 0 || !open) {
 		return '';
 	}
+	const full = settings.some(setting => setting.key === 'resume.transcriptDetail' && setting.value === 'full');
 	return `<section class="panel global-settings"><div class="panel-head"><h2>Settings for all ACP agents</h2>`
 		+ `<button class="btn icon" data-action="toggleSettings" data-agent="${GLOBAL_SETTINGS_ID}" aria-label="Close settings for all ACP agents">${icon('close')}</button></div>`
 		+ `<p class="caption">Applies to ACP agent processes, not API Key providers.</p>`
-		+ settings.map(setting => renderSetting(undefined, setting)).join('') + `</section>`;
+		+ settings.map(setting => renderSetting(undefined, setting, full && (setting.key === 'resume.transcriptMaxCharacters' || setting.key === 'resume.transcriptMaxToolResultCharacters'))).join('') + `</section>`;
 }
 
 export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], keyEntry: ReadonlySet<string> = new Set(), accountUi: AccountUi = {}): string {

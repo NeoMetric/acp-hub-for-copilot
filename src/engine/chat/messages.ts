@@ -446,24 +446,21 @@ function toContentBlock(part: Part): AcpContentBlock {
 		: { type: 'text', text: part.type === 'text' ? part.text : '' };
 }
 
-/** Upper bound for the restored conversation, so a long chat cannot swamp the new turn. */
+/** Upper bound for a compact restored conversation. Full restoration has no character limits. */
 export const TRANSCRIPT_MAX_CHARACTERS = 40_000;
 
-/** Upper bound for one tool result in a `full` transcript, so a single file read cannot crowd out the rest. */
+/** Retained for saved settings; compact omits results and full restores them without clipping. */
 export const TRANSCRIPT_MAX_TOOL_RESULT_CHARACTERS = 4_000;
 
-/** Upper bound for the arguments of one tool call in a `full` transcript. */
-const TRANSCRIPT_MAX_TOOL_INPUT_CHARACTERS = 1_000;
-
 export interface TranscriptOptions {
-	/** `compact` names the tools that ran; `full` also includes their arguments and results as text. */
+	/** `compact` names the tools that ran; `full` includes all text, arguments and results without clipping. */
 	readonly detail: 'compact' | 'full';
 	readonly maxCharacters: number;
 	readonly maxToolResultCharacters: number;
 }
 
 export const DEFAULT_TRANSCRIPT_OPTIONS: TranscriptOptions = {
-	detail: 'compact',
+	detail: 'full',
 	maxCharacters: TRANSCRIPT_MAX_CHARACTERS,
 	maxToolResultCharacters: TRANSCRIPT_MAX_TOOL_RESULT_CHARACTERS,
 };
@@ -476,14 +473,10 @@ export function readTranscriptOptions(config: ConfigReader): TranscriptOptions {
 	};
 
 	return {
-		detail: config.get<string>('resume.transcriptDetail') === 'full' ? 'full' : DEFAULT_TRANSCRIPT_OPTIONS.detail,
+		detail: config.get<string>('resume.transcriptDetail') === 'compact' ? 'compact' : DEFAULT_TRANSCRIPT_OPTIONS.detail,
 		maxCharacters: positive('resume.transcriptMaxCharacters', DEFAULT_TRANSCRIPT_OPTIONS.maxCharacters),
 		maxToolResultCharacters: positive('resume.transcriptMaxToolResultCharacters', DEFAULT_TRANSCRIPT_OPTIONS.maxToolResultCharacters),
 	};
-}
-
-function clip(text: string, limit: number): string {
-	return text.length > limit ? `${text.slice(0, limit)}… [${text.length - limit} more character(s) cut]` : text;
 }
 
 function toolResultText(part: Extract<Part, { type: 'tool-result' }>): string {
@@ -493,7 +486,7 @@ function toolResultText(part: Extract<Part, { type: 'tool-result' }>): string {
 /**
  * Renders earlier messages as one text block, for an ACP session that did not
  * live through them: after a window reload, an agent restart, or an edit that
- * rewrote the history. The newest messages win when the budget runs out.
+ * rewrote the history. In compact mode, the newest messages win when the budget runs out.
  * `missed` words the framing for a live session that did not answer part of
  * the chat, because the user had another agent answer it.
  */
@@ -520,11 +513,11 @@ export function toTranscriptBlock(messages: readonly ChatMessage[], options: Tra
 		const results = toolResultsOf(message);
 		if (full) {
 			for (const call of calls) {
-				lines.push(`[tool call ${call.name}: ${clip(JSON.stringify(call.input ?? {}), TRANSCRIPT_MAX_TOOL_INPUT_CHARACTERS)}]`);
+				lines.push(`[tool call ${call.name}: ${JSON.stringify(call.input ?? {})}]`);
 			}
 			for (const result of results) {
 				const output = toolResultText(result).trim();
-				lines.push(output.length > 0 ? `[tool result: ${clip(output, options.maxToolResultCharacters)}]` : '[tool result: no text]');
+				lines.push(output.length > 0 ? `[tool result: ${output}]` : '[tool result: no text]');
 			}
 		} else {
 			if (calls.length > 0) {
@@ -545,18 +538,20 @@ export function toTranscriptBlock(messages: readonly ChatMessage[], options: Tra
 		}
 	}
 
-	const kept: string[] = [];
-	let used = 0;
-	for (let index = entries.length - 1; index >= 0; index--) {
-		const remaining = maxCharacters - used;
-		if (remaining <= 0) {
-			break;
+	const kept: string[] = full ? entries : [];
+	if (!full) {
+		let used = 0;
+		for (let index = entries.length - 1; index >= 0; index--) {
+			const remaining = maxCharacters - used;
+			if (remaining <= 0) {
+				break;
+			}
+			const entry = entries[index];
+			// An entry that does not fit keeps its end, where the latest words are.
+			const fitted = entry.length > remaining ? `…${entry.slice(entry.length - remaining + 1)}` : entry;
+			kept.unshift(fitted);
+			used += fitted.length;
 		}
-		const entry = entries[index];
-		// An entry that does not fit keeps its end, where the latest words are.
-		const fitted = entry.length > remaining ? `…${entry.slice(entry.length - remaining + 1)}` : entry;
-		kept.unshift(fitted);
-		used += fitted.length;
 	}
 
 	if (kept.length === 0) {
