@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { UsageWindow } from '../core/adapter';
+import { providerIdOf } from '../core/provider';
 import { formatTokens } from './chart';
 import { escapeHtml } from './html';
 import { readyCountOf, type AttentionItem } from './attention';
@@ -600,8 +601,11 @@ export interface ProviderUi {
 	readonly confirmRemove?: ReadonlySet<string>;
 	/** Providers whose Replace key field is open. */
 	readonly keyEntry?: ReadonlySet<string>;
-	/** The type and label chosen in the Add provider row. */
-	readonly add?: { readonly type?: string; readonly label?: string };
+	/** Types selected from Add API Key provider, before their first key is saved. */
+	readonly adding?: ReadonlySet<string>;
+	readonly addDrafts?: ReadonlyMap<string, string>;
+	readonly openSettings?: ReadonlySet<string>;
+	readonly pendingAdds?: ReadonlyMap<string, string>;
 	/** The base URL typed for each provider, until it is sent. */
 	readonly urlDrafts?: ReadonlyMap<string, string>;
 	/** The header rows being edited for each provider, until they are sent. */
@@ -617,22 +621,27 @@ const KEY_STATUS_TEXT: Record<ProviderCardState['keyStatus'], string> = {
 	checking: 'Checking the key...',
 };
 
-function renderProviderAdd(types: ProviderTypeView[], ui: ProviderUi): string {
-	const chosen = types.find(type => type.type === ui.add?.type) ?? types[0];
-	const options = types.map(type => `<option value="${escapeHtml(type.type)}"${type.type === chosen?.type ? ' selected' : ''}>${escapeHtml(type.displayName)}</option>`).join('');
-	const placeholder = chosen?.keyPrefix ? ` placeholder="${escapeHtml(chosen.keyPrefix)}..."` : '';
-	const notice = ui.notice ? `<div class="error">${escapeHtml(ui.notice)}</div>` : '';
-	const help = chosen?.keyHelpUrl && /^https?:\/\//i.test(chosen.keyHelpUrl)
-		? `<a class="link" href="${escapeHtml(chosen.keyHelpUrl)}" target="_blank" rel="noopener">Get a key${icon('external')}</a>`
+function renderProviderHelp(type: ProviderTypeView): string {
+	return type.keyHelpUrl && /^https?:\/\//i.test(type.keyHelpUrl)
+		? `<a class="link" href="${escapeHtml(type.keyHelpUrl)}" target="_blank" rel="noopener">Get a key${icon('external')}</a>`
 		: '';
-	return `<div class="panel add-provider">`
-		+ `<h3>Add provider</h3>`
-		+ `<div class="fld"><label for="provider-add-type">Type</label><select class="field" id="provider-add-type" data-provider-add="type">${options}</select></div>`
-		+ `<div class="fld"><label for="provider-add-label">Label</label><input class="field" id="provider-add-label" type="text" placeholder="Label" data-provider-add="label" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(ui.add?.label ?? '')}"></div>`
-		+ `<div class="fld"><label for="provider-add-key">API key</label><input class="field" id="provider-add-key" type="password" data-provider-add="key" autocomplete="off" spellcheck="false"${placeholder}></div>`
-		+ `<div class="row"><button class="btn primary" data-action="addProvider">${icon('plus')}Add</button>${help}</div>`
-		+ notice
-		+ `</div>`;
+}
+
+function renderProviderAdd(type: ProviderTypeView, ui: ProviderUi, additional: boolean): string {
+	const id = escapeHtml(type.type);
+	const label = ui.addDrafts?.get(type.type) ?? '';
+	const disabled = ui.pendingAdds?.has(type.type) ? ' disabled' : '';
+	const placeholder = type.keyPrefix ? ` placeholder="${escapeHtml(type.keyPrefix)}..."` : '';
+	const name = additional
+		? `<div class="fld"><label for="provider-add-label-${id}">Account label</label><input class="field" id="provider-add-label-${id}" type="text" data-provider-add="label" data-provider-type="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(label)}"${disabled}></div>`
+		: '';
+	const preview = type.idPrefix
+		? `<p class="caption preview">Its models appear as <span class="mono" data-provider-preview="${id}">${escapeHtml(providerIdOf(type.idPrefix, label))}/&lt;model&gt;</span></p>` : '';
+	return name
+		+ `<div class="fld"><label for="provider-add-key-${id}">API key</label><input class="field" id="provider-add-key-${id}" type="password" data-provider-add="key" data-provider-type="${id}" autocomplete="off" spellcheck="false"${placeholder}${disabled}></div>`
+		+ `<div class="row"><button class="btn primary" data-action="addProvider" data-provider-type="${id}"${disabled}>${additional ? `${icon('plus')}Add` : 'Save'}</button>`
+		+ (!additional ? `<button class="btn" data-action="cancelProviderAdd" data-provider-type="${id}"${disabled}>Cancel</button>` : '')
+		+ renderProviderHelp(type) + `</div>` + preview;
 }
 
 function renderProviderHeaders(provider: ProviderCardState, ui: ProviderUi): string {
@@ -647,23 +656,45 @@ function renderProviderHeaders(provider: ProviderCardState, ui: ProviderUi): str
 		+ `<button class="btn primary sm" data-action="saveProviderHeaders" data-provider="${id}">Save headers</button></div></div>`;
 }
 
-function renderProvider(provider: ProviderCardState, ui: ProviderUi): string {
+function renderProviderConnection(provider: ProviderCardState, ui: ProviderUi): string {
 	const id = escapeHtml(provider.id);
 	const disabled = provider.busy ? ' disabled' : '';
 	const url = ui.urlDrafts?.get(provider.id) ?? provider.baseUrl;
 	const resetUrl = provider.baseUrl !== provider.defaultBaseUrl
 		? `<button class="btn" data-action="resetProviderBaseUrl" data-provider="${id}"${disabled}>Use default</button>`
 		: '';
-	const keyText = provider.hasKey ? KEY_STATUS_TEXT[provider.keyStatus] : 'No key';
-	const keyEntry = ui.keyEntry?.has(provider.id)
+	return `<div class="fld"><label for="provider-url-${id}">Base URL</label>`
+		+ `<input class="field mono" id="provider-url-${id}" type="text" data-provider-field="baseUrl" data-provider="${id}" autocomplete="off" spellcheck="false" value="${escapeHtml(url)}">`
+		+ `<div class="row"><button class="btn sm" data-action="saveProviderBaseUrl" data-provider="${id}"${disabled}>Save URL</button>${resetUrl}</div></div>`
+		+ renderProviderHeaders(provider, ui);
+}
+
+function renderProviderKey(provider: ProviderCardState, ui: ProviderUi, type: ProviderTypeView): string {
+	const id = escapeHtml(provider.id);
+	const disabled = provider.busy ? ' disabled' : '';
+	return !provider.hasKey || ui.keyEntry?.has(provider.id)
 		? `<div class="row"><input class="field" type="password" aria-label="New API key" data-provider-field="key" data-provider="${id}" autocomplete="off" spellcheck="false">`
-			+ `<button class="btn primary" data-action="replaceProviderKey" data-provider="${id}"${disabled}>Replace</button><button class="btn" data-action="cancelProviderKey" data-provider="${id}">Cancel</button></div>`
+			+ `<button class="btn primary" data-action="replaceProviderKey" data-provider="${id}"${disabled}>${provider.hasKey ? 'Replace' : 'Save'}</button>`
+			+ (provider.hasKey ? `<button class="btn" data-action="cancelProviderKey" data-provider="${id}">Cancel</button>` : '')
+			+ `</div><div class="row">${renderProviderHelp(type)}</div>`
 		: '';
+}
+
+function renderProviderAccountSettings(provider: ProviderCardState, ui: ProviderUi): string {
+	const id = escapeHtml(provider.id);
+	const disabled = provider.busy ? ' disabled' : '';
 	const remove = ui.confirmRemove?.has(provider.id)
 		? `<p class="caption">Remove ${escapeHtml(provider.displayName)}? Its key is deleted.</p>`
 			+ `<div class="row"><button class="btn" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
 			+ `<button class="btn" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
-		: `<button class="btn" data-action="removeProvider" data-provider="${id}"${disabled}>Remove</button>`;
+		: `<button class="btn" data-action="removeProvider" data-provider="${id}"${disabled}>Remove account</button>`;
+	return `<div class="acct-settings"><div class="account-name">${escapeHtml(provider.label || 'Default')}</div>`
+		+ `<div class="row"><button class="btn sm" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace key</button>${remove}</div></div>`;
+}
+
+function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type: ProviderTypeView, named: boolean): string {
+	const id = escapeHtml(provider.id);
+	const disabled = provider.busy ? ' disabled' : '';
 	const { usage } = provider;
 	const hasMeters = usage.status !== 'unsupported';
 	const meters = !hasMeters && usage.windows.length === 0 && !usage.cacheMisses ? '' : usage.windows.map(renderWindow).join('')
@@ -672,41 +703,73 @@ function renderProvider(provider: ProviderCardState, ui: ProviderUi): string {
 		+ (usage.note ? `<p class="caption">${escapeHtml(usage.note)}</p>` : '')
 		+ (usage.error ? `<div class="error">${escapeHtml(usage.error)}</div>` : '');
 	const refreshUsage = hasMeters ? renderRefresh('refreshProviderUsage', `data-provider="${id}"`, 'Refresh usage') : '';
-	return `<section class="panel" data-provider-card="${id}" tabindex="-1">`
-		+ `<div class="panel-head"><h2 class="name">${escapeHtml(provider.displayName)}</h2>`
-		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}></label></div>`
-		+ `<div class="kv"><span>API key</span><span>${escapeHtml(keyText)}</span></div>`
-		+ `<div class="kv"><span>Models</span><span class="num">${provider.modelCount}</span></div>`
-		+ `<div class="row"><button class="btn sm" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace key</button></div>`
-		+ keyEntry
-		+ `<div class="fld"><label for="provider-url-${id}">Base URL</label>`
-		+ `<input class="field mono" id="provider-url-${id}" type="text" data-provider-field="baseUrl" data-provider="${id}" autocomplete="off" spellcheck="false" value="${escapeHtml(url)}">`
-		+ `<div class="row"><button class="btn sm" data-action="saveProviderBaseUrl" data-provider="${id}"${disabled}>Save URL</button>${resetUrl}</div></div>`
-		+ renderProviderHeaders(provider, ui)
+	const keyText = provider.hasKey ? KEY_STATUS_TEXT[provider.keyStatus] : 'API key needed';
+	return `<div${named ? ' class="acct"' : ''} data-provider-account="${id}" tabindex="-1">`
+		+ (named ? `<div class="acct-head"><span class="name">${escapeHtml(provider.label || 'Default')}</span>`
+			+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}></label></div>` : '')
+		+ `<p class="plan${provider.hasKey ? '' : ' needs'}">${escapeHtml(keyText)}${provider.hasKey ? ` · ${provider.modelCount} models` : ''}</p>`
+		+ renderProviderKey(provider, ui, type)
 		+ (provider.busy ? `<p class="caption">${escapeHtml(provider.busy)}</p>` : '')
 		+ (provider.error ? `<div class="error">${escapeHtml(provider.error)}</div>` : '')
 		+ meters
-		+ `<div class="foot"><span class="acts">${remove}</span><span class="acts">${refreshUsage}`
-		+ `<button class="btn" data-action="refreshProviderModels" data-provider="${id}"${disabled}>${icon('refresh')}Refresh models</button></span></div>`
-		+ `</section>`;
+		+ `<div class="foot"><span class="acts"></span><span class="acts">${refreshUsage}`
+		+ renderMore(provider.displayName, [`<button role="menuitem" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace API key</button>`]) + `</span></div></div>`;
 }
 
-/** The Providers section: one panel for each provider, then the add form. */
+function renderProviderGroup(type: ProviderTypeView, accounts: ProviderCardState[], ui: ProviderUi): string {
+	const id = escapeHtml(type.type);
+	const first = accounts[0];
+	const open = ui.openSettings?.has(type.type) === true;
+	const busy = accounts.some(account => account.busy) ? ' disabled' : '';
+	const enabled = accounts.some(account => account.enabled);
+	const settings = first && open
+		? `<div class="drawer"><h3>Shared</h3><p class="caption">Saving the URL or headers applies to all accounts.</p>`
+			+ (accounts.some(account => account.baseUrl !== first.baseUrl || JSON.stringify(Object.entries(account.headers).sort()) !== JSON.stringify(Object.entries(first.headers).sort()))
+				? '<p class="caption">Accounts currently use different connection settings. The fields show the first account; saving replaces that setting for all accounts.</p>' : '')
+			+ renderProviderConnection(first, ui)
+			+ `<h3 class="per-account">Per account</h3>`
+			+ accounts.map(account => renderProviderAccountSettings(account, ui)).join('')
+			+ `<h3 class="per-account">Add account</h3>` + renderProviderAdd(type, ui, true) + `</div>` : '';
+	return `<section class="panel" data-provider-card="${escapeHtml(first?.id ?? type.type)}" tabindex="-1">`
+		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>`
+		+ (first ? `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderTypeEnabled" data-provider-type="${id}"${enabled ? ' checked' : ''}${busy}></label>` : '') + `</div>`
+		+ (first ? accounts.map(account => renderProviderAccount(account, ui, type, accounts.length > 1 || Boolean(account.label))).join('')
+			: `<p class="plan needs">API key needed</p>` + renderProviderAdd(type, ui, false))
+		+ (first ? `<div class="foot card-foot"><span class="acts"><button class="btn" data-action="refreshProviderTypeModels" data-provider-type="${id}"${busy}>${icon('refresh')}Refresh models</button></span>`
+			+ `<span class="acts"><button class="btn" data-action="toggleProviderSettings" data-provider-type="${id}" aria-label="Settings for ${escapeHtml(type.displayName)}" aria-expanded="${open}">${icon('settings')}Settings</button></span></div>` : '')
+		+ settings + `</section>`;
+}
+
+/** One card per API type, with separate keys, switches and usage for its accounts. */
 export function renderProviders(providers: ProviderCardState[], types: ProviderTypeView[], ui: ProviderUi): string {
-	return `<div class="lower"><div>`
-		+ `<div class="panel-head"><h2>Providers</h2></div>`
-		+ (providers.length > 0 ? `<div class="grid-2">${providers.map(provider => renderProvider(provider, ui)).join('')}</div>` : '')
-		+ (types.length > 0 ? renderProviderAdd(types, ui) : '')
-		+ `</div></div>`;
+	const groups = new Map(types.map(type => [type.type, type]));
+	for (const provider of providers) {
+		if (!groups.has(provider.type)) {
+			groups.set(provider.type, { type: provider.type, displayName: provider.typeName, defaultBaseUrl: provider.defaultBaseUrl });
+		}
+	}
+	const available = types.filter(type => !providers.some(provider => provider.type === type.type) && !ui.adding?.has(type.type));
+	const choices = available.map(type => `<button role="menuitem" data-action="selectProviderType" data-provider-type="${escapeHtml(type.type)}">${escapeHtml(type.displayName)}</button>`).join('');
+	const add = choices ? `<details class="menu-anchor"><summary class="btn">${icon('plus')}Add API Key provider</summary><div class="menu" role="menu">${choices}</div></details>` : '';
+	const cards = [...groups.values()].filter(type => providers.some(provider => provider.type === type.type) || ui.adding?.has(type.type))
+		.map(type => renderProviderGroup(type, providers.filter(provider => provider.type === type.type), ui)).join('');
+	const ready = providers.filter(provider => provider.enabled && provider.hasKey && provider.keyStatus !== 'rejected').length;
+	const needsKey = providers.filter(provider => provider.enabled && (!provider.hasKey || provider.keyStatus === 'rejected')).length + (ui.adding?.size ?? 0);
+	return `<div class="provider-section"><div class="page-head"><div><h1>API Key providers</h1><p class="subtitle">${ready} ready${needsKey ? ` · ${needsKey} needs a key` : ''}</p></div>${add}</div>`
+		+ (ui.notice ? `<div class="error" role="status">${escapeHtml(ui.notice)}</div>` : '')
+		+ (cards ? `<div class="grid-2">${cards}</div>` : '<p class="empty">Add an API Key provider to use a model API with your own key.</p>') + `</div>`;
 }
 
 export const GLOBAL_SETTINGS_ID = '*global';
 
 export function renderGlobalSettings(settings: SettingView[], open: boolean): string {
-	if (settings.length === 0) {
+	if (settings.length === 0 || !open) {
 		return '';
 	}
-	return `<details class="disclosure global-settings"${open ? ' open' : ''}><summary>Settings for all agents${icon('chevron')}</summary><div class="drawer">${settings.map(setting => renderSetting(undefined, setting)).join('')}</div></details>`;
+	return `<section class="panel global-settings"><div class="panel-head"><h2>Settings for all ACP agents</h2>`
+		+ `<button class="btn icon" data-action="toggleSettings" data-agent="${GLOBAL_SETTINGS_ID}" aria-label="Close settings for all ACP agents">${icon('close')}</button></div>`
+		+ `<p class="caption">Applies to ACP agent processes, not API Key providers.</p>`
+		+ settings.map(setting => renderSetting(undefined, setting)).join('') + `</section>`;
 }
 
 export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], keyEntry: ReadonlySet<string> = new Set(), accountUi: AccountUi = {}): string {
@@ -718,11 +781,12 @@ export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<
 	const available = types.filter(agent => !agent.visible);
 	const choices = available.map(agent => `<button role="menuitem" data-action="addAgent" data-agent="${escapeHtml(agent.id)}">${escapeHtml(agent.displayName)}</button>`).join('');
 	const addAgent = available.length
-		? `<details class="menu-anchor add-agent"><summary class="btn">${icon('plus')}Add agent</summary><div class="menu" role="menu">${choices}</div></details>`
+		? `<details class="menu-anchor add-agent"><summary class="btn">${icon('plus')}Add ACP agent</summary><div class="menu" role="menu">${choices}</div></details>`
 		: '';
 	const { ready, needsSignIn } = readyCountOf(agents);
 	const subtitle = `${ready} ready${needsSignIn > 0 ? ` · ${needsSignIn} needs sign-in` : ''}`;
-	return `<div class="page-head"><div><h1>Agents</h1><p class="subtitle">${subtitle}</p></div>${addAgent}</div>`
-		+ (cards ? `<div class="grid-4">${cards}</div>` : '')
-		+ renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID));
+	const globalButton = globalSettings.length ? `<button class="btn" data-action="toggleSettings" data-agent="${GLOBAL_SETTINGS_ID}" aria-expanded="${openSettings.has(GLOBAL_SETTINGS_ID)}">${icon('settings')}Settings for all ACP agents</button>` : '';
+	return `<div class="page-head"><div><h1>ACP agents</h1><p class="subtitle">${subtitle}</p></div><span class="acts">${globalButton}${addAgent}</span></div>`
+		+ renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID))
+		+ (cards ? `<div class="grid-2">${cards}</div>` : '');
 }

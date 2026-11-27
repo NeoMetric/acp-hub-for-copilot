@@ -311,7 +311,7 @@ export class ControlPage {
 			...(this.models ? { models: await this.models.view(), notice: this.notice, refreshing: this.refreshing } : {}),
 			...(this.usage ? { usage: await this.usage.view() } : {}),
 			...(this.server ? { server: this.server.view() } : {}),
-			...(this.providers ? { providers: await this.providerCards(this.providers), providerTypes: this.providers.types().map(({ type, displayName, defaultBaseUrl, keyPrefix, keyHelpUrl }) => ({ type, displayName, defaultBaseUrl, keyPrefix, keyHelpUrl })), providerNotice: this.providerNotice } : {}),
+			...(this.providers ? { providers: await this.providerCards(this.providers), providerTypes: this.providers.types(), providerNotice: this.providerNotice } : {}),
 		};
 	}
 

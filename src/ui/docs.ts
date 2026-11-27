@@ -24,7 +24,7 @@ const SERVER = section('Server', `
 <li><code>acpHub.server.idleTimeoutMinutes</code>: idle minutes before the server closes (default 30; <code>0</code> never).</li>
 <li><code>acpHub.server.detached</code>: run outside VS Code so it survives closing a window (default on).</li>
 <li><code>acpHub.server.autoStart</code>: start when a window loads (default on).</li>
-<li><strong>Settings for all agents</strong> (Agents tab): how earlier chats are restored, and their size limits.</li>
+<li><strong>Settings for all ACP agents</strong> (ACP agents section): how earlier chats are restored, and their size limits. Does not apply to API Key providers.</li>
 <li><strong>Keep history for</strong> (Usage tab): days of token usage kept.</li>
 </ul>
 <p>The idle limit and <strong>Detached</strong> apply to the next server that starts; run <strong>ACP Hub: Stop Server</strong> to apply them.</p>`);

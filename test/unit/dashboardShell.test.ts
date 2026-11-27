@@ -201,14 +201,20 @@ describe('the top bar', () => {
 });
 
 describe('the Agents view order', () => {
-	it('puts Settings for all agents after Providers, at the end', () => {
-		const { root } = mount({
+	it('keeps shared ACP settings in the ACP section, before API Key providers', () => {
+		const { root, click } = mount({
 			agents: [agent('a')], server: SERVER, models: MODELS, providers: [provider('p')],
 			globalSettings: [{ key: 'x', label: 'X', description: '', type: 'boolean', value: true, default: true }] as never,
 		});
 
 		const html = root.innerHTML;
 		expect(html.indexOf('data-provider-card="p"')).toBeGreaterThan(html.indexOf('data-agent="a"'));
-		expect(html.indexOf('Settings for all agents')).toBeGreaterThan(html.indexOf('data-provider-card="p"'));
+		expect(html.indexOf('Settings for all ACP agents')).toBeLessThan(html.indexOf('<h1>API Key providers</h1>'));
+		expect(html).not.toContain('data-global="true"');
+		click({ action: 'toggleSettings', agent: '*global' });
+		expect(root.innerHTML.indexOf('data-global="true"')).toBeLessThan(root.innerHTML.indexOf('<h1>API Key providers</h1>'));
+		expect(root.innerHTML).toContain('data-global="true"');
+		click({ action: 'toggleSettings', agent: '*global' });
+		expect(root.innerHTML).not.toContain('data-global="true"');
 	});
 });

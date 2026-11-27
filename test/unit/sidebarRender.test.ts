@@ -308,17 +308,17 @@ describe('renderCards', () => {
 		expect(html).toContain('token-weighted cache hit rate');
 	});
 
-	it('renders the settings for all agents below the cards', () => {
-		const html = renderCards([card()], new Set(), [{ key: 'resume.transcriptDetail', label: 'Restored chat detail', description: '', type: 'enum', value: 'full', options: ['compact', 'full'] }]);
-		expect(html.indexOf('Settings for all agents')).toBeGreaterThanOrEqual(0);
-		expect(html.indexOf('Settings for all agents')).toBeGreaterThan(html.indexOf('class="panel"'));
+	it('opens settings for ACP agents above their cards', () => {
+		const html = renderCards([card()], new Set(['*global']), [{ key: 'resume.transcriptDetail', label: 'Restored chat detail', description: '', type: 'enum', value: 'full', options: ['compact', 'full'] }]);
+		expect(html.indexOf('Settings for all ACP agents')).toBeGreaterThanOrEqual(0);
+		expect(html.indexOf('data-global="true"')).toBeLessThan(html.indexOf('<section class="panel" data-agent="one"'));
 		expect(html).toContain('data-global="true"');
 		expect(html).toContain('<option value="full" selected>');
 	});
 
 	it('offers hidden supported agents for adding', () => {
 		const html = renderCards([card({ visible: false })]);
-		expect(html).toContain('Add agent</summary>');
+		expect(html).toContain('Add ACP agent</summary>');
 		expect(html).toContain('data-action="addAgent"');
 		expect(html).not.toContain('class="panel"');
 	});

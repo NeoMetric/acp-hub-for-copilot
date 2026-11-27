@@ -63,7 +63,7 @@ describe('ControlPage providers', () => {
 		expect((await pageOf().state()).providerTypes).toBeUndefined();
 
 		const state = await pageOf(fakeProviders().control).state();
-		expect(state.providerTypes).toEqual([{ type: 'opencode-go', displayName: 'OpenCode Go', defaultBaseUrl: 'https://example.test/v1', keyPrefix: 'sk-' }]);
+		expect(state.providerTypes).toEqual([{ type: 'opencode-go', idPrefix: 'opencode', displayName: 'OpenCode Go', defaultBaseUrl: 'https://example.test/v1', keyPrefix: 'sk-' }]);
 		expect(state.providers?.[0]).toMatchObject({
 			id: 'opencode-work', type: 'opencode-go', typeName: 'OpenCode Go', label: 'work',
 			displayName: 'OpenCode Go · work', vendor: 'OpenCode Go · work', hasKey: true, keyStatus: 'ok',

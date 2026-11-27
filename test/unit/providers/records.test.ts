@@ -11,6 +11,16 @@ describe('provider records', () => {
 		expect(providerIdOf('opencode', '  My  Work-- Key ')).toBe('opencode-my-work-key');
 	});
 
+	it('round-trips a default account alongside existing labelled records without renaming them', () => {
+		const stored = [
+			{ id: 'opencode', type: 'opencode-go', label: '' },
+			{ id: 'opencode-work', type: 'opencode-go', label: 'Work', baseUrl: 'https://work.test/v1' },
+		];
+		const warnings: string[] = [];
+		expect(readProviders(configOf({ providers: stored }), message => warnings.push(message))).toEqual(stored);
+		expect(warnings).toEqual([]);
+	});
+
 	it('refuses bad labels and taken ids', () => {
 		expect(validateProviderLabel('', new Set(), 'opencode')).toMatch(/1 to 20/);
 		expect(validateProviderLabel('a'.repeat(21), new Set(), 'opencode')).toMatch(/1 to 20/);

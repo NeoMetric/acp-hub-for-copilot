@@ -76,19 +76,22 @@ Claude and Codex can have more than one account (Windows only for now); Antigrav
 - **Reload** the VS Code window after adding or removing an account.
 - **Remove account** deletes its login, API key, chats and folder.
 
-## Key-based providers
+## API Key providers
 
 A key-based provider is a plain HTTP model API that you reach with an API key. It sits beside your agents. OpenCode Go and OpenRouter are supported.
 
-- **Add** one in the **Providers** section of the control page: pick the type, give it a label (1 to 20 letters, digits, spaces or hyphens) and paste the key. A key the provider rejects is not saved.
-- **Ids.** The provider id is `<idPrefix>-<label slug>`, and its models are `<providerId>/<model>`.
-- **One key** per provider. To use two keys, add two providers.
-- **Remove** deletes the provider, its key and its saved model list.
+- **Add API Key provider** in the control page opens a menu of types not yet configured. Pick one and save its first key; no label is needed. A key the provider rejects is not saved.
+- **One card per type.** Add another key under **Settings > Add account**, with a label (1 to 20 letters, digits, spaces or hyphens). Each account has its own key, switch and usage; the card's switch changes all its accounts.
+- **Ids.** The first account uses the bare prefix, such as `opencode/<model>`. A named account uses a hyphen, such as `opencode-work/<model>`. Existing labelled providers keep their names, IDs, keys and model references; no Default account is invented for them.
+- **Connection settings** are in the card's **Settings**. Saving a base URL or headers applies that setting to all accounts of the type. Existing differences are kept until you save; new accounts inherit the first account's connection settings.
+- **Remove account** deletes that account, its key and its saved model list.
 - **Known limitation.** The VS Code picker does not send thinking back. A reasoning model that needs `reasoning_content` on tool-call turns may refuse the request.
 
 ## Settings and usage
 
 Configure each agent from its card or in `~/.acp-hub/config.json`. The cards show plan limits, cache hit rates and cache misses where the agent reports them.
+
+The control page distinguishes **ACP agents**, which run local processes, from **API Key providers**, which call model APIs. **Settings for all ACP agents** opens above the ACP agent cards and does not apply to API Key providers.
 
 - **Replace the system prompt** (off by default; the extension reads it on every request). The server writes no prompt text; the VS Code extension builds the prompt and sends it as sections:
   - **On**: Copilot's system prompt as it is, plus the extension's functional notes, replaces the agent's built-in prompt.

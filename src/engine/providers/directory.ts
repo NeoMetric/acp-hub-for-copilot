@@ -50,7 +50,7 @@ export class ProviderDirectory {
 					id: record.id,
 					record,
 					adapter,
-					displayName: `${adapter.displayName} · ${record.label}`,
+					displayName: record.label ? `${adapter.displayName} · ${record.label}` : adapter.displayName,
 					baseUrl: record.baseUrl ?? adapter.defaultBaseUrl,
 					headers: { ...record.headers },
 				});

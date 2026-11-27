@@ -684,6 +684,7 @@ main {
 
 .page-head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: 16px;
@@ -1302,6 +1303,32 @@ main {
 .global-settings > .drawer {
 	border-top: 0;
 	margin-top: 0;
+}
+
+.provider-section {
+	margin-top: 40px;
+}
+
+.card-foot {
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+
+.per-account {
+	margin-top: 20px;
+}
+
+.preview {
+	margin-top: 4px;
+}
+
+.empty {
+	margin-top: 16px;
+	padding: 24px 16px;
+	border: 1px dashed var(--line);
+	border-radius: 8px;
+	color: var(--mute);
+	text-align: center;
 }
 
 .acct {

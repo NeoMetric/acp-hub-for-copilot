@@ -9,19 +9,19 @@ const TYPES: ProviderTypeView[] = [
 
 describe('the key help link of the add row', () => {
 	it('links to the page where a key is made for the selected type', () => {
-		const html = renderProviders([], TYPES, {});
+		const html = renderProviders([], TYPES, { adding: new Set(['type-one']) });
 		expect(html).toContain('href="https://one.test/keys?a=1&amp;b=2"');
 		expect(html).toContain('Get a key');
 		expect(html).toContain('rel="noopener"');
 	});
 
 	it('shows no link for a type without one', () => {
-		const html = renderProviders([], TYPES, { add: { type: 'type-two', label: '' } });
+		const html = renderProviders([], TYPES, { adding: new Set(['type-two']) });
 		expect(html).not.toContain('Get a key');
 	});
 
 	it('shows no link for an address that is not http or https', () => {
-		const html = renderProviders([], [{ ...TYPES[0], keyHelpUrl: 'javascript:alert(1)' }], {});
+		const html = renderProviders([], [{ ...TYPES[0], keyHelpUrl: 'javascript:alert(1)' }], { adding: new Set(['type-one']) });
 		expect(html).not.toContain('Get a key');
 	});
 });

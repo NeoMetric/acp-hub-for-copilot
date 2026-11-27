@@ -5,6 +5,11 @@ import type { AcpTokenUsage } from './protocol';
 export const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const DEFAULT_MAX_OUTPUT = 16_384;
 
+export function providerIdOf(idPrefix: string, label: string): string {
+	const slug = label.trim().toLowerCase().replace(/[ -]+/g, '-');
+	return slug ? `${idPrefix}-${slug}` : idPrefix;
+}
+
 /** The registry data of a provider type, as `registry/providers.json` holds it. */
 export interface ProviderTypeEntry {
 	type: string;

@@ -114,6 +114,42 @@ describe('ProviderControl', () => {
 		expect(await store.secrets.get(ID)).toBeUndefined();
 	});
 
+	it('adds a label-free first account with a bare id and requires names for subsequent accounts', async () => {
+		const { control, directory } = build();
+		expect((await control.add('opencode-go', '', KEY)).ok).toBe(true);
+		expect(config.providers).toEqual([{ id: 'opencode', type: 'opencode-go', label: '' }]);
+		expect(directory.find('opencode')?.displayName).toBe('OpenCode Go');
+		expect(await store.secrets.get('opencode')).toBe(KEY);
+		expect(control.modelCount('opencode')).toBe(1);
+		expect((await control.add('opencode-go', '', 'sk-other')).ok).toBe(false);
+		expect((await control.add('opencode-go', 'Work', 'sk-work')).ok).toBe(true);
+		expect(directory.list().map(provider => provider.id)).toEqual(['opencode', 'opencode-work']);
+	});
+
+	it('preserves existing labelled providers and uses their connection settings for an added account', async () => {
+		const { control, directory } = build();
+		await control.add('opencode-go', 'Work', KEY);
+		await control.setBaseUrl(ID, 'https://custom.test/v1');
+		await control.setHeaders(ID, { 'X-Team': 'work' });
+		const calls: ProviderCall[] = [];
+		listModels = async call => { calls.push(call); return MODELS; };
+		expect((await control.add('opencode-go', 'Home', 'sk-home')).ok).toBe(true);
+		expect(directory.find(ID)?.displayName).toBe('OpenCode Go · Work');
+		expect(directory.find('opencode-home')).toMatchObject({ baseUrl: 'https://custom.test/v1', headers: { 'X-Team': 'work' } });
+		expect(calls.every(call => call.baseUrl === 'https://custom.test/v1' && call.headers['X-Team'] === 'work')).toBe(true);
+		expect((await control.add('opencode-go', '', 'sk-default')).ok).toBe(false);
+	});
+
+	it('checks bare ids against agents and overlapping default-account adds', async () => {
+		taken.add('opencode');
+		const { control } = build();
+		expect((await control.add('opencode-go', '', KEY)).message).toMatch(/already/);
+		taken.delete('opencode');
+		const outcomes = await Promise.all([control.add('opencode-go', '', KEY), control.add('opencode-go', '', 'sk-second')]);
+		expect(outcomes.filter(outcome => outcome.ok)).toHaveLength(1);
+		expect(await store.secrets.get('opencode')).toBe(KEY);
+	});
+
 	it('treats a 401 or 403 from listing models as a rejection, and other failures as unreachable', async () => {
 		listModels = async () => { throw new ProviderHttpError(403, 'no'); };
 		const { control } = build();

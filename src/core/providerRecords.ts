@@ -1,6 +1,8 @@
-import type { ProviderAdapter } from './provider';
+import { providerIdOf, type ProviderAdapter } from './provider';
 import { findProviderAdapter } from './providers';
 import type { ConfigReader } from './settings';
+
+export { providerIdOf } from './provider';
 
 /** One key-based provider, as `config.json` stores it. */
 export interface ProviderRecord {
@@ -22,10 +24,6 @@ const HEADER_NAME = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
 
 /** Headers the hub sets itself; a provider's extra headers may not replace them. */
 const RESERVED_HEADERS: ReadonlySet<string> = new Set(['authorization', 'content-type', 'host', 'content-length']);
-
-export function providerIdOf(idPrefix: string, label: string): string {
-	return `${idPrefix}-${label.trim().toLowerCase().replace(/[ -]+/g, '-')}`;
-}
 
 /** The message that says why the label cannot be used, or `undefined` when it can. */
 export function validateProviderLabel(label: string, takenIds: ReadonlySet<string>, idPrefix: string): string | undefined {

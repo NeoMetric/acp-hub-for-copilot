@@ -98,10 +98,20 @@ export class ProviderControl {
 		if (!adapter) {
 			return { ok: false, message: 'This provider type is not known.' };
 		}
-		const taken = new Set([...this.deps.takenIds(), ...directory.list().map(provider => provider.id)]);
-		const labelProblem = validateProviderLabel(label, taken, adapter.idPrefix);
-		if (labelProblem) {
-			return { ok: false, message: labelProblem };
+		const labelProblem = (): string | undefined => {
+			const existing = directory.list();
+			const taken = new Set([...this.deps.takenIds(), ...existing.map(provider => provider.id)]);
+			if (label.trim() === '') {
+				if (taken.has(adapter.idPrefix)) {
+					return 'An agent, account or provider with this name already exists.';
+				}
+				return existing.some(provider => provider.adapter.type === type) ? 'Enter a label for an additional account.' : undefined;
+			}
+			return validateProviderLabel(label, taken, adapter.idPrefix);
+		};
+		const problem = labelProblem();
+		if (problem) {
+			return { ok: false, message: problem };
 		}
 		const secret = key.trim();
 		const keyProblem = validateApiKey(secret, adapter.keyPrefix);
@@ -109,18 +119,24 @@ export class ProviderControl {
 			return { ok: false, message: redactKey(keyProblem.message, secret) };
 		}
 		const id = providerIdOf(adapter.idPrefix, label);
+		const connection = directory.list().find(provider => provider.adapter.type === type);
+		const baseUrl = connection?.baseUrl ?? adapter.defaultBaseUrl;
+		const headers = connection?.headers ?? {};
 		this.setStatus(id, 'checking');
-		const check = await this.check(adapter, { baseUrl: adapter.defaultBaseUrl, key: secret, headers: {}, fetch: directory.fetch });
+		const check = await this.check(adapter, { baseUrl, key: secret, headers, fetch: directory.fetch });
 		if (!check.ok && check.rejected) {
 			this.statuses.delete(id);
 			this.changed(id);
 			return { ok: false, message: redactKey(`The provider rejected the key: ${check.message}`, secret) };
 		}
-		const record: ProviderRecord = { id, type: adapter.type, label: label.trim() };
+		const record: ProviderRecord = {
+			id, type: adapter.type, label: label.trim(),
+			...(baseUrl !== adapter.defaultBaseUrl ? { baseUrl } : {}),
+			...(Object.keys(headers).length ? { headers: { ...headers } } : {}),
+		};
 		const saved = await this.locked(async (): Promise<ProviderOutcome | undefined> => {
 			// The check ran outside the lock, so the label may have been taken meanwhile.
-			const taken = new Set([...this.deps.takenIds(), ...directory.list().map(provider => provider.id)]);
-			const problem = validateProviderLabel(label, taken, adapter.idPrefix);
+			const problem = labelProblem();
 			if (problem) {
 				return { ok: false, message: problem };
 			}

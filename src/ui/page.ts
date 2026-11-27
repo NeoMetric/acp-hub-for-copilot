@@ -6,9 +6,10 @@
 /// <reference lib="dom" />
 
 import { attentionOf } from './attention';
+import { providerIdOf } from '../core/provider';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { GLOBAL_SETTINGS_ID, renderAttention, renderCards, renderGlobalSettings, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { renderAttention, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -55,9 +56,11 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	let providerTypes: ProviderTypeView[] = [];
 	let providerNotice: string | undefined;
 	let localProviderNotice: string | undefined;
-	/** The Add provider row as typed; the key is cleared as soon as it is sent. */
-	const providerAdd: { type?: string; label: string; key: string } = { label: '', key: '' };
-	let pendingProviderLabel: string | undefined;
+	const addingProviders = new Set<string>();
+	const providerSettings = new Set<string>();
+	const providerLabels = new Map<string, string>();
+	const providerAddKeys = new Map<string, string>();
+	const pendingProviderAdds = new Map<string, string>();
 	const providerKeyEntry = new Set<string>();
 	const providerKeyDrafts = new Map<string, string>();
 	const confirmRemoveProvider = new Set<string>();
@@ -120,18 +123,19 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (!providers) {
 			return renderCards(agents, openSettings, globalSettings, keyEntry, { confirmRemove, nameDrafts });
 		}
-		const cards = renderCards(agents, openSettings, [], keyEntry, { confirmRemove, nameDrafts });
-		const add = { type: providerAdd.type, label: providerAdd.label };
+		const cards = renderCards(agents, openSettings, globalSettings, keyEntry, { confirmRemove, nameDrafts });
 		return cards + renderProviders(providers, providerTypes, {
-			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, add, urlDrafts, headerDrafts, notice: localProviderNotice ?? providerNotice,
-		}) + renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID));
+			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, adding: addingProviders,
+			addDrafts: providerLabels, openSettings: providerSettings, pendingAdds: pendingProviderAdds,
+			urlDrafts, headerDrafts, notice: localProviderNotice ?? providerNotice,
+		});
 	}
 
 	/** Keys are only ever in these fields and drafts; they are dropped the moment they are sent. */
 	function restoreProviderKeys(): void {
 		for (const input of Array.from(root.querySelectorAll?.('input[data-provider-add="key"], input[data-provider-field="key"]') ?? []) as HTMLInputElement[]) {
 			if (input.dataset?.providerAdd === 'key') {
-				input.value = providerAdd.key;
+				input.value = providerAddKeys.get(input.dataset.providerType ?? '') ?? '';
 			} else if (input.dataset?.providerField === 'key') {
 				input.value = providerKeyDrafts.get(input.dataset.provider ?? '') ?? '';
 			}
@@ -147,21 +151,29 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		return rows;
 	}
 
-	function addProvider(): void {
-		const providerType = providerAdd.type ?? providerTypes[0]?.type;
-		const label = providerAdd.label.trim();
-		const key = providerAdd.key.trim();
-		if (!providerType || !label || !key) {
-			localProviderNotice = 'Enter a label and a key.';
+	function addProvider(providerType: string): void {
+		if (pendingProviderAdds.has(providerType)) {
+			return;
+		}
+		const additional = providers?.some(provider => provider.type === providerType) === true;
+		const label = additional ? (providerLabels.get(providerType) ?? '').trim() : '';
+		const key = (providerAddKeys.get(providerType) ?? '').trim();
+		if (!key || (additional && !label)) {
+			localProviderNotice = additional ? 'Enter an account label and a key.' : 'Enter an API key.';
 			draw();
 			return;
 		}
 		localProviderNotice = undefined;
 		// The label stays until the state shows the provider, so a refused add can be tried again.
-		pendingProviderLabel = label.toLowerCase();
-		providerAdd.key = '';
+		pendingProviderAdds.set(providerType, label.toLowerCase());
+		providerAddKeys.delete(providerType);
 		transport.send({ type: 'addProvider', providerType, label, key });
 		draw();
+	}
+
+	function providerAccounts(providerId: string): ProviderCardState[] {
+		const type = providers?.find(provider => provider.id === providerId)?.type;
+		return providers?.filter(provider => provider.type === type) ?? [];
 	}
 
 	function replaceProviderKey(providerId: string): void {
@@ -207,13 +219,17 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 				const provider = providers?.find(item => item.id === providerId);
 				const typed = (urlDrafts.get(providerId) ?? provider?.baseUrl ?? '').trim();
 				urlDrafts.delete(providerId);
-				transport.send({ type: 'setProviderBaseUrl', providerId, baseUrl: typed === provider?.defaultBaseUrl ? '' : typed });
+				for (const account of providerAccounts(providerId)) {
+					transport.send({ type: 'setProviderBaseUrl', providerId: account.id, baseUrl: typed === provider?.defaultBaseUrl ? '' : typed });
+				}
 				draw();
 				return true;
 			}
 			case 'resetProviderBaseUrl':
 				urlDrafts.delete(providerId);
-				transport.send({ type: 'setProviderBaseUrl', providerId, baseUrl: '' });
+				for (const account of providerAccounts(providerId)) {
+					transport.send({ type: 'setProviderBaseUrl', providerId: account.id, baseUrl: '' });
+				}
 				draw();
 				return true;
 			case 'addHeaderRow':
@@ -232,7 +248,9 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 					}
 				}
 				headerDrafts.delete(providerId);
-				transport.send({ type: 'setProviderHeaders', providerId, headers });
+				for (const account of providerAccounts(providerId)) {
+					transport.send({ type: 'setProviderHeaders', providerId: account.id, headers });
+				}
 				draw();
 				return true;
 			}
@@ -295,7 +313,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		view = 'agents';
 		draw();
 		const lookup = (selector: string) => root.querySelector?.(selector) as HTMLElement | null | undefined;
-		const card = lookup(`section[data-agent="${id}"]`) ?? lookup(`[data-account="${id}"]`) ?? lookup(`section[data-provider-card="${id}"]`);
+		const card = lookup(`section[data-agent="${id}"]`) ?? lookup(`[data-account="${id}"]`) ?? lookup(`[data-provider-account="${id}"]`) ?? lookup(`section[data-provider-card="${id}"]`);
 		card?.scrollIntoView?.({ block: 'center' });
 		card?.focus?.();
 	}
@@ -376,8 +394,36 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		}
 		const action = target.dataset.action;
 		const agentId = target.dataset.agent ?? '';
+		const providerType = target.dataset.providerType ?? '';
+		if (action === 'selectProviderType' || action === 'cancelProviderAdd') {
+			if (action === 'selectProviderType') {
+				addingProviders.add(providerType);
+			} else {
+				addingProviders.delete(providerType);
+				providerAddKeys.delete(providerType);
+				providerLabels.delete(providerType);
+			}
+			localProviderNotice = undefined;
+			draw();
+			return;
+		}
+		if (action === 'toggleProviderSettings') {
+			if (!providerSettings.delete(providerType)) {
+				providerSettings.add(providerType);
+			}
+			draw();
+			return;
+		}
+		if (action === 'refreshProviderTypeModels') {
+			for (const provider of providers ?? []) {
+				if (provider.type === providerType) {
+					transport.send({ type: 'refreshProviderModels', providerId: provider.id });
+				}
+			}
+			return;
+		}
 		if (action === 'addProvider') {
-			addProvider();
+			addProvider(providerType);
 			return;
 		}
 		if (target.dataset.provider !== undefined && providerClick(action, target.dataset.provider, Number(target.dataset.index))) {
@@ -487,25 +533,20 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		}
 	});
 
-	root.addEventListener('toggle', event => {
-		const target = event.target as HTMLElement;
-		if (target instanceof HTMLDetailsElement && target.classList.contains('global-settings')) {
-			if (target.open) {
-				openSettings.add(GLOBAL_SETTINGS_ID);
-			} else {
-				openSettings.delete(GLOBAL_SETTINGS_ID);
-			}
-		}
-	}, true);
-
 	root.addEventListener('input', event => {
 		const target = event.target as HTMLInputElement;
 		const providerField = target.dataset?.providerField;
 		const providerId = target.dataset?.provider ?? '';
+		const providerType = target.dataset?.providerType ?? '';
 		if (target.dataset?.providerAdd === 'label') {
-			providerAdd.label = target.value;
+			providerLabels.set(providerType, target.value);
+			const type = providerTypes.find(type => type.type === providerType);
+			const preview = root.querySelector?.(`[data-provider-preview="${providerType}"]`);
+			if (preview && type?.idPrefix) {
+				preview.textContent = `${providerIdOf(type.idPrefix, target.value)}/<model>`;
+			}
 		} else if (target.dataset?.providerAdd === 'key') {
-			providerAdd.key = target.value;
+			providerAddKeys.set(providerType, target.value);
 		} else if (providerField === 'key') {
 			providerKeyDrafts.set(providerId, target.value);
 		} else if (providerField === 'baseUrl') {
@@ -532,9 +573,12 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	root.addEventListener('change', event => {
 		const target = event.target as HTMLInputElement | HTMLSelectElement;
-		if (target.dataset.providerAdd === 'type') {
-			providerAdd.type = target.value;
-			draw();
+		if (target.dataset.action === 'setProviderTypeEnabled' && target instanceof HTMLInputElement) {
+			for (const provider of providers ?? []) {
+				if (provider.type === target.dataset.providerType) {
+					transport.send({ type: 'setProviderEnabled', providerId: provider.id, enabled: target.checked });
+				}
+			}
 			return;
 		}
 		if (target.dataset.provider !== undefined) {
@@ -580,7 +624,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		const field = (target as HTMLElement).dataset;
 		if (field?.providerAdd !== undefined) {
 			if (key === 'Enter') {
-				addProvider();
+				addProvider(field.providerType ?? '');
 			}
 			return;
 		}
@@ -643,13 +687,22 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 				nameDrafts.delete(typeId);
 			}
 		}
+		const previousProviderIds = new Set(providers?.map(provider => provider.id));
 		providers = state.providers;
 		providerTypes = state.providerTypes ?? [];
 		providerNotice = state.providerNotice;
 		localProviderNotice = undefined;
-		if (pendingProviderLabel !== undefined && providers?.some(provider => provider.label.trim().toLowerCase() === pendingProviderLabel)) {
-			pendingProviderLabel = undefined;
-			providerAdd.label = '';
+		for (const [type, label] of pendingProviderAdds) {
+			if (providers?.some(provider => !previousProviderIds.has(provider.id) && provider.type === type && provider.label.trim().toLowerCase() === label)) {
+				pendingProviderAdds.delete(type);
+				addingProviders.delete(type);
+				providerLabels.delete(type);
+			} else if (providerNotice) {
+				pendingProviderAdds.delete(type);
+			}
+		}
+		for (const provider of providers ?? []) {
+			addingProviders.delete(provider.type);
 		}
 		globalSettings = state.globalSettings ?? [];
 		models = state.models;

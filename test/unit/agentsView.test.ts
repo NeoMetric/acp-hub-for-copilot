@@ -28,6 +28,8 @@ function provider(overrides: Partial<ProviderCardState> = {}): ProviderCardState
 	return {
 		id: 'p1',
 		type: 'openrouter',
+		typeName: 'OpenRouter',
+		label: '',
 		displayName: 'OpenRouter',
 		enabled: true,
 		hasKey: true,
@@ -45,7 +47,7 @@ describe('the Agents view', () => {
 	it('opens with a page head that counts the agents ready and the ones that need a sign-in', () => {
 		const html = renderCards([card({ id: 'a' }), card({ id: 'b' }), card({ id: 'c', signedIn: 'no' })]);
 		expect(html.startsWith('<div class="page-head">')).toBe(true);
-		expect(html).toContain('<h1>Agents</h1>');
+		expect(html).toContain('<h1>ACP agents</h1>');
 		expect(html).toContain('<p class="subtitle">2 ready · 1 needs sign-in</p>');
 	});
 
@@ -126,14 +128,14 @@ describe('the providers section', () => {
 		expect(html).toContain('Key accepted');
 		expect(html).not.toMatch(/sk-/);
 		expect(html).not.toContain('value="sk');
-		expect(renderProviders([provider({ hasKey: false })], [], ui)).toContain('No key');
+		expect(renderProviders([provider({ hasKey: false })], [], ui)).toContain('API key needed');
 	});
 
-	it('sits in the lower section and keeps the provider hooks', () => {
-		const html = renderProviders([provider()], [], ui);
-		expect(html.startsWith('<div class="lower">')).toBe(true);
+	it('keeps provider settings in the API Key providers section', () => {
+		const html = renderProviders([provider()], [], { ...ui, openSettings: new Set(['openrouter']) });
+		expect(html.startsWith('<div class="provider-section">')).toBe(true);
 		expect(html).toContain('data-provider-card="p1"');
-		expect(html).toContain('data-action="setProviderEnabled" data-provider="p1"');
+		expect(html).toContain('data-action="setProviderTypeEnabled" data-provider-type="openrouter"');
 		expect(html).toContain('data-action="saveProviderBaseUrl"');
 		expect(html).toContain('data-action="removeProvider"');
 	});

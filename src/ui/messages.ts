@@ -70,7 +70,7 @@ export interface ProviderCardState {
 	type: string;
 	typeName: string;
 	label: string;
-	/** `<typeName> · <label>`. */
+	/** The type name, with ` · <label>` for a named account. */
 	displayName: string;
 	/** The picker group id of this provider; the same as `displayName`. */
 	vendor: string;
@@ -91,6 +91,7 @@ export interface ProviderCardState {
 /** A provider type the page can add, as the server describes it. */
 export interface ProviderTypeView {
 	type: string;
+	idPrefix?: string;
 	displayName: string;
 	defaultBaseUrl: string;
 	keyPrefix?: string;
