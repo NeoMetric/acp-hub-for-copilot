@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-27T10:05:00+05:30",
+  "title": "Design System: ACP Hub Control Page",
+  "extensions": {
+    "world": { "id": "single-signal", "seed": "seed:f0f8adfc1f8d8717", "register": "safer", "replacedWorld": "VS Code-variable look (unseeded)" },
+    "colorMeta": {
+      "ink": { "role": "primary", "displayName": "Ink", "canonical": "#18181b" },
+      "signal": { "role": "secondary", "displayName": "Signal Orange", "canonical": "#ff5a1f" },
+      "signal-ink": { "role": "secondary", "displayName": "Signal Ink", "canonical": "#c2410c" },
+      "signal-tint": { "role": "secondary", "displayName": "Signal Tint", "canonical": "#fff4ee" },
+      "running-green": { "role": "tertiary", "displayName": "Running Green", "canonical": "#16a34a" },
+      "ground": { "role": "neutral", "displayName": "Ground", "canonical": "#f6f6f4" },
+      "panel": { "role": "neutral", "displayName": "Panel", "canonical": "#ffffff" },
+      "mute": { "role": "neutral", "displayName": "Mute", "canonical": "#71717a" },
+      "line": { "role": "neutral", "displayName": "Line", "canonical": "#e4e4e7" }
+    },
+    "typographyMeta": {
+      "title": { "displayName": "Title", "purpose": "Page h1." },
+      "heading": { "displayName": "Heading", "purpose": "Panel titles and brand." },
+      "body": { "displayName": "Body", "purpose": "All running UI text." },
+      "mono": { "displayName": "Mono", "purpose": "Addresses, URLs, the token, model ids and code. Figures are Geist with tabular numerals." }
+    },
+    "shadows": [
+      { "name": "menu-lift", "value": "0 4px 16px rgb(0 0 0 / 0.08)", "purpose": "Dropdown menu only." }
+    ],
+    "motion": [
+      { "name": "control-fast", "value": "0.15s", "purpose": "Switch knob, switch track and disclosure chevron." }
+    ],
+    "breakpoints": [
+      { "name": "container-wide", "value": "1100px (container)" },
+      { "name": "container-mid", "value": "900px (container)" },
+      { "name": "container-narrow", "value": "640px (container)" }
+    ],
+    "darkTheme": {
+      "ground": "#0f0f11", "panel": "#18181b", "ink": "#f4f4f5", "mute": "#a1a1aa", "line": "#27272a",
+      "track": "#27272a", "off": "#3f3f46", "chip": "#27272a", "hover": "#222226", "sep": "#52525b",
+      "signal": "#ff6a33", "signalInk": "#ff6a33", "signalTint": "#241812", "ok": "#22c55e",
+      "series": { "input": "#52525b", "cacheRead": "#71717a", "cacheWrite": "#3f3f46", "output": "#f4f4f5" }
+    }
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Default 32px control.",
+      "html": "<button class=\"ds-btn\">Refresh</button>",
+      "css": ".ds-btn { display:inline-flex; align-items:center; justify-content:center; gap:8px; height:32px; padding:0 12px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); font:500 13px/20px var(--font-ui); cursor:pointer; } .ds-btn:hover { background:var(--hover); border-color:var(--sep); } .ds-btn:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ink-filled main action.",
+      "html": "<button class=\"ds-btn-primary\">Install</button>",
+      "css": ".ds-btn-primary { height:32px; padding:0 12px; border:1px solid var(--ink); border-radius:6px; background:var(--ink); color:var(--panel); font:500 13px/20px var(--font-ui); cursor:pointer; } .ds-btn-primary:hover { background:color-mix(in srgb, var(--ink) 85%, var(--panel)); border-color:transparent; } .ds-btn-primary:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }"
+    },
+    {
+      "name": "Signal Button",
+      "kind": "button",
+      "refersTo": "button-signal",
+      "description": "The action the attention line asks for.",
+      "html": "<button class=\"ds-btn-signal\">Sign in</button>",
+      "css": ".ds-btn-signal { height:32px; padding:0 12px; border:1px solid var(--sig); border-radius:6px; background:transparent; color:var(--sig-ink); font:500 13px/20px var(--font-ui); cursor:pointer; } .ds-btn-signal:hover { background:color-mix(in srgb, var(--sig) 10%, transparent); } .ds-btn-signal:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "32px text, number or select input.",
+      "html": "<input class=\"ds-field\" placeholder=\"Label\">",
+      "css": ".ds-field { height:32px; padding:0 10px; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); font:400 13px/20px var(--font-ui); } .ds-field:hover { border-color:var(--sep); } .ds-field:focus-visible { outline:2px solid var(--ink); outline-offset:0; } .ds-field::placeholder { color:var(--mute); }"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Filter pill; pressed inverts to ink.",
+      "html": "<button class=\"ds-chip\" aria-pressed=\"true\">7 days</button>",
+      "css": ".ds-chip { height:28px; padding:0 12px; border:1px solid var(--line); border-radius:14px; background:var(--panel); color:var(--mute); font:500 13px/20px var(--font-ui); cursor:pointer; } .ds-chip:hover { color:var(--ink); border-color:var(--sep); } .ds-chip[aria-pressed=true] { background:var(--ink); color:var(--panel); border-color:var(--ink); }"
+    },
+    {
+      "name": "Navigation Tabs",
+      "kind": "nav",
+      "refersTo": "topbar",
+      "description": "Top bar tabs with 2px ink underline on current.",
+      "html": "<nav class=\"ds-tabs\"><a href=\"#\" aria-current=\"page\">Agents</a><a href=\"#\">Models</a><a href=\"#\">Usage</a></nav>",
+      "css": ".ds-tabs { display:flex; gap:4px; height:56px; background:var(--panel); border-bottom:1px solid var(--line); } .ds-tabs a { display:flex; align-items:center; padding:0 12px; margin-bottom:-1px; border-bottom:2px solid transparent; color:var(--mute); text-decoration:none; font:400 13px/20px var(--font-ui); } .ds-tabs a:hover { color:var(--ink); } .ds-tabs a[aria-current=page] { color:var(--ink); font-weight:500; border-bottom-color:var(--ink); } .ds-tabs a:focus-visible { outline:2px solid var(--ink); outline-offset:-2px; }"
+    },
+    {
+      "name": "Panel with Meter",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Flat hairline panel with an ink meter on a pale track.",
+      "html": "<div class=\"ds-panel\"><h2>Claude</h2><div class=\"ds-meter-label\"><span>5-hour limit</span><span>42%</span></div><div class=\"ds-bar\"><i style=\"width:42%\"></i></div></div>",
+      "css": ".ds-panel { padding:16px; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--ink); font:400 13px/20px var(--font-ui); } .ds-panel h2 { font-size:15px; line-height:24px; font-weight:600; letter-spacing:-0.01em; } .ds-meter-label { display:flex; justify-content:space-between; margin:16px 0 6px; color:var(--mute); } .ds-meter-label span:last-child { color:var(--ink); } .ds-bar { height:4px; border-radius:2px; background:var(--track); overflow:hidden; } .ds-bar i { display:block; height:100%; background:var(--fill); }"
+    },
+    {
+      "name": "Attention Line",
+      "kind": "custom",
+      "refersTo": "attention",
+      "description": "Full-width tinted strip naming the one thing that needs the user.",
+      "html": "<div class=\"ds-attention\"><span class=\"ds-dot\"></span><span><b>Codex</b> needs sign-in</span><button class=\"ds-btn-signal\">Sign in</button></div>",
+      "css": ".ds-attention { display:flex; align-items:center; gap:8px; min-height:44px; padding:8px 32px; border-bottom:1px solid var(--line); background:var(--sig-tint); font:400 13px/20px var(--font-ui); color:var(--ink); } .ds-attention b { font-weight:500; } .ds-dot { width:8px; height:8px; border-radius:50%; background:var(--sig); flex:none; } .ds-attention .ds-btn-signal { margin-left:auto; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Single Signal",
+    "overview": "A calm neutral console. Light zinc ground, white panels with 1px hairlines, ink-coloured meters on a pale track, and exactly one chromatic voice: orange, used only where the user has something to do. Green appears only as the Running dot.",
+    "keyCharacteristics": [
+      "One signal colour, rationed to \"needs action\"",
+      "Hairline borders and 8px panels, flat at rest",
+      "Geist for everything, figures included (tabular numerals); Geist Mono only for addresses, URLs, the token, model ids and code",
+      "Tabular numerals globally",
+      "Narrow panel is first-class: tabs scroll, attention line wraps, tables stack"
+    ],
+    "rules": [
+      { "name": "The Single Signal Rule", "body": "Orange means \"this needs you\" and nothing else.", "section": "colors" },
+      { "name": "The One Green Rule", "body": "Green is the Running dot only.", "section": "colors" },
+      { "name": "The Grey Data Rule", "body": "Chart series and meters are drawn in ink and grey steps.", "section": "colors" },
+      { "name": "The Mono Is For Copying Rule", "body": "Geist Mono marks values the user reads exactly or copies (addresses, URLs, the token, model ids, code). Figures are not mono: they stay Geist with tabular numerals.", "section": "typography" },
+      { "name": "The Flat-By-Default Rule", "body": "Surfaces are flat at rest. Only the floating menu lifts, and only softly.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do use orange only for what needs the user, and use Signal Ink (not Signal Orange) for orange text.",
+      "Do keep panels flat: white fill, 1px Line, 8px radius.",
+      "Do set addresses, URLs, the token, model ids and code in Geist Mono, and all other text, figures included, in Geist with tabular numerals.",
+      "Do give every interactive control a 2px Ink focus ring (inset in tabs and disclosure summaries).",
+      "Do build responsive behaviour from container queries on the page root.",
+      "Do mask keys and show a mono code block for copyable values."
+    ],
+    "donts": [
+      "Don't colour badges, tags or chart series by category; the chart is greys only.",
+      "Don't reuse green for anything but the Running dot.",
+      "Don't add shadows to panels, buttons or cards; the floating menu is the only exception.",
+      "Don't use raster assets or glyph/emoji icons; icons are inline stroke SVG."
+    ]
+  }
+}
