@@ -62,6 +62,11 @@ function renderSetting(agentId: string | undefined, setting: SettingView): strin
 /** A meter above 80 percent is the one that is about to need the user, so it alone takes the signal colour. */
 const SIGNAL_PERCENT = 80;
 
+/** A cache hit rate is good when high, so only a window that measures use of a limit can take the signal. */
+function isHitRate(window: UsageWindow): boolean {
+	return window.label.endsWith('cache hit rate');
+}
+
 function renderWindow(window: UsageWindow): string {
 	const percent = clampPercent(window.usedPercent);
 	const resets = window.resets ? `<p class="caption">resets ${escapeHtml(window.resets)}</p>` : '';
@@ -76,7 +81,7 @@ function renderWindow(window: UsageWindow): string {
 					: 'Share of this usage allowance used, as reported by the agent.';
 	return `<div class="meter">`
 		+ `<div class="meter-label"><span>${escapeHtml(window.label)} ${renderInfo(window.label, description)}</span><span class="num">${percent}%</span></div>`
-		+ `<div class="bar${percent > SIGNAL_PERCENT ? ' signal' : ''}"><i style="width:${percent}%"></i></div>`
+		+ `<div class="bar${percent > SIGNAL_PERCENT && !isHitRate(window) ? ' signal' : ''}"><i style="width:${percent}%"></i></div>`
 		+ resets
 		+ `</div>`;
 }
@@ -380,13 +385,13 @@ export function renderTopBar(view: PageView, available: PageViews, server: Serve
 }
 
 /** The line under the top bar: the one thing that needs the user, with its button, or a quiet all-clear. */
-export function renderAttention(item: AttentionItem | undefined): string {
+export function renderAttention(item: AttentionItem | undefined, busy = false): string {
 	if (!item) {
 		return '<div class="attention quiet"><span class="dot ok"></span><span>All agents ready</span></div>';
 	}
 	const id = escapeHtml(item.targetId);
 	const button = item.kind === 'signIn'
-		? `<button class="btn signal" data-action="signIn" data-agent="${id}">Sign in</button>`
+		? `<button class="btn signal" data-action="signIn" data-agent="${id}"${busy ? ' disabled' : ''}>Sign in</button>`
 		: `<button class="btn signal" data-action="showCard" data-target="${id}">Show</button>`;
 	return `<div class="attention"><span class="dot signal"></span><span><b>${escapeHtml(item.text)}</b></span>${button}</div>`;
 }
@@ -694,7 +699,7 @@ export function renderProviders(providers: ProviderCardState[], types: ProviderT
 
 export const GLOBAL_SETTINGS_ID = '*global';
 
-function renderGlobalSettings(settings: SettingView[], open: boolean): string {
+export function renderGlobalSettings(settings: SettingView[], open: boolean): string {
 	if (settings.length === 0) {
 		return '';
 	}

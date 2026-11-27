@@ -8,7 +8,7 @@
 import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { GLOBAL_SETTINGS_ID, renderAttention, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { GLOBAL_SETTINGS_ID, renderAttention, renderCards, renderGlobalSettings, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -117,14 +117,14 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	function renderAgents(): string {
-		const cards = renderCards(agents, openSettings, globalSettings, keyEntry, { confirmRemove, nameDrafts });
 		if (!providers) {
-			return cards;
+			return renderCards(agents, openSettings, globalSettings, keyEntry, { confirmRemove, nameDrafts });
 		}
+		const cards = renderCards(agents, openSettings, [], keyEntry, { confirmRemove, nameDrafts });
 		const add = { type: providerAdd.type, label: providerAdd.label };
 		return cards + renderProviders(providers, providerTypes, {
 			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, add, urlDrafts, headerDrafts, notice: localProviderNotice ?? providerNotice,
-		});
+		}) + renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID));
 	}
 
 	/** Keys are only ever in these fields and drafts; they are dropped the moment they are sent. */
@@ -276,7 +276,9 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 					: view === 'server' && server
 						? renderServerSettings(server, draftPort, portError)
 						: renderAgents();
-		root.innerHTML = `<div class="app">${renderTopBar(view, available, server, false)}${renderAttention(attentionOf(agents, providers))}<main>${body}</main></div>`;
+		const attention = attentionOf(agents, providers);
+		const signingIn = attention?.kind === 'signIn' && Boolean(agents.find(agent => agent.id === attention.targetId)?.busy);
+		root.innerHTML = `<div class="app">${renderTopBar(view, available, server, false)}${renderAttention(attention, signingIn)}<main>${body}</main></div>`;
 		restoreKeyDrafts();
 		restoreCodeDrafts();
 		restoreNameDrafts();

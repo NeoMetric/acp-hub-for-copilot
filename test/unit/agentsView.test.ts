@@ -65,6 +65,14 @@ describe('the Agents view', () => {
 		expect(renderCards([card({ usage: usage(80) })])).not.toContain('bar signal');
 	});
 
+	it('never paints a cache hit rate with the signal bar, however high', () => {
+		const usage: AgentCardState['usage'] = { status: 'ok', windows: [{ label: 'Cumulative cache hit rate', usedPercent: 95 }] };
+		const html = renderCards([card({ usage })]);
+		expect(html).toContain('<div class="bar"><i style="width:95%">');
+		expect(html).not.toContain('bar signal');
+		expect(renderCards([card({ usage: { status: 'ok', windows: [{ label: '5h', usedPercent: 85 }] } })])).toContain('bar signal');
+	});
+
 	it('toggles an agent with a switch that keeps its action and agent hooks', () => {
 		const html = renderCards([card()]);
 		expect(html).toMatch(/<input class="switch" type="checkbox" data-action="setEnabled" data-agent="one" checked>/);

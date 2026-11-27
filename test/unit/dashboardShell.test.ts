@@ -100,6 +100,19 @@ describe('the attention line', () => {
 		expect(root.innerHTML).toContain('data-action="signIn" data-agent="a"');
 	});
 
+	it('disables the Sign in button while that agent is signing in', () => {
+		const { root } = mount({ agents: [agent('a', { signedIn: 'no', busy: 'Signing in...' })], server: SERVER, models: MODELS });
+
+		const attention = /<div class="attention">.*?<\/div>/s.exec(root.innerHTML)?.[0] ?? '';
+		expect(attention).toContain('data-action="signIn" data-agent="a" disabled>');
+	});
+
+	it('escapes an error shown on the attention line', () => {
+		const { root } = mount({ agents: [agent('a', { error: '<i>bad</i>' })], server: SERVER, models: MODELS });
+
+		expect(root.innerHTML).toContain('&lt;i&gt;bad&lt;/i&gt;');
+	});
+
 	it('points a rejected key at its provider card, and Show switches to the agents view', () => {
 		const { root, click } = mount({
 			agents: [], server: SERVER, models: MODELS, providers: [provider('p', { keyStatus: 'rejected' })],
@@ -184,5 +197,18 @@ describe('the top bar', () => {
 		expect(root.innerHTML).toContain('dot signal');
 		expect(root.innerHTML).toContain('Not running');
 		expect(root.innerHTML).toContain('data-action="startServer"');
+	});
+});
+
+describe('the Agents view order', () => {
+	it('puts Settings for all agents after Providers, at the end', () => {
+		const { root } = mount({
+			agents: [agent('a')], server: SERVER, models: MODELS, providers: [provider('p')],
+			globalSettings: [{ key: 'x', label: 'X', description: '', type: 'boolean', value: true, default: true }] as never,
+		});
+
+		const html = root.innerHTML;
+		expect(html.indexOf('data-provider-card="p"')).toBeGreaterThan(html.indexOf('data-agent="a"'));
+		expect(html.indexOf('Settings for all agents')).toBeGreaterThan(html.indexOf('data-provider-card="p"'));
 	});
 });

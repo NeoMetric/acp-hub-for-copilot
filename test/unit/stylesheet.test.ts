@@ -37,4 +37,16 @@ describe('media/sidebar.css', () => {
 			expect(css).toContain(name);
 		}
 	});
+
+	it('resets the default body padding and keeps code in the page colour', () => {
+		expect(css).toMatch(/html,\s*body\s*\{[^}]*margin:\s*0;[^}]*padding:\s*0/);
+		expect(css).toMatch(/code,\s*kbd,\s*pre,\s*samp\s*\{[^}]*color:\s*inherit/);
+	});
+
+	it('lets the top bar status shrink under the narrow breakpoint', () => {
+		const narrow = css.slice(css.indexOf('@container (max-width: 640px)'));
+		expect(narrow).toMatch(/\.status\s*\{[^}]*min-width:\s*0/);
+		expect(narrow).toMatch(/\.status \.mono\s*\{[^}]*text-overflow:\s*ellipsis/);
+		expect(css).toMatch(/\.attention > span\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/);
+	});
 });
