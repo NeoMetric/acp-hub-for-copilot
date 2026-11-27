@@ -12,7 +12,7 @@ ACP Hub runs the agents of your existing Claude, ChatGPT/Codex and Antigravity p
 
 - **A local server** on `127.0.0.1` that runs the agents and keeps their sessions, settings, sign-ins and usage. The agents run on your machine and talk to their own providers.
 - **An OpenAI-compatible API:** `GET /v1/models` (ids like `claude/sonnet`), `GET /v1/models/<id>` and streaming `POST /v1/chat/completions` with tool calls. The client runs its own tools, so its permission prompts still apply.
-- **A control page** to install agents, sign in, change settings, watch plan limits and usage, and rename models.
+- **A control page** to install agents, sign in, change settings, watch plan limits and usage, and rename models. It follows the editor's or the system's light or dark theme.
 - **An optional VS Code extension** that adds the models to Copilot Chat's picker and shows the control page in a sidebar.
 
 Available models, limits and sign-in options depend on your provider and plan.

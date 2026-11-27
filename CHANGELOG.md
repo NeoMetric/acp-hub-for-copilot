@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Redesigned control page. The agents, models, usage and server views have a new look with light and dark themes that follow the editor or the system, and the page fits narrow panels down to 300 px.
 - Key-based providers. A plain HTTP model API reached with an API key, such as OpenCode Go or OpenRouter, can now be added on the control page beside the agents. A provider has its own key, switch, base URL and extra headers, and its models appear as `<providerId>/<model>`. Its usage shows on the usage chart. Known limitation: the VS Code picker does not send thinking back, so a reasoning model that needs `reasoning_content` on tool-call turns may refuse.
 
 ## 1.2.1
