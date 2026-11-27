@@ -252,7 +252,7 @@ function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], set
 	const id = escapeHtml(type.id);
 	const rows = [type, ...accounts].map(entry => {
 		const entryId = escapeHtml(entry.id);
-		return `<div class="account-row" data-account="${entryId}">`
+		return `<div class="account-row" data-account="${entryId}" tabindex="-1">`
 			+ `<div class="account-head"><span class="account-name">${escapeHtml(entryName(entry))}</span>`
 			+ `<label class="toggle"><input type="checkbox" data-action="setEnabled" data-agent="${entryId}"${entry.enabled ? ' checked' : ''}> Enabled</label></div>`
 			+ `<div class="actions">${renderAccount(entry)}</div>`

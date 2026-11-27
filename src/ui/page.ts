@@ -292,7 +292,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	function showCard(id: string): void {
 		view = 'agents';
 		draw();
-		const card = (root.querySelector?.(`section[data-agent="${id}"], section[data-provider-card="${id}"]`) as HTMLElement | null | undefined);
+		const lookup = (selector: string) => root.querySelector?.(selector) as HTMLElement | null | undefined;
+		const card = lookup(`section[data-agent="${id}"]`) ?? lookup(`[data-account="${id}"]`) ?? lookup(`section[data-provider-card="${id}"]`);
 		card?.scrollIntoView?.({ block: 'center' });
 		card?.focus?.();
 	}

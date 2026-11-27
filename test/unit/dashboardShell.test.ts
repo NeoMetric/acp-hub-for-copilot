@@ -58,6 +58,15 @@ class FakeRoot {
 	fire(type: string, target: unknown): void {
 		this.listeners.get(type)?.({ target });
 	}
+
+	/** Elements the page may find, by the exact selector it asks with; the others are not in the page. */
+	readonly found = new Map<string, unknown>();
+	readonly asked: string[] = [];
+
+	querySelector(selector: string): unknown {
+		this.asked.push(selector);
+		return this.found.get(selector) ?? null;
+	}
 }
 
 function mount(state: ControlState) {
@@ -120,6 +129,40 @@ describe('the attention line', () => {
 
 		expect(root.innerHTML).toContain('&lt;b&gt;x&lt;/b&gt;');
 		expect(root.innerHTML).not.toContain('<b>x</b>');
+	});
+});
+
+describe('Show on the attention line', () => {
+	function stub() {
+		const calls: string[] = [];
+		return { calls, element: { scrollIntoView: () => calls.push('scroll'), focus: () => calls.push('focus') } };
+	}
+
+	it.each([
+		['an agent card', 'a', 'section[data-agent="a"]', { agents: [agent('a', { error: 'boom' })] }],
+		['an account row', 'a#2', '[data-account="a#2"]', { agents: [agent('a#2', { error: 'boom', accountOf: 'a', accountName: 'Work' })] }],
+		['a provider card', 'p', 'section[data-provider-card="p"]', { agents: [], providers: [provider('p', { keyStatus: 'rejected' })] }],
+	])('scrolls to and focuses %s', (_name, id, selector, state) => {
+		const { root, click } = mount({ ...state, server: SERVER, models: MODELS });
+		const { calls, element } = stub();
+		root.found.set(selector, element);
+
+		click({ action: 'showCard', target: id });
+
+		expect(calls).toEqual(['scroll', 'focus']);
+	});
+
+	it('prefers the agent card over an account row of the same id', () => {
+		const { root, click } = mount({ agents: [agent('a', { error: 'boom' })], server: SERVER, models: MODELS });
+		const card = stub();
+		const row = stub();
+		root.found.set('section[data-agent="a"]', card.element);
+		root.found.set('[data-account="a"]', row.element);
+
+		click({ action: 'showCard', target: 'a' });
+
+		expect(card.calls).toEqual(['scroll', 'focus']);
+		expect(row.calls).toEqual([]);
 	});
 });
 
