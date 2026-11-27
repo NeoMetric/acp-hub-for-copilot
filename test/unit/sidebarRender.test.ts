@@ -56,7 +56,7 @@ describe('the page nav', () => {
 
 describe('the docs view', () => {
 	const html = renderDocsView();
-	const summaries = [...html.matchAll(/<summary>([^<]+)<\/summary>/g)].map(match => match[1]);
+	const summaries = [...html.matchAll(/<summary>([^<]+)<svg/g)].map(match => match[1]);
 
 	it('has three collapsible sections, all closed to begin with', () => {
 		expect(html.match(/<details/g)).toHaveLength(3);
@@ -339,7 +339,7 @@ describe('the Usage view', () => {
 		empty: false,
 	};
 
-	const totalShown = (html: string): string => /class="legend-total">Total <strong>([^<]+)<\/strong>/.exec(html)?.[1] ?? '';
+	const totalShown = (html: string): string => /class="legend-total">Total <strong class="num">([^<]+)<\/strong>/.exec(html)?.[1] ?? '';
 
 	it('draws the Usage tab beside Agents and Models', () => {
 		expect(renderNav('usage', { models: true, usage: true })).toContain('data-action="showUsage"');
@@ -398,7 +398,7 @@ describe('the Usage view ranges', () => {
 		empty: false,
 	};
 
-	const totalShown = (html: string): string => /class="legend-total">Total <strong>([^<]+)<\/strong>/.exec(html)?.[1] ?? '';
+	const totalShown = (html: string): string => /class="legend-total">Total <strong class="num">([^<]+)<\/strong>/.exec(html)?.[1] ?? '';
 
 	it('keeps the days of the range, not the last rows of it', () => {
 		expect(totalShown(renderUsageView(many, { range: '30', agents: new Set(), workspaces: new Set() }))).toBe('30');

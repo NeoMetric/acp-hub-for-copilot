@@ -352,6 +352,17 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	root.addEventListener('click', event => {
+		const chip = (event.target as HTMLElement).closest('button[data-agent-filter], button[data-workspace-filter]') as HTMLButtonElement | null;
+		if (chip?.dataset.agentFilter !== undefined || chip?.dataset.workspaceFilter !== undefined) {
+			const pressed = chip.getAttribute('aria-pressed') !== 'true';
+			if (chip.dataset.agentFilter !== undefined) {
+				toggle(usageAgents, chip.dataset.agentFilter, pressed);
+			} else if (chip.dataset.workspaceFilter !== undefined) {
+				toggle(usageWorkspaces, chip.dataset.workspaceFilter, pressed);
+			}
+			draw();
+			return;
+		}
 		const target = (event.target as HTMLElement).closest('button[data-action]') as HTMLButtonElement | null;
 		if (!target || target.disabled) {
 			return;
@@ -532,16 +543,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			return;
 		}
 		if (target.dataset.models) {
-			return;
-		}
-		if (target.dataset.agentFilter !== undefined) {
-			toggle(usageAgents, target.dataset.agentFilter, (target as HTMLInputElement).checked);
-			draw();
-			return;
-		}
-		if (target.dataset.workspaceFilter !== undefined) {
-			toggle(usageWorkspaces, target.dataset.workspaceFilter, (target as HTMLInputElement).checked);
-			draw();
 			return;
 		}
 		if (target.dataset.global && target.dataset.key) {

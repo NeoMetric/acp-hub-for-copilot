@@ -23,7 +23,7 @@ function clampPercent(value: number): number {
 }
 
 function renderInfo(label: string, description: string): string {
-	return `<details class="setting-info"><summary aria-label="About ${escapeHtml(label)}">ⓘ</summary><span class="setting-help">${escapeHtml(description)}</span></details>`;
+	return `<details class="setting-info"><summary aria-label="About ${escapeHtml(label)}">${icon('info')}</summary><span class="setting-help">${escapeHtml(description)}</span></details>`;
 }
 
 /** An undefined `agentId` renders a setting that applies to every agent. */
@@ -399,11 +399,11 @@ export function renderAttention(item: AttentionItem | undefined): string {
 export function renderServerDown(reason: string, starting = false): string {
 	return renderTopBar('agents', { models: false, usage: false }, undefined, true)
 		+ `<main><div class="server-down-help">`
-		+ `<button data-action="startServer"${starting ? ' disabled' : ''}>${starting ? 'Starting…' : 'Start server'}</button>`
-		+ `<div class="note">${escapeHtml(reason)}</div>`
-		+ `<div class="note">Or run it yourself: paste this in a terminal.</div>`
+		+ `<button class="btn signal" data-action="startServer"${starting ? ' disabled' : ''}>${starting ? 'Starting…' : 'Start server'}</button>`
+		+ `<p class="caption">${escapeHtml(reason)}</p>`
+		+ `<p class="caption">Or run it yourself: paste this in a terminal.</p>`
 		+ `<pre><code>${escapeHtml(SERVER_COMMAND)}</code></pre>`
-		+ `<div class="note">Or set <code>acpHub.server.autoStart</code> to on, and a window starts it for you.</div>`
+		+ `<p class="caption">Or set <code>acpHub.server.autoStart</code> to on, and a window starts it for you.</p>`
 		+ `</div></main>`;
 }
 /** The Server settings view: the port, which applies after a restart, and the restart itself. */
@@ -411,19 +411,25 @@ export function renderServerSettings(server: ServerView, draftPort: string | und
 	const locked = server.portFromEnv ? ' disabled' : '';
 	const value = draftPort ?? String(server.savedPort);
 	const pending = server.savedPort !== server.port
-		? `<div class="note">Running on ${server.port}; ${server.savedPort} is used after a restart.</div>`
+		? `<p class="caption">Running on ${server.port}; ${server.savedPort} is used after a restart.</p>`
 		: '';
-	const fromEnv = server.portFromEnv ? '<div class="note">The port is set by ACP_HUB_PORT, so a saved port is ignored.</div>' : '';
-	const port = `<div class="setting"><div class="setting-heading"><span class="setting-label">Port</span>`
-		+ `${renderInfo('Port', 'Port the server listens on (127.0.0.1 only). A new port applies at the next start.')}</div>`
-		+ `<div class="actions"><input aria-label="Port" type="number" min="1" max="65535" data-server-port="true" value="${escapeHtml(value)}"${locked}>`
-		+ `<button data-action="saveServerPort"${locked}>Save</button></div>`
+	const fromEnv = server.portFromEnv ? '<p class="caption">The port is set by ACP_HUB_PORT, so a saved port is ignored.</p>' : '';
+	const address = `<article class="panel"><div class="panel-head"><h2>Address</h2></div>`
+		+ `<div class="fld"><span class="lbl">Base URL</span><span class="code mono">http://127.0.0.1:${server.port}/v1</span></div>`
+		+ '<p class="caption">After a port change, run ACP Hub: Sync Models and restart the Copilot CLI so its providers.json points at the new address.</p>'
+		+ `</article>`;
+	const port = `<article class="panel"><div class="panel-head"><h2>Port</h2></div>`
+		+ `<span class="lbl">Listening port${renderInfo('Port', 'Port the server listens on (127.0.0.1 only). A new port applies at the next start.')}</span>`
+		+ `<div class="row"><input class="field port" aria-label="Port" type="number" min="1" max="65535" data-server-port="true" value="${escapeHtml(value)}"${locked}>`
+		+ `<button class="btn" data-action="saveServerPort"${locked}>Save</button></div>`
+		+ pending + fromEnv
 		+ (error ? `<div class="error">${escapeHtml(error)}</div>` : '')
-		+ `</div>`;
-	const restart = `<div class="actions"><button class="secondary" data-action="restartServer">Restart server</button></div>`
-		+ '<div class="note">Restarting stops the server and ends any existing sessions.</div>';
-	const sync = '<div class="note">After a port change, run ACP Hub: Sync Models and restart the Copilot CLI so its providers.json points at the new address.</div>';
-	return `<div class="server-settings">${port}${pending}${fromEnv}${restart}${sync}</div>`;
+		+ `</article>`;
+	const restart = `<article class="panel wide"><div class="panel-head"><h2>Restart</h2>`
+		+ `<button class="btn" data-action="restartServer">${icon('refresh')}Restart server</button></div>`
+		+ '<p class="caption">Restarting stops the server and ends any existing sessions.</p></article>';
+	return `<div class="page-head"><div><h1>Server</h1><p class="subtitle">Local address and port</p></div></div>`
+		+ `<div class="grid-2">${address}${port}${restart}</div>`;
 }
 
 /** The range of the chart, and the agents and workspaces it leaves in; an empty set means every one. */
@@ -458,18 +464,19 @@ function withinDays(points: readonly UsagePoint[], days: number): UsagePoint[] {
  * much history there is at all.
  */
 export function renderUsageView(view: UsageHistoryView, selection: UsageSelection): string {
-	const retention = `<div class="setting usage-retention"><div class="setting-heading">`
-		+ `<span class="setting-label">Keep history for</span>${renderInfo('Keep history for', 'Days of token usage kept. Lowering it permanently deletes older days.')}</div>`
-		+ `<div class="actions"><input aria-label="Keep history for" type="number" data-retention="true" min="1" max="365" value="${view.retentionDays}">`
-		+ `<button data-action="setRetentionDays">Save</button></div></div>`;
+	const head = `<div class="page-head"><div><h1>Usage</h1><p class="subtitle">Tokens over time, from the history ACP Hub keeps</p></div></div>`;
+	const retention = `<div class="retain"><label class="lbl" for="usage-retention">Keep history for</label>${renderInfo('Keep history for', 'Days of token usage kept. Lowering it permanently deletes older days.')}`
+		+ `<input class="field num" id="usage-retention" type="number" data-retention="true" min="1" max="365" value="${view.retentionDays}">`
+		+ `<button class="btn" data-action="setRetentionDays">Save</button></div>`;
 
 	if (view.empty) {
-		return `<div class="usage-view">${retention}`
-			+ '<div class="note">Recording starts now; usage before this update was never stored.</div></div>';
+		return `${head}<div class="usage-view">`
+			+ '<p class="caption">Recording starts now; usage before this update was never stored.</p>'
+			+ `${retention}</div>`;
 	}
 
 	const ranges = USAGE_RANGES.filter(range => range.value !== 'all' || view.retentionDays > 30)
-		.map(range => `<button class="${selection.range === range.value ? '' : 'secondary'}" data-action="setUsageRange" data-range="${range.value}" aria-pressed="${selection.range === range.value}">${range.label}</button>`)
+		.map(range => `<button data-action="setUsageRange" data-range="${range.value}" aria-pressed="${selection.range === range.value}">${range.label}</button>`)
 		.join('');
 
 	const chosen = (id: string, set: ReadonlySet<string>): boolean => set.size === 0 || set.has(id);
@@ -481,14 +488,14 @@ export function renderUsageView(view: UsageHistoryView, selection: UsageSelectio
 	};
 	const selectedAgents = pick(view.agents.map(agent => agent.id), selection.agents);
 	const selectedWorkspaces = pick(view.workspaces.map(workspace => workspace.id), selection.workspaces);
-	const box = (attributes: string, label: string, checked: boolean): string =>
-		`<label class="usage-filter"><input type="checkbox" ${attributes}${checked ? ' checked' : ''}> ${escapeHtml(label)}</label>`;
+	const chip = (attributes: string, label: string, pressed: boolean): string =>
+		`<button class="chip" type="button" ${attributes} aria-pressed="${pressed}">${escapeHtml(label)}</button>`;
 
 	const agents = view.agents
-		.map(agent => box(`data-agent-filter="${escapeHtml(agent.id)}"`, agent.name, selectedAgents.has(agent.id)))
+		.map(agent => chip(`data-agent-filter="${escapeHtml(agent.id)}"`, agent.name, selectedAgents.has(agent.id)))
 		.join('');
 	const workspaces = view.workspaces
-		.map(workspace => box(`data-workspace-filter="${escapeHtml(workspace.id)}"`, workspace.name, selectedWorkspaces.has(workspace.id)))
+		.map(workspace => chip(`data-workspace-filter="${escapeHtml(workspace.id)}"`, workspace.name, selectedWorkspaces.has(workspace.id)))
 		.join('');
 
 	const chosenAgent = (point: { a: number }): string => view.agents[point.a]?.id ?? '';
@@ -521,57 +528,63 @@ export function renderUsageView(view: UsageHistoryView, selection: UsageSelectio
 		}
 	}
 
-	return `<div class="usage-view">`
-		+ retention
-		+ `<div class="actions">${ranges}</div>`
-		+ `<div class="usage-filters"><div class="usage-filter-group"><span class="setting-label">Agents</span>${agents}</div>`
-		+ `<div class="usage-filter-group"><span class="setting-label">Workspaces</span>${workspaces}</div></div>`
+	return head + `<div class="usage-view">`
+		+ `<div class="filters">`
+		+ `<div class="frow"><span class="l">Range</span><div class="seg" role="group" aria-label="Range">${ranges}</div></div>`
+		+ `<div class="frow"><span class="l">Agents</span><div class="chips" role="group" aria-label="Agents">${agents}</div></div>`
+		+ `<div class="frow"><span class="l">Workspaces</span><div class="chips" role="group" aria-label="Workspaces">${workspaces}</div></div>`
+		+ `</div>`
+		+ `<article class="panel chart-panel"><div class="panel-head"><h2>Tokens spent</h2>${renderChartLegend(totals)}</div>`
 		+ renderAreaChart(points)
-		+ renderChartLegend(totals)
-		+ '<div class="note">Cache write is reported only by Claude; Codex and Google never report it, so it stays at 0 for them.</div>'
+		+ '<p class="caption">Cache write is reported only by Claude; Codex and Google never report it, so it stays at 0 for them.</p>'
+		+ '</article>'
+		+ retention
 		+ '</div>';
 }
 
 /** A name as the input being edited: it holds a value only when a name was chosen, and shows the agent's own as its placeholder. */
 function nameInput(label: string, attributes: string, name: string, fallback: string): string {
 	const value = name === fallback ? '' : name;
-	return `<input type="text" aria-label="${escapeHtml(label)}" ${attributes} value="${escapeHtml(value)}" placeholder="${escapeHtml(fallback)}">`;
+	return `<input class="field" type="text" aria-label="${escapeHtml(label)}" ${attributes} value="${escapeHtml(value)}" placeholder="${escapeHtml(fallback)}">`;
 }
 
 /** A name as text, with the agent's own name beside it when the user chose another. */
 function nameText(name: string, fallback: string): string {
 	const original = name === fallback ? '' : ` <span class="muted">${escapeHtml(fallback)}</span>`;
-	return `<span class="name-value">${escapeHtml(name)}</span>${original}`;
+	return `${escapeHtml(name)}${original}`;
 }
 
 /**
- * The Models view: the provider name of each agent, in bold with one pencil that opens the
- * provider name and every model name under it for editing together, and the refresh button.
- * `editing` is the id of the agent whose names are inputs.
+ * The Models view: one table for each agent, headed by its provider name with one Rename button
+ * that opens the provider name and every model name under it for editing together, and the
+ * refresh button. `editing` is the id of the agent whose names are inputs.
  */
 export function renderModels(models: ModelsView, notice?: string, options: { refreshing?: boolean; editing?: string } = {}): string {
 	const { refreshing = false, editing } = options;
 	const status = refreshing
-		? '<div class="note fetching" role="status"><progress aria-label="Fetching models"></progress> Fetching models from the agents…</div>'
-		: notice ? `<div class="note" role="status">${escapeHtml(notice).replace(/\n/g, '<br>')}</div>` : '';
+		? '<p class="caption fetching" role="status"><progress aria-label="Fetching models"></progress> Fetching models from the agents…</p>'
+		: notice ? `<p class="caption" role="status">${escapeHtml(notice).replace(/\n/g, '<br>')}</p>` : '';
+	const refresh = `<button class="btn sm" data-action="refreshModels"${refreshing ? ' disabled' : ''}>${icon('refresh')}Refresh models</button>`;
 	const sections = models.agents.map(agent => {
 		const id = escapeHtml(agent.agentId);
 		const open = editing === agent.agentId;
-		const empty = agent.models.length === 0 ? '<div class="note">No models yet; press Refresh to load them.</div>' : '';
-		const rows = agent.models.map(model => `<div class="setting">${open
+		const empty = agent.models.length === 0 ? '<p class="more">No models yet; press Refresh to load them.</p>' : '';
+		const rows = agent.models.map(model => `<tr><td data-label="Model id" class="mono">${escapeHtml(model.value)}</td><td data-label="Display name">${open
 			? nameInput(`name of ${model.default}`, `data-models="model" data-agent="${id}" data-model="${escapeHtml(model.value)}"`, model.name, model.default)
-			: nameText(model.name, model.default)}</div>`).join('');
+			: nameText(model.name, model.default)}</td></tr>`).join('');
+		const table = agent.models.length === 0 ? ''
+			: `<table class="table stack"><colgroup><col style="width:45%"><col style="width:55%"></colgroup>`
+				+ `<thead><tr><th>Model id</th><th>Display name</th></tr></thead><tbody>${rows}</tbody></table>`;
 		const head = open
-			? `<div class="card-head">${nameInput('provider name', `data-models="provider" data-agent="${id}"`, agent.provider.name, agent.provider.default)}`
-				+ `<div class="card-controls"><button data-action="saveNames" data-agent="${id}">Save</button><button class="secondary" data-action="cancelNames" data-agent="${id}">Cancel</button></div></div>`
-			: `<div class="card-head"><h2>${nameText(agent.provider.name, agent.provider.default)}</h2>`
-				+ `<button class="icon-button" data-action="editNames" data-agent="${id}" aria-label="Rename ${escapeHtml(agent.provider.name)} and its models" title="Rename">✎</button></div>`;
-		return `<section class="card" data-agent="${id}" tabindex="-1">${head}${rows}${empty}</section>`;
+			? `<div class="group-head">${nameInput('provider name', `data-models="provider" data-agent="${id}"`, agent.provider.name, agent.provider.default)}`
+				+ `<span class="acts"><button class="btn sm" data-action="cancelNames" data-agent="${id}">Cancel</button><button class="btn primary sm" data-action="saveNames" data-agent="${id}">Save</button></span></div>`
+			: `<div class="group-head"><h2 class="name">${nameText(agent.provider.name, agent.provider.default)}</h2>`
+				+ `<span class="acts"><button class="btn sm" data-action="editNames" data-agent="${id}" aria-label="Rename ${escapeHtml(agent.provider.name)} and its models">Rename</button>${refresh}</span></div>`;
+		return `<section class="panel group" data-agent="${id}" tabindex="-1">${head}${table}${empty}</section>`;
 	}).join('');
-	return `<div class="note">Names shown in the model pickers. Use the pencil to rename a provider and its models; clearing a name restores the agent's own.</div>`
+	return `<div class="page-head"><div><h1>Models</h1><p class="subtitle">Names shown in the model pickers. Use Rename to change a provider and its models; clearing a name restores the agent's own.</p></div></div>`
 		+ status
-		+ sections
-		+ `<div class="actions"><button data-action="refreshModels"${refreshing ? ' disabled' : ''}>Refresh</button></div>`;
+		+ sections;
 }
 /** The page-local state of the Providers section, which a redraw must not lose. */
 export interface ProviderUi {

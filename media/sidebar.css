@@ -938,105 +938,167 @@ main {
 	}
 }
 
-/* Transitional: gives the old markup a basic look in the new tokens until
- * Tasks 4-6 rework each area. Each task deletes the rules for what it moves. */
-.card,
-.docs-section {
-	margin-bottom: 12px;
-	padding: 16px;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	background: var(--panel);
+/* Models */
+.group {
+	margin-top: 24px;
+	padding: 0;
+	overflow: hidden;
 }
 
-.card-head,
-.actions {
+.group-head {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 56px;
+	padding: 12px 16px;
+	border-bottom: 1px solid var(--line);
+}
+
+.group-head .field {
+	flex: 1 1 160px;
+	max-width: 240px;
+}
+
+.group .table .field {
+	flex: 1 1 0;
+	min-width: 0;
+	width: 100%;
+	max-width: 260px;
+}
+
+.group .more {
+	padding: 8px 16px;
+	color: var(--mute);
+}
+
+.fetching {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 12px;
+}
+
+/* Usage */
+.filters {
+	display: grid;
+	gap: 12px;
+	margin-top: 24px;
+}
+
+.frow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+}
+
+.frow > .l {
+	flex: none;
+	width: 88px;
+	color: var(--mute);
+}
+
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.chart-panel {
+	margin-top: 24px;
+}
+
+.chart-panel .panel-head {
+	flex-wrap: wrap;
+}
+
+.legend {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 16px;
+	color: var(--mute);
+}
+
+.legend-entry,
+.legend-total {
+	display: inline-flex;
 	align-items: center;
 	gap: 8px;
 }
 
-.card-head {
-	justify-content: space-between;
-	margin-bottom: 8px;
-}
-
-.actions {
-	flex-wrap: wrap;
-	margin-bottom: 8px;
-}
-
-.setting {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	margin: 6px 0;
-}
-
-.docs-section summary {
-	cursor: pointer;
-	font-weight: 600;
-}
-
-button:where(:not(.btn, .chip, .menu *, .seg *, .tabs *)) {
-	height: 32px;
-	padding: 0 12px;
-	border: 1px solid var(--ink);
-	border-radius: 6px;
-	background: var(--ink);
-	color: var(--panel);
-	font-weight: 500;
-	cursor: pointer;
-}
-
-button:disabled {
-	opacity: 0.45;
-	cursor: not-allowed;
-}
-
-button.secondary {
-	border-color: var(--line);
-	background: var(--panel);
+.legend strong {
 	color: var(--ink);
+	font-weight: 500;
 }
 
-input[type="text"],
-input[type="number"],
-input[type="password"],
-select {
-	height: 32px;
-	padding: 0 10px;
-	border: 1px solid var(--line);
-	border-radius: 6px;
-	background: var(--panel);
+.plot {
+	margin-top: 16px;
 }
 
-/* Transitional: layout the Usage and account markup still needs until Task 6. */
 .usage-chart {
+	display: block;
 	width: 100%;
 	height: auto;
 	overflow: visible;
 }
 
-.legend,
-.usage-filters,
-.usage-filter-group {
+.nodata {
+	margin-top: 16px;
+	color: var(--mute);
+}
+
+.retain {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 12px;
 	align-items: center;
+	gap: 8px;
+	margin-top: 24px;
 }
 
-.legend-entry,
-.usage-filter {
+.retain .field {
+	width: 96px;
+}
+
+/* Server and Docs */
+.wide {
+	grid-column: 1 / -1;
+}
+
+.row .field.port {
+	flex: 0 0 120px;
+}
+
+.setting-info > summary {
 	display: inline-flex;
-	align-items: center;
-	gap: 4px;
+	color: var(--mute);
+	list-style: none;
+	cursor: pointer;
 }
 
-.legend-total {
-	margin-left: auto;
-	color: var(--mute);
+.setting-info > summary::-webkit-details-marker {
+	display: none;
+}
+
+.docs-view {
+	display: grid;
+	gap: 8px;
+	max-width: 760px;
+	margin-top: 24px;
+}
+
+.docs-body {
+	display: grid;
+	gap: 12px;
+}
+
+.docs-body ul,
+.docs-body ol {
+	display: grid;
+	gap: 8px;
+	padding-left: 20px;
 }
 
 /* Agents view */

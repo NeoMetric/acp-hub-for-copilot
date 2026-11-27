@@ -39,13 +39,13 @@ function totalOf(values: readonly number[]): number {
  * The stacked area chart of a range: one filled area per token kind, so the
  * height at any point is what the point spent in all four together. The colours
  * come from the stylesheet's series classes, which is what keeps the chart
- * legible under either VS Code theme.
+ * legible under either theme.
  */
 export function renderAreaChart(points: readonly ChartPoint[], options: { readonly height?: number } = {}): string {
 	const height = options.height ?? HEIGHT;
 	const peak = points.reduce((highest, point) => Math.max(highest, totalOf(point.values)), 0);
 	if (points.length === 0 || peak === 0) {
-		return '<div class="note">No usage recorded yet.</div>';
+		return '<p class="nodata">No usage recorded yet.</p>';
 	}
 
 	const plotWidth = WIDTH - PAD_LEFT - PAD_RIGHT;
@@ -95,9 +95,9 @@ export function renderAreaChart(points: readonly ChartPoint[], options: { readon
 		`<text class="chart-axis" x="${x(index).toFixed(1)}" y="${height - 4}" text-anchor="middle">${escapeHtml(points[index]!.label)}</text>`,
 	).join('');
 
-	return `<svg class="usage-chart" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="Tokens spent over time">`
+	return `<div class="plot"><svg class="usage-chart" viewBox="0 0 ${WIDTH} ${height}" role="img" aria-label="Tokens spent over time">`
 		+ axis + labels + paths + columns
-		+ '</svg>';
+		+ '</svg></div>';
 }
 
 /** The legend under the chart: a colour swatch, the name of the series, and what the range spent of it. */
@@ -105,7 +105,7 @@ export function renderChartLegend(totals: readonly [number, number, number, numb
 	const rows = SERIES.map((series, index) =>
 		`<span class="legend-entry" data-series="${series.className.replace('series-', '')}">`
 		+ `<span class="legend-swatch ${series.className}"></span>${escapeHtml(series.label)} `
-		+ `<strong>${escapeHtml(formatTokens(totals[index] ?? 0))}</strong></span>`,
+		+ `<strong class="num">${escapeHtml(formatTokens(totals[index] ?? 0))}</strong></span>`,
 	).join('');
-	return `<div class="legend">${rows}<span class="legend-total">Total <strong>${escapeHtml(formatTokens(totalOf(totals)))}</strong></span></div>`;
+	return `<div class="legend">${rows}<span class="legend-total">Total <strong class="num">${escapeHtml(formatTokens(totalOf(totals)))}</strong></span></div>`;
 }

@@ -3,10 +3,11 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { icon } from './icons';
 import { SERVER_COMMAND, SERVER_SCRIPT_POSIX } from './serverCommand';
 
 function section(title: string, body: string): string {
-	return `<details class="docs-section"><summary>${title}</summary><div class="docs-body">${body}</div></details>`;
+	return `<details class="disclosure"><summary>${title}${icon('chevron')}</summary><div class="docs-body">${body}</div></details>`;
 }
 
 const SERVER = section('Server', `
@@ -42,5 +43,6 @@ const CLI = section('Copilot CLI', `
 
 /** The Docs view: what the server is, and how the two Copilot clients reach it, as collapsed sections. */
 export function renderDocsView(): string {
-	return `<div class="docs-view">${SERVER}${VSCODE}${CLI}</div>`;
+	return `<div class="page-head"><div><h1>Docs</h1><p class="subtitle">How the server and the Copilot clients fit together</p></div></div>`
+		+ `<div class="docs-view">${SERVER}${VSCODE}${CLI}</div>`;
 }
