@@ -291,7 +291,7 @@ describe('renderCards', () => {
 			{ key: 'dumpRequests', label: 'Dump requests', description: 'Debug', type: 'boolean', value: false },
 			{ key: 'idleTimeoutSeconds', label: 'Idle session timeout', description: 'Session lifetime', type: 'number', value: 120 },
 		] })], open);
-		expect(html).toContain('class="setting setting-checkbox"');
+		expect(html).toMatch(/<div class="inline"><span class="lbl">Dump requests[^]*<input class="switch" type="checkbox"/);
 		expect(html).toContain('aria-label="About Dump requests"');
 		expect(html).toContain('aria-label="About Idle session timeout"');
 		expect(html).toContain('Session lifetime');
@@ -308,19 +308,19 @@ describe('renderCards', () => {
 		expect(html).toContain('token-weighted cache hit rate');
 	});
 
-	it('renders the settings for all agents above the cards', () => {
+	it('renders the settings for all agents below the cards', () => {
 		const html = renderCards([card()], new Set(), [{ key: 'resume.transcriptDetail', label: 'Restored chat detail', description: '', type: 'enum', value: 'full', options: ['compact', 'full'] }]);
 		expect(html.indexOf('Settings for all agents')).toBeGreaterThanOrEqual(0);
-		expect(html.indexOf('Settings for all agents')).toBeLessThan(html.indexOf('class="card"'));
+		expect(html.indexOf('Settings for all agents')).toBeGreaterThan(html.indexOf('class="panel"'));
 		expect(html).toContain('data-global="true"');
 		expect(html).toContain('<option value="full" selected>');
 	});
 
 	it('offers hidden supported agents for adding', () => {
 		const html = renderCards([card({ visible: false })]);
-		expect(html).toContain('+ Add agent');
+		expect(html).toContain('Add agent</summary>');
 		expect(html).toContain('data-action="addAgent"');
-		expect(html).not.toContain('class="card"');
+		expect(html).not.toContain('class="panel"');
 	});
 });
 
@@ -423,8 +423,8 @@ describe('account cards', () => {
 
 	it('draws accounts as rows inside their type card', () => {
 		const html = renderCards([base(), work()]);
-		expect(html.match(/<section class="card"/g)).toHaveLength(1);
-		expect(html).toContain('<section class="card" data-agent="base" tabindex="-1">');
+		expect(html.match(/<section class="panel"/g)).toHaveLength(1);
+		expect(html).toContain('<section class="panel" data-agent="base" tabindex="-1">');
 		expect(html).toMatch(/data-action="setAccountsEnabled" data-agent="base"/);
 		expect(html).toMatch(/data-account="base"[^]*Default[^]*data-action="setEnabled" data-agent="base"/);
 		expect(html).toMatch(/data-account="base-work"[^]*Work[^]*data-action="setEnabled" data-agent="base-work"/);
@@ -445,7 +445,7 @@ describe('account cards', () => {
 		expect(html.match(/Remove account/g)).toHaveLength(1);
 		expect(html).toMatch(/data-action="removeAccount" data-agent="base-work"/);
 		expect(html).toMatch(/data-account-name="true" data-agent="base"/);
-		expect(html).toMatch(/<label class="setting-label" for="new-account-name-base">Account name<\/label>/);
+		expect(html).toMatch(/<label for="new-account-name-base">Account name<\/label>/);
 		expect(html).toContain('id="new-account-name-base"');
 		expect(html).toMatch(/data-action="addAccount" data-agent="base"[^>]*>Add</);
 		expect(html).toContain('data-action="uninstall"');

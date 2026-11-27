@@ -6,7 +6,8 @@
 import type { UsageWindow } from '../core/adapter';
 import { formatTokens } from './chart';
 import { escapeHtml } from './html';
-import type { AttentionItem } from './attention';
+import { readyCountOf, type AttentionItem } from './attention';
+import { icon } from './icons';
 import { SERVER_COMMAND } from './serverCommand';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingView, UsageHistoryView, UsagePoint } from './messages';
 import { renderAreaChart, renderChartLegend } from './chart';
@@ -31,11 +32,12 @@ function renderSetting(agentId: string | undefined, setting: SettingView): strin
 	const attributes = `${owner} data-key="${escapeHtml(setting.key)}" data-type="${setting.type}" title="${escapeHtml(setting.description)}"`;
 	const optionsHelp = (setting.options ?? []).map((option, index) => setting.optionDescriptions?.[index] ? `${option}: ${setting.optionDescriptions[index]}` : '').filter(Boolean).join(' ');
 	const info = renderInfo(setting.label, [setting.description, optionsHelp].filter(Boolean).join(' '));
-	const label = `<span class="setting-label">${escapeHtml(setting.label)}</span>`;
+	const label = `<span class="lbl">${escapeHtml(setting.label)}${info}</span>`;
+	const name = escapeHtml(setting.label);
 
 	if (setting.type === 'boolean') {
 		const checked = setting.value === true ? ' checked' : '';
-		return `<div class="setting setting-checkbox"><label><input type="checkbox" ${attributes}${checked}> ${label}</label>${info}</div>`;
+		return `<div class="inline">${label}<input class="switch" type="checkbox" ${attributes} aria-label="${name}"${checked}></div>`;
 	}
 
 	if (setting.type === 'enum') {
@@ -46,20 +48,23 @@ function renderSetting(agentId: string | undefined, setting: SettingView): strin
 			const description = optionDescriptions[index] ? ` title="${escapeHtml(optionDescriptions[index])}"` : '';
 			return `<option value="${escapeHtml(option)}"${description}${selected}>${escapeHtml(option)}</option>`;
 		}).join('');
-		return `<div class="setting"><div class="setting-heading">${label}${info}</div><select aria-label="${escapeHtml(setting.label)}" ${attributes}>${items}</select></div>`;
+		return `<div class="fld">${label}<select class="field" aria-label="${name}" ${attributes}>${items}</select></div>`;
 	}
 
 	if (setting.type === 'number') {
-		return `<div class="setting"><div class="setting-heading">${label}${info}</div><input aria-label="${escapeHtml(setting.label)}" type="number" ${attributes} value="${escapeHtml(String(setting.value))}"></div>`;
+		return `<div class="fld">${label}<input class="field" aria-label="${name}" type="number" ${attributes} value="${escapeHtml(String(setting.value))}"></div>`;
 	}
 
 	const text = Array.isArray(setting.value) ? setting.value.join(', ') : String(setting.value);
-	return `<div class="setting"><div class="setting-heading">${label}${info}</div><input aria-label="${escapeHtml(setting.label)}" type="text" ${attributes} value="${escapeHtml(text)}"></div>`;
+	return `<div class="fld">${label}<input class="field" aria-label="${name}" type="text" ${attributes} value="${escapeHtml(text)}"></div>`;
 }
+
+/** A meter above 80 percent is the one that is about to need the user, so it alone takes the signal colour. */
+const SIGNAL_PERCENT = 80;
 
 function renderWindow(window: UsageWindow): string {
 	const percent = clampPercent(window.usedPercent);
-	const resets = window.resets ? `<span class="resets">resets ${escapeHtml(window.resets)}</span>` : '';
+	const resets = window.resets ? `<p class="caption">resets ${escapeHtml(window.resets)}</p>` : '';
 	const description = window.label === 'Cumulative cache hit rate'
 		? 'The token-weighted cache hit rate since this window opened, background requests included; subagent and compaction calls excluded.'
 		: window.label === 'Last chat turn cache hit rate'
@@ -69,9 +74,9 @@ function renderWindow(window: UsageWindow): string {
 				: window.label === 'Last model call cache hit rate'
 					? 'Cache hit rate of the latest model call.'
 					: 'Share of this usage allowance used, as reported by the agent.';
-	return `<div class="usage-window">`
-		+ `<div class="usage-head"><span>${escapeHtml(window.label)} ${renderInfo(window.label, description)}</span><span>${percent}%</span></div>`
-		+ `<div class="bar"><div class="bar-fill" style="width:${percent}%"></div></div>`
+	return `<div class="meter">`
+		+ `<div class="meter-label"><span>${escapeHtml(window.label)} ${renderInfo(window.label, description)}</span><span class="num">${percent}%</span></div>`
+		+ `<div class="bar${percent > SIGNAL_PERCENT ? ' signal' : ''}"><i style="width:${percent}%"></i></div>`
 		+ resets
 		+ `</div>`;
 }
@@ -80,9 +85,9 @@ function renderCacheMisses(misses: NonNullable<AgentCardState['usage']['cacheMis
 	const description = 'Calls that paid full price instead of reading the cache. Unexpected: lost mid-chat, worth checking. After idle: expired after 5 unused minutes, which is normal.';
 	const unexpected = `${misses.unexpected} unexpected (${formatTokens(misses.lostTokens)} tokens)`;
 	const idle = `${misses.expired} after idle (${formatTokens(misses.expiredLostTokens)} tokens)`;
-	return `<div class="usage-window">`
-		+ `<div class="usage-head"><span>Cache misses ${renderInfo('Cache misses', description)}</span><span>${misses.unexpected + misses.expired}</span></div>`
-		+ `<span class="resets">${escapeHtml(`${unexpected} · ${idle}`)}</span>`
+	return `<div class="meter">`
+		+ `<div class="meter-label"><span>Cache misses ${renderInfo('Cache misses', description)}</span><span class="num">${misses.unexpected + misses.expired}</span></div>`
+		+ `<p class="caption">${escapeHtml(`${unexpected} · ${idle}`)}</p>`
 		+ `</div>`;
 }
 
@@ -90,7 +95,7 @@ function renderUsage(agent: AgentCardState): string {
 	const usage = agent.usage;
 	const parts: string[] = [];
 	if (usage.status === 'unsupported') {
-		parts.push('<div class="note">Usage is not supported for this agent.</div>');
+		parts.push('<p class="caption">Usage is not supported for this agent.</p>');
 	}
 	for (const window of usage.windows) {
 		parts.push(renderWindow(window));
@@ -99,47 +104,90 @@ function renderUsage(agent: AgentCardState): string {
 		parts.push(renderCacheMisses(usage.cacheMisses));
 	}
 	if (usage.status === 'loading') {
-		parts.push('<div class="note">Loading usage...</div>');
+		parts.push('<p class="caption">Loading usage...</p>');
 	}
 	if (usage.note) {
-		parts.push(`<div class="note">${escapeHtml(usage.note)}</div>`);
+		parts.push(`<p class="caption">${escapeHtml(usage.note)}</p>`);
 	}
 	if (usage.error) {
 		parts.push(`<div class="error">${escapeHtml(usage.error)}</div>`);
 	}
-
-	const refresh = usage.status === 'unsupported' ? '' : `<button class="link" data-action="refreshUsage" data-agent="${escapeHtml(agent.id)}">Refresh usage</button>`;
-	return `<div class="usage">${parts.join('')}${refresh}</div>`;
+	return parts.join('');
 }
 
-function renderInstall(agent: AgentCardState): string {
-	const id = escapeHtml(agent.id);
-	if (agent.install === 'installed') {
-		return '<span class="badge">Installed</span>';
-	}
-	if (agent.install === 'installing') {
-		const value = agent.installPercent === undefined ? '' : ` value="${Math.round(agent.installPercent)}" max="100"`;
-		return `<span>${escapeHtml(agent.busy ?? 'Installing...')}</span><progress aria-label="Installing agent"${value}></progress>`;
-	}
-	return `<button data-action="install" data-agent="${id}">Install</button>`;
+function renderRefresh(action: string, hook: string, label: string): string {
+	return `<button class="btn icon" data-action="${action}" ${hook} aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${icon('refresh')}</button>`;
 }
 
-function renderAccount(agent: AgentCardState): string {
-	const id = escapeHtml(agent.id);
-	const disabled = agent.install !== 'installed' || agent.busy ? ' disabled' : '';
-	const keyButton = agent.apiKey
-		? `<button class="secondary" data-action="showApiKey" data-agent="${id}"${disabled}>${agent.hasSavedKey ? 'Replace API key' : 'Use API key'}</button>`
+/** Secondary actions behind one button; the menu is a native disclosure, so it needs no script and a redraw closes it. */
+function renderMore(label: string, items: string[]): string {
+	if (items.length === 0) {
+		return '';
+	}
+	return `<details class="menu-anchor"><summary class="btn icon" aria-label="More actions for ${escapeHtml(label)}" title="More actions">${icon('more')}</summary>`
+		+ `<div class="menu" role="menu">${items.join('')}</div></details>`;
+}
+
+function renderInstallProgress(agent: AgentCardState): string {
+	if (agent.install !== 'installing') {
+		return '';
+	}
+	const value = agent.installPercent === undefined ? '' : ` value="${Math.round(agent.installPercent)}" max="100"`;
+	return `<div class="meter"><div class="meter-label"><span>${escapeHtml(agent.busy ?? 'Installing...')}</span></div><progress aria-label="Installing agent"${value}></progress></div>`;
+}
+
+function renderInstallButton(agent: AgentCardState): string {
+	return agent.install === 'not-installed'
+		? `<button class="btn primary" data-action="install" data-agent="${escapeHtml(agent.id)}">Install</button>`
 		: '';
+}
+
+/** What the entry's account is, in one line; a signed-out account is the thing that needs the user. */
+function renderAccountLine(agent: AgentCardState): string {
 	if (agent.hasSavedKey) {
-		return `<span class="badge">API key saved</span>${keyButton}<button class="secondary" data-action="signOut" data-agent="${id}"${disabled}>Remove API key</button>`;
+		return '<p class="plan">API key saved</p>';
 	}
 	if (agent.signedIn === 'yes') {
-		return `<span class="badge">Signed in</span>${keyButton}`;
+		return '<p class="plan">Signed in</p>';
 	}
 	if (agent.signedIn === 'unknown') {
-		return `<span>Account status unknown</span><button data-action="signIn" data-agent="${id}"${disabled}>Manage sign-in</button>${keyButton}`;
+		return '<p class="plan">Account status unknown</p>';
 	}
-	return `<button data-action="signIn" data-agent="${id}"${disabled}>Sign in</button>${keyButton}`;
+	return '<p class="plan needs">Signed out</p>';
+}
+
+function accountDisabled(agent: AgentCardState): string {
+	return agent.install !== 'installed' || agent.busy ? ' disabled' : '';
+}
+
+function renderSignIn(agent: AgentCardState): string {
+	if (agent.hasSavedKey || agent.signedIn === 'yes') {
+		return '';
+	}
+	const id = escapeHtml(agent.id);
+	if (agent.signedIn === 'unknown') {
+		return `<button class="btn" data-action="signIn" data-agent="${id}"${accountDisabled(agent)}>Manage sign-in</button>`;
+	}
+	return `<button class="btn signal" data-action="signIn" data-agent="${id}"${accountDisabled(agent)}>Sign in</button>`;
+}
+
+function renderKeyMenu(agent: AgentCardState): string[] {
+	const id = escapeHtml(agent.id);
+	const disabled = accountDisabled(agent);
+	const items: string[] = [];
+	if (agent.apiKey) {
+		items.push(`<button role="menuitem" data-action="showApiKey" data-agent="${id}"${disabled}>${agent.hasSavedKey ? 'Replace API key' : 'Use API key'}</button>`);
+	}
+	if (agent.hasSavedKey) {
+		items.push(`<button role="menuitem" data-action="signOut" data-agent="${id}"${disabled}>Remove API key</button>`);
+	}
+	return items;
+}
+
+/** The buttons of an entry's account: its sign-in, the usage refresh and the key menu. */
+function renderEntryActions(agent: AgentCardState): string {
+	const refresh = agent.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${escapeHtml(agent.id)}"`, 'Refresh usage');
+	return `<div class="foot"><span class="acts">${renderSignIn(agent)}</span><span class="acts rel">${refresh}${renderMore(entryName(agent) === 'Default' ? agent.displayName : entryName(agent), renderKeyMenu(agent))}</span></div>`;
 }
 
 /** The field an API key is typed into; the page keeps what was typed across redraws. */
@@ -150,53 +198,61 @@ function renderKeyEntry(agent: AgentCardState): string {
 	const id = escapeHtml(agent.id);
 	const label = escapeHtml(agent.apiKey.label);
 	const placeholder = agent.apiKey.keyPrefix ? ` placeholder="${escapeHtml(agent.apiKey.keyPrefix)}..."` : '';
-	return `<div class="key-entry"><input type="password" aria-label="${label}" data-key-input="true" data-agent="${id}" autocomplete="off" spellcheck="false"${placeholder}>`
-		+ `<div class="actions"><button data-action="saveApiKey" data-agent="${id}">Save</button><button class="secondary" data-action="cancelApiKey" data-agent="${id}">Cancel</button></div></div>`;
+	return `<div class="row"><input class="field" type="password" aria-label="${label}" data-key-input="true" data-agent="${id}" autocomplete="off" spellcheck="false"${placeholder}>`
+		+ `<button class="btn primary" data-action="saveApiKey" data-agent="${id}">Save</button><button class="btn" data-action="cancelApiKey" data-agent="${id}">Cancel</button></div>`;
+}
+
+function renderUninstall(agent: AgentCardState): string {
+	if (!agent.removable || agent.install !== 'installed') {
+		return '';
+	}
+	return `<div class="end"><button class="btn uninstall" data-action="uninstall" data-agent="${escapeHtml(agent.id)}"${agent.busy ? ' disabled' : ''}>Uninstall agent</button></div>`;
 }
 
 function renderSettingsPanel(agent: AgentCardState): string {
 	const settings = agent.settings.map(setting => renderSetting(agent.id, setting)).join('');
-	const disabled = agent.busy ? ' disabled' : '';
-	const uninstall = agent.removable && agent.install === 'installed'
-		? `<button class="secondary uninstall" data-action="uninstall" data-agent="${escapeHtml(agent.id)}"${disabled}>Uninstall agent</button>`
-		: '';
-	return `<div class="settings">${settings}${uninstall}</div>`;
+	return `<div class="drawer">${settings}${renderUninstall(agent)}</div>`;
 }
 
 /** What an operation on an entry shows under it: its busy text, the sign-in page it waits for, and its error. */
 function renderStatus(agent: AgentCardState, showError = true): string {
 	const id = escapeHtml(agent.id);
-	const busy = agent.busy ? `<div class="note">${escapeHtml(agent.busy)}</div>` : '';
+	const busy = agent.busy ? `<p class="caption">${escapeHtml(agent.busy)}</p>` : '';
 	const error = showError && agent.error ? `<div class="error">${escapeHtml(agent.error)}</div>` : '';
 	const signInUrl = agent.signInUrl
-		? `<div class="note">${escapeHtml(agent.signInUrl.message)}</div>`
-			+ `<div class="note">Browser did not open? Paste this URL into any browser:</div>`
-			+ `<div class="sign-in-url">${escapeHtml(agent.signInUrl.url)}</div>`
-			+ `<div class="actions"><button data-action="copySignInUrl" data-agent="${id}">Copy URL</button>`
-			+ `<button class="secondary" data-action="openSignInUrl" data-agent="${id}">Open in browser</button></div>`
+		? `<div class="steps"><p class="caption">${escapeHtml(agent.signInUrl.message)}</p>`
+			+ `<p class="caption">Browser did not open? Paste this URL into any browser:</p>`
+			+ `<div class="sign-in-url mono">${escapeHtml(agent.signInUrl.url)}</div>`
+			+ `<div class="row"><button class="btn sm" data-action="copySignInUrl" data-agent="${id}">${icon('copy')}Copy URL</button>`
+			+ `<button class="btn sm" data-action="openSignInUrl" data-agent="${id}">Open in browser${icon('external')}</button></div>`
 			+ (agent.signInUrl.codeEntry
-				? `<div class="key-entry"><input type="text" aria-label="Sign-in code" placeholder="Paste the code here" data-code-input="true" data-agent="${id}" autocomplete="off" spellcheck="false">`
-				+ `<div class="actions"><button data-action="submitSignInCode" data-agent="${id}">Submit code</button></div></div>`
+				? `<div class="row"><input class="field" type="text" aria-label="Sign-in code" placeholder="Paste the code here" data-code-input="true" data-agent="${id}" autocomplete="off" spellcheck="false">`
+				+ `<button class="btn primary" data-action="submitSignInCode" data-agent="${id}">Submit code</button></div>`
 				: '')
+			+ `</div>`
 		: '';
 	return busy + signInUrl + error;
 }
 
-function renderGear(agent: AgentCardState, settingsOpen: boolean): string {
-	return `<button class="icon-button" data-action="toggleSettings" data-agent="${escapeHtml(agent.id)}" aria-label="Settings for ${escapeHtml(agent.displayName)}" aria-expanded="${settingsOpen}" title="Settings">⚙</button>`;
+function renderSettingsButton(agent: AgentCardState, settingsOpen: boolean): string {
+	return `<button class="btn" data-action="toggleSettings" data-agent="${escapeHtml(agent.id)}" aria-label="Settings for ${escapeHtml(agent.displayName)}" aria-expanded="${settingsOpen}">${icon('settings')}Settings</button>`;
 }
 
 function renderCard(agent: AgentCardState, settingsOpen: boolean, keyOpen: boolean): string {
 	const id = escapeHtml(agent.id);
 	const checked = agent.enabled ? ' checked' : '';
 
-	return `<section class="card" data-agent="${id}" tabindex="-1">`
-		+ `<div class="card-head"><h2>${escapeHtml(agent.displayName)}</h2>`
-		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setEnabled" data-agent="${id}"${checked}> Enabled</label>${renderGear(agent, settingsOpen)}</div></div>`
-		+ `<div class="actions">${renderInstall(agent)}${renderAccount(agent)}</div>`
+	return `<section class="panel" data-agent="${id}" tabindex="-1">`
+		+ `<div class="panel-head"><h2 class="name">${escapeHtml(agent.displayName)}</h2>`
+		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${id}"${checked}></label></div>`
+		+ renderAccountLine(agent)
+		+ renderInstallProgress(agent)
 		+ (keyOpen ? renderKeyEntry(agent) : '')
 		+ renderStatus(agent)
 		+ renderUsage(agent)
+		+ `<div class="foot"><span class="acts">${renderInstallButton(agent)}${renderSignIn(agent)}</span>`
+		+ `<span class="acts rel">${agent.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${id}"`, 'Refresh usage')}`
+		+ `${renderSettingsButton(agent, settingsOpen)}${renderMore(agent.displayName, renderKeyMenu(agent))}</span></div>`
 		+ (settingsOpen ? renderSettingsPanel(agent) : '')
 		+ `</section>`;
 }
@@ -226,25 +282,22 @@ function renderAccountSettingsPanel(type: AgentCardState, accounts: AgentCardSta
 		let remove = '';
 		if (entry.accountName !== undefined) {
 			remove = ui.confirmRemove?.has(entry.id)
-				? `<div class="note">Remove ${escapeHtml(entry.accountName)} ? Its sign-in, API key and saved chats are deleted.</div>`
-					+ `<div class="actions"><button class="secondary" data-action="confirmRemoveAccount" data-agent="${entryId}"${disabled}>Yes, remove</button>`
-					+ `<button class="secondary" data-action="cancelRemoveAccount" data-agent="${entryId}">Keep</button></div>`
-				: `<button class="secondary" data-action="removeAccount" data-agent="${entryId}"${disabled}>Remove account</button>`;
+				? `<p class="caption">Remove ${escapeHtml(entry.accountName)} ? Its sign-in, API key and saved chats are deleted.</p>`
+					+ `<div class="row"><button class="btn" data-action="confirmRemoveAccount" data-agent="${entryId}"${disabled}>Yes, remove</button>`
+					+ `<button class="btn" data-action="cancelRemoveAccount" data-agent="${entryId}">Keep</button></div>`
+				: `<div class="row"><button class="btn" data-action="removeAccount" data-agent="${entryId}"${disabled}>Remove account</button></div>`;
 		}
-		return `<div class="account-settings"><div class="account-name">${escapeHtml(entryName(entry))}</div>${settings}${remove}</div>`;
+		return `<div class="acct-settings"><div class="account-name">${escapeHtml(entryName(entry))}</div>${settings}${remove}</div>`;
 	}).join('');
-	const uninstall = type.removable && type.install === 'installed'
-		? `<button class="secondary uninstall" data-action="uninstall" data-agent="${id}"${disabled}>Uninstall agent</button>`
-		: '';
 	const draft = ui.nameDrafts?.get(type.id) ?? '';
 	const nameInputId = `new-account-name-${id}`;
-	const add = `<div class="setting"><div class="setting-heading"><label class="setting-label" for="${nameInputId}">Account name</label></div>`
-		+ `<div class="add-account"><input id="${nameInputId}" type="text" data-account-name="true" data-agent="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(draft)}">`
-		+ `<button data-action="addAccount" data-agent="${id}"${disabled}>Add</button></div></div>`;
+	const add = `<div class="fld"><label for="${nameInputId}">Account name</label>`
+		+ `<div class="row"><input class="field" id="${nameInputId}" type="text" data-account-name="true" data-agent="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(draft)}">`
+		+ `<button class="btn" data-action="addAccount" data-agent="${id}"${disabled}>Add</button></div></div>`;
 	const crowded = accounts.length > ACCOUNT_NOTE_THRESHOLD
-		? '<div class="note">Each account runs its own processes, so many accounts use more memory.</div>'
+		? '<p class="caption">Each account runs its own processes, so many accounts use more memory.</p>'
 		: '';
-	return `<div class="settings">${shared}<h3 class="per-account">Per account</h3>${perAccount}${add}${crowded}${uninstall}</div>`;
+	return `<div class="drawer">${shared}<h3 class="per-account">Per account</h3>${perAccount}${add}${crowded}${renderUninstall(type)}</div>`;
 }
 
 /** One card for an agent that has accounts: a row for Default and one for each extra account. */
@@ -252,23 +305,25 @@ function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], set
 	const id = escapeHtml(type.id);
 	const rows = [type, ...accounts].map(entry => {
 		const entryId = escapeHtml(entry.id);
-		return `<div class="account-row" data-account="${entryId}" tabindex="-1">`
-			+ `<div class="account-head"><span class="account-name">${escapeHtml(entryName(entry))}</span>`
-			+ `<label class="toggle"><input type="checkbox" data-action="setEnabled" data-agent="${entryId}"${entry.enabled ? ' checked' : ''}> Enabled</label></div>`
-			+ `<div class="actions">${renderAccount(entry)}</div>`
+		return `<div class="acct" data-account="${entryId}" tabindex="-1">`
+			+ `<div class="acct-head"><span class="name">${escapeHtml(entryName(entry))}</span>`
+			+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${entryId}"${entry.enabled ? ' checked' : ''}></label></div>`
+			+ renderAccountLine(entry)
 			+ (keyEntry.has(entry.id) ? renderKeyEntry(entry) : '')
 			+ renderStatus(entry, entry.accountOf !== undefined)
 			+ renderUsage(entry)
+			+ renderEntryActions(entry)
 			+ `</div>`;
 	}).join('');
 	// The type entry's error comes from adding or removing an account, so it belongs to the card, not to the Default row.
 	const cardError = type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '';
-	return `<section class="card" data-agent="${id}" tabindex="-1">`
-		+ `<div class="card-head"><h2>${escapeHtml(type.displayName)}</h2>`
-		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setAccountsEnabled" data-agent="${id}"${type.accountsEnabled ? ' checked' : ''}> Enabled</label>${renderGear(type, settingsOpen)}</div></div>`
-		+ `<div class="actions">${renderInstall(type)}</div>`
+	return `<section class="panel" data-agent="${id}" tabindex="-1">`
+		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>`
+		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setAccountsEnabled" data-agent="${id}"${type.accountsEnabled ? ' checked' : ''}></label></div>`
+		+ renderInstallProgress(type)
 		+ cardError
 		+ rows
+		+ `<div class="foot"><span class="acts">${renderInstallButton(type)}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
 		+ (settingsOpen ? renderAccountSettingsPanel(type, accounts, ui) : '')
 		+ `</section>`;
 }
@@ -547,15 +602,14 @@ function renderProviderAdd(types: ProviderTypeView[], ui: ProviderUi): string {
 	const placeholder = chosen?.keyPrefix ? ` placeholder="${escapeHtml(chosen.keyPrefix)}..."` : '';
 	const notice = ui.notice ? `<div class="error">${escapeHtml(ui.notice)}</div>` : '';
 	const help = chosen?.keyHelpUrl && /^https?:\/\//i.test(chosen.keyHelpUrl)
-		? `<div class="note"><a href="${escapeHtml(chosen.keyHelpUrl)}" target="_blank" rel="noopener">Get a key</a></div>`
+		? `<a class="link" href="${escapeHtml(chosen.keyHelpUrl)}" target="_blank" rel="noopener">Get a key${icon('external')}</a>`
 		: '';
-	return `<div class="add-agent">`
-		+ `<div class="setting"><div class="setting-heading"><span class="setting-label">Add provider</span></div>`
-		+ `<select aria-label="Provider type" data-provider-add="type">${options}</select></div>`
-		+ `<div class="key-entry"><input type="text" aria-label="Label" placeholder="Label" data-provider-add="label" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(ui.add?.label ?? '')}">`
-		+ `<input type="password" aria-label="API key" data-provider-add="key" autocomplete="off" spellcheck="false"${placeholder}></div>`
-		+ help
-		+ `<div class="actions"><button data-action="addProvider">Add</button></div>`
+	return `<div class="panel add-provider">`
+		+ `<h3>Add provider</h3>`
+		+ `<div class="fld"><label for="provider-add-type">Type</label><select class="field" id="provider-add-type" data-provider-add="type">${options}</select></div>`
+		+ `<div class="fld"><label for="provider-add-label">Label</label><input class="field" id="provider-add-label" type="text" placeholder="Label" data-provider-add="label" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(ui.add?.label ?? '')}"></div>`
+		+ `<div class="fld"><label for="provider-add-key">API key</label><input class="field" id="provider-add-key" type="password" data-provider-add="key" autocomplete="off" spellcheck="false"${placeholder}></div>`
+		+ `<div class="row"><button class="btn primary" data-action="addProvider">${icon('plus')}Add</button>${help}</div>`
 		+ notice
 		+ `</div>`;
 }
@@ -563,13 +617,13 @@ function renderProviderAdd(types: ProviderTypeView[], ui: ProviderUi): string {
 function renderProviderHeaders(provider: ProviderCardState, ui: ProviderUi): string {
 	const id = escapeHtml(provider.id);
 	const rows = ui.headerDrafts?.get(provider.id) ?? Object.entries(provider.headers);
-	const lines = rows.map(([name, value], index) => `<div class="add-account">`
-		+ `<input type="text" aria-label="Header name" placeholder="Name" data-provider-field="headerName" data-provider="${id}" data-index="${index}" autocomplete="off" spellcheck="false" value="${escapeHtml(name)}">`
-		+ `<input type="text" aria-label="Header value" placeholder="Value" data-provider-field="headerValue" data-provider="${id}" data-index="${index}" autocomplete="off" spellcheck="false" value="${escapeHtml(value)}">`
-		+ `<button class="secondary" data-action="removeHeaderRow" data-provider="${id}" data-index="${index}" aria-label="Remove header">✕</button></div>`).join('');
-	return `<div class="setting"><div class="setting-heading"><span class="setting-label">Extra headers</span></div>${lines}`
-		+ `<div class="actions"><button class="secondary" data-action="addHeaderRow" data-provider="${id}">Add header</button>`
-		+ `<button data-action="saveProviderHeaders" data-provider="${id}">Save headers</button></div></div>`;
+	const lines = rows.map(([name, value], index) => `<div class="row">`
+		+ `<input class="field" type="text" aria-label="Header name" placeholder="Name" data-provider-field="headerName" data-provider="${id}" data-index="${index}" autocomplete="off" spellcheck="false" value="${escapeHtml(name)}">`
+		+ `<input class="field" type="text" aria-label="Header value" placeholder="Value" data-provider-field="headerValue" data-provider="${id}" data-index="${index}" autocomplete="off" spellcheck="false" value="${escapeHtml(value)}">`
+		+ `<button class="btn icon" data-action="removeHeaderRow" data-provider="${id}" data-index="${index}" aria-label="Remove header">${icon('close')}</button></div>`).join('');
+	return `<div class="fld"><span class="lbl">Extra headers</span>${lines}`
+		+ `<div class="row"><button class="btn sm" data-action="addHeaderRow" data-provider="${id}">${icon('plus')}Add header</button>`
+		+ `<button class="btn primary sm" data-action="saveProviderHeaders" data-provider="${id}">Save headers</button></div></div>`;
 }
 
 function renderProvider(provider: ProviderCardState, ui: ProviderUi): string {
@@ -577,50 +631,52 @@ function renderProvider(provider: ProviderCardState, ui: ProviderUi): string {
 	const disabled = provider.busy ? ' disabled' : '';
 	const url = ui.urlDrafts?.get(provider.id) ?? provider.baseUrl;
 	const resetUrl = provider.baseUrl !== provider.defaultBaseUrl
-		? `<button class="secondary" data-action="resetProviderBaseUrl" data-provider="${id}"${disabled}>Use default</button>`
+		? `<button class="btn" data-action="resetProviderBaseUrl" data-provider="${id}"${disabled}>Use default</button>`
 		: '';
 	const keyText = provider.hasKey ? KEY_STATUS_TEXT[provider.keyStatus] : 'No key';
 	const keyEntry = ui.keyEntry?.has(provider.id)
-		? `<div class="key-entry"><input type="password" aria-label="New API key" data-provider-field="key" data-provider="${id}" autocomplete="off" spellcheck="false">`
-			+ `<div class="actions"><button data-action="replaceProviderKey" data-provider="${id}"${disabled}>Replace</button><button class="secondary" data-action="cancelProviderKey" data-provider="${id}">Cancel</button></div></div>`
+		? `<div class="row"><input class="field" type="password" aria-label="New API key" data-provider-field="key" data-provider="${id}" autocomplete="off" spellcheck="false">`
+			+ `<button class="btn primary" data-action="replaceProviderKey" data-provider="${id}"${disabled}>Replace</button><button class="btn" data-action="cancelProviderKey" data-provider="${id}">Cancel</button></div>`
 		: '';
 	const remove = ui.confirmRemove?.has(provider.id)
-		? `<div class="note">Remove ${escapeHtml(provider.displayName)}? Its key is deleted.</div>`
-			+ `<div class="actions"><button class="secondary" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
-			+ `<button class="secondary" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
-		: `<button class="secondary" data-action="removeProvider" data-provider="${id}"${disabled}>Remove</button>`;
+		? `<p class="caption">Remove ${escapeHtml(provider.displayName)}? Its key is deleted.</p>`
+			+ `<div class="row"><button class="btn" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
+			+ `<button class="btn" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
+		: `<button class="btn" data-action="removeProvider" data-provider="${id}"${disabled}>Remove</button>`;
 	const { usage } = provider;
 	const hasMeters = usage.status !== 'unsupported';
-	const meters = !hasMeters && usage.windows.length === 0 && !usage.cacheMisses ? '' : `<div class="usage">${usage.windows.map(renderWindow).join('')}`
+	const meters = !hasMeters && usage.windows.length === 0 && !usage.cacheMisses ? '' : usage.windows.map(renderWindow).join('')
 		+ (usage.cacheMisses ? renderCacheMisses(usage.cacheMisses) : '')
-		+ (usage.status === 'loading' ? '<div class="note">Loading usage...</div>' : '')
-		+ (usage.note ? `<div class="note">${escapeHtml(usage.note)}</div>` : '')
-		+ (usage.error ? `<div class="error">${escapeHtml(usage.error)}</div>` : '')
-		+ (hasMeters ? `<button class="link" data-action="refreshProviderUsage" data-provider="${id}">Refresh usage</button>` : '')
-		+ `</div>`;
-	return `<section class="card" data-provider-card="${id}" tabindex="-1">`
-		+ `<div class="card-head"><h2>${escapeHtml(provider.displayName)}</h2>`
-		+ `<div class="card-controls"><label class="toggle"><input type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}> Enabled</label></div></div>`
-		+ `<div class="actions"><span class="badge">${escapeHtml(keyText)}</span><button class="secondary" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace key</button></div>`
+		+ (usage.status === 'loading' ? '<p class="caption">Loading usage...</p>' : '')
+		+ (usage.note ? `<p class="caption">${escapeHtml(usage.note)}</p>` : '')
+		+ (usage.error ? `<div class="error">${escapeHtml(usage.error)}</div>` : '');
+	const refreshUsage = hasMeters ? renderRefresh('refreshProviderUsage', `data-provider="${id}"`, 'Refresh usage') : '';
+	return `<section class="panel" data-provider-card="${id}" tabindex="-1">`
+		+ `<div class="panel-head"><h2 class="name">${escapeHtml(provider.displayName)}</h2>`
+		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}></label></div>`
+		+ `<div class="kv"><span>API key</span><span>${escapeHtml(keyText)}</span></div>`
+		+ `<div class="kv"><span>Models</span><span class="num">${provider.modelCount}</span></div>`
+		+ `<div class="row"><button class="btn sm" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace key</button></div>`
 		+ keyEntry
-		+ `<div class="setting"><div class="setting-heading"><label class="setting-label" for="provider-url-${id}">Base URL</label></div>`
-		+ `<input id="provider-url-${id}" type="text" data-provider-field="baseUrl" data-provider="${id}" autocomplete="off" spellcheck="false" value="${escapeHtml(url)}">`
-		+ `<div class="actions"><button data-action="saveProviderBaseUrl" data-provider="${id}"${disabled}>Save URL</button>${resetUrl}</div></div>`
+		+ `<div class="fld"><label for="provider-url-${id}">Base URL</label>`
+		+ `<input class="field mono" id="provider-url-${id}" type="text" data-provider-field="baseUrl" data-provider="${id}" autocomplete="off" spellcheck="false" value="${escapeHtml(url)}">`
+		+ `<div class="row"><button class="btn sm" data-action="saveProviderBaseUrl" data-provider="${id}"${disabled}>Save URL</button>${resetUrl}</div></div>`
 		+ renderProviderHeaders(provider, ui)
-		+ `<div class="actions"><span>${provider.modelCount} ${provider.modelCount === 1 ? 'model' : 'models'}</span>`
-		+ `<button class="secondary" data-action="refreshProviderModels" data-provider="${id}"${disabled}>Refresh models</button></div>`
-		+ (provider.busy ? `<div class="note">${escapeHtml(provider.busy)}</div>` : '')
+		+ (provider.busy ? `<p class="caption">${escapeHtml(provider.busy)}</p>` : '')
 		+ (provider.error ? `<div class="error">${escapeHtml(provider.error)}</div>` : '')
 		+ meters
-		+ `<div class="actions">${remove}</div>`
+		+ `<div class="foot"><span class="acts">${remove}</span><span class="acts">${refreshUsage}`
+		+ `<button class="btn" data-action="refreshProviderModels" data-provider="${id}"${disabled}>${icon('refresh')}Refresh models</button></span></div>`
 		+ `</section>`;
 }
 
-/** The Providers section: an add row, then one card for each provider. */
+/** The Providers section: one panel for each provider, then the add form. */
 export function renderProviders(providers: ProviderCardState[], types: ProviderTypeView[], ui: ProviderUi): string {
-	return `<div class="card-head providers-head"><h2>Providers</h2></div>`
-		+ providers.map(provider => renderProvider(provider, ui)).join('')
-		+ (types.length > 0 ? renderProviderAdd(types, ui) : '');
+	return `<div class="lower"><div>`
+		+ `<div class="panel-head"><h2>Providers</h2></div>`
+		+ (providers.length > 0 ? `<div class="grid-2">${providers.map(provider => renderProvider(provider, ui)).join('')}</div>` : '')
+		+ (types.length > 0 ? renderProviderAdd(types, ui) : '')
+		+ `</div></div>`;
 }
 
 export const GLOBAL_SETTINGS_ID = '*global';
@@ -629,7 +685,7 @@ function renderGlobalSettings(settings: SettingView[], open: boolean): string {
 	if (settings.length === 0) {
 		return '';
 	}
-	return `<details class="global-settings"${open ? ' open' : ''}><summary>Settings for all agents</summary><div class="settings">${settings.map(setting => renderSetting(undefined, setting)).join('')}</div></details>`;
+	return `<details class="disclosure global-settings"${open ? ' open' : ''}><summary>Settings for all agents${icon('chevron')}</summary><div class="drawer">${settings.map(setting => renderSetting(undefined, setting)).join('')}</div></details>`;
 }
 
 export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], keyEntry: ReadonlySet<string> = new Set(), accountUi: AccountUi = {}): string {
@@ -639,7 +695,13 @@ export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<
 		? renderAccountCard(agent, agents.filter(item => item.accountOf === agent.id), openSettings.has(agent.id), keyEntry, accountUi)
 		: renderCard(agent, openSettings.has(agent.id), keyEntry.has(agent.id))).join('');
 	const available = types.filter(agent => !agent.visible);
-	const choices = available.map(agent => `<button class="secondary add-choice" data-action="addAgent" data-agent="${escapeHtml(agent.id)}">${escapeHtml(agent.displayName)}</button>`).join('');
-	const addAgent = available.length ? `<details class="add-agent"><summary>+ Add agent</summary>${choices}</details>` : '';
-	return renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID)) + cards + addAgent;
+	const choices = available.map(agent => `<button role="menuitem" data-action="addAgent" data-agent="${escapeHtml(agent.id)}">${escapeHtml(agent.displayName)}</button>`).join('');
+	const addAgent = available.length
+		? `<details class="menu-anchor add-agent"><summary class="btn">${icon('plus')}Add agent</summary><div class="menu" role="menu">${choices}</div></details>`
+		: '';
+	const { ready, needsSignIn } = readyCountOf(agents);
+	const subtitle = `${ready} ready${needsSignIn > 0 ? ` · ${needsSignIn} needs sign-in` : ''}`;
+	return `<div class="page-head"><div><h1>Agents</h1><p class="subtitle">${subtitle}</p></div>${addAgent}</div>`
+		+ (cards ? `<div class="grid-4">${cards}</div>` : '')
+		+ renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID));
 }

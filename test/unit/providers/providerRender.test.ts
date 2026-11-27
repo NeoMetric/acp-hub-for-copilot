@@ -26,12 +26,12 @@ describe('renderProviders', () => {
 		expect(html).toMatch(/<select[^>]*data-provider-add="type"/);
 		expect(html).toContain('Type One</option>');
 		expect(html).toContain('Type Two</option>');
-		expect(html.match(/<section class="card"/g)).toHaveLength(2);
+		expect(html.match(/<section class="panel" data-provider-card/g)).toHaveLength(2);
 		for (const needle of ['data-action="setProviderEnabled"', 'data-provider-field="baseUrl"', 'data-provider-field="headerName"', 'data-action="addHeaderRow"',
 			'data-action="showProviderKey"', 'data-action="refreshProviderModels"', 'data-action="removeProvider"']) {
 			expect(html).toContain(needle);
 		}
-		expect(html).toContain('3 models');
+		expect(html).toContain('<span>Models</span><span class="num">3</span>');
 	});
 
 	it('asks before removing, and offers the default base URL only when it was changed', () => {

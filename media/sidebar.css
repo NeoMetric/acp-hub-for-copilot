@@ -966,19 +966,6 @@ main {
 	margin-bottom: 8px;
 }
 
-.bar-fill {
-	height: 100%;
-	background: var(--fill);
-}
-
-.badge {
-	padding: 0 8px;
-	border-radius: 10px;
-	background: var(--chip);
-	color: var(--mute);
-	font-size: 12px;
-}
-
 .setting {
 	display: flex;
 	flex-direction: column;
@@ -1052,28 +1039,176 @@ select {
 	color: var(--mute);
 }
 
-.account-row {
-	margin-top: 8px;
-	padding-top: 8px;
-	border-top: 1px solid var(--line);
+/* Agents view */
+.tog {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--mute);
 }
 
-.account-head,
-.add-account {
+.plan {
+	margin-top: -4px;
+	color: var(--mute);
+}
+
+.plan.needs {
+	color: var(--sig-ink);
+}
+
+.foot {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.acts {
+	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
 }
 
-.account-head {
-	justify-content: space-between;
+.rel,
+.menu-anchor {
+	position: relative;
 }
 
-.add-account {
+.menu-anchor > summary {
+	list-style: none;
+	cursor: pointer;
+}
+
+.menu-anchor > summary::-webkit-details-marker {
+	display: none;
+}
+
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
 	margin-top: 8px;
 }
 
-.add-account input {
-	flex: 1;
-	min-width: 0;
+.row .field {
+	flex: 1 1 120px;
+}
+
+.fld {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 12px;
+}
+
+.fld .field {
+	width: 100%;
+}
+
+.fld .lbl,
+.fld > label {
+	color: var(--mute);
+}
+
+.lbl {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.inline {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-top: 12px;
+}
+
+.drawer {
+	margin-top: 16px;
+	padding-top: 4px;
+	border-top: 1px solid var(--line);
+}
+
+.drawer .end {
+	margin-top: 16px;
+}
+
+.global-settings {
+	margin-top: 24px;
+}
+
+.global-settings > .drawer {
+	border-top: 0;
+	margin-top: 0;
+}
+
+.acct {
+	margin-top: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+
+.acct-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.acct-settings {
+	margin-top: 12px;
+}
+
+.account-name {
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.steps {
+	display: flex;
+	flex-direction: column;
+	margin-top: 12px;
+}
+
+.sign-in-url {
+	margin-top: 4px;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
+.setting-help {
+	color: var(--mute);
+	font-size: 12px;
+	line-height: 16px;
+}
+
+progress {
+	width: 100%;
+	height: 4px;
+}
+
+.add-provider {
+	margin-top: 16px;
+}
+
+.lower .panel-head {
+	margin-bottom: 0;
+}
+
+.lower .grid-2 {
+	margin-top: 12px;
+}
+
+.link {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
 }
