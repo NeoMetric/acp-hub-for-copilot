@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ACP Hub · Control page (design prototype)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Tokens: light is the default; dark follows prefers-color-scheme, body[data-theme] or VS Code body classes */
+body{--stage:#e9e9e6;--bg:#f6f6f4;--panel:#fff;--ink:#18181b;--mute:#71717a;--line:#e4e4e7;--track:#ececec;--fill:#18181b;--off:#d4d4d8;--chip:#f4f4f5;--hover:#f4f4f5;
+  --sig:#ff5a1f;--sig-ink:#c2410c;--attn-bg:#fff4ee;--ok:#16a34a;--sep:#a1a1aa;
+  --s-read:#a1a1aa;--s-input:#d4d4d8;--s-write:#e4e4e7;--s-out:#18181b;color-scheme:light}
+body[data-theme=dark],body.vscode-dark{--stage:#000;--bg:#0f0f11;--panel:#18181b;--ink:#f4f4f5;--mute:#a1a1aa;--line:#27272a;--track:#27272a;--fill:#f4f4f5;--off:#3f3f46;--chip:#27272a;--hover:#222226;
+  --sig:#ff6a33;--sig-ink:#ff6a33;--attn-bg:#241812;--ok:#22c55e;--sep:#52525b;
+  --s-read:#71717a;--s-input:#52525b;--s-write:#3f3f46;--s-out:#f4f4f5;color-scheme:dark}
+@media (prefers-color-scheme:dark){
+body:not([data-theme]):not(.vscode-light):not(.vscode-dark){--stage:#000;--bg:#0f0f11;--panel:#18181b;--ink:#f4f4f5;--mute:#a1a1aa;--line:#27272a;--track:#27272a;--fill:#f4f4f5;--off:#3f3f46;--chip:#27272a;--hover:#222226;
+  --sig:#ff6a33;--sig-ink:#ff6a33;--attn-bg:#241812;--ok:#22c55e;--sep:#52525b;
+  --s-read:#71717a;--s-input:#52525b;--s-write:#3f3f46;--s-out:#f4f4f5;color-scheme:dark}}
+body[data-theme=light]{--stage:#e9e9e6;--bg:#f6f6f4;--panel:#fff;--ink:#18181b;--mute:#71717a;--line:#e4e4e7;--track:#ececec;--fill:#18181b;--off:#d4d4d8;--chip:#f4f4f5;--hover:#f4f4f5;
+  --sig:#ff5a1f;--sig-ink:#c2410c;--attn-bg:#fff4ee;--ok:#16a34a;--sep:#a1a1aa;
+  --s-read:#a1a1aa;--s-input:#d4d4d8;--s-write:#e4e4e7;--s-out:#18181b;color-scheme:light}
+
+*{box-sizing:border-box;margin:0}
+html{accent-color:var(--ink)}
+body{background:var(--stage);color:var(--ink);font:400 13px/20px Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;accent-color:var(--ink);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+*{scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}::-webkit-scrollbar-track{background:transparent}
+::selection{background:color-mix(in srgb,var(--ink) 15%,transparent)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+a:hover{color:var(--mute)}
+[hidden]{display:none!important}
+.mono{font-family:"Geist Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums}
+.big.mono,.legend .mono,.tip .mono{font-family:inherit}
+.mute{color:var(--mute)}
+.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+/* Controls */
+button,input,select{font:inherit;color:inherit}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-weight:500;cursor:pointer;white-space:nowrap;text-decoration:none}
+.btn:hover{background:var(--hover);border-color:var(--sep)}
+.btn:active{background:var(--chip)}
+.btn.sm{height:28px;padding:0 10px}
+.btn.icon{width:32px;padding:0;color:var(--mute)}
+.btn.icon:hover{color:var(--ink)}
+.btn.primary{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.btn.primary:hover{background:color-mix(in srgb,var(--ink) 85%,var(--panel));border-color:transparent}
+.btn.signal{background:transparent;color:var(--sig-ink);border-color:var(--sig)}
+.btn.signal:hover{background:color-mix(in srgb,var(--sig) 10%,transparent);border-color:var(--sig)}
+.btn.quiet{border-color:transparent;background:transparent;color:var(--mute);padding:0 8px}
+.btn.quiet:hover{color:var(--ink);background:var(--hover);border-color:transparent}
+.btn[disabled],input[disabled],select[disabled]{opacity:.45;cursor:not-allowed;pointer-events:none}
+input.sw[disabled]{pointer-events:auto}
+.tog:has(input:disabled){cursor:not-allowed}
+.field{height:32px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);min-width:0}
+.field:hover{border-color:var(--sep)}
+.field::placeholder{color:var(--mute);opacity:1}
+select.field{padding-right:4px}
+input[type=number].field{width:88px}
+input.sw{appearance:none;-webkit-appearance:none;width:32px;height:18px;border-radius:9px;background:var(--off);position:relative;cursor:pointer;margin:0;flex:none;transition:background .15s}
+input.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--panel);transition:left .15s}
+input.sw:checked{background:var(--ink)}
+input.sw:checked::after{left:16px}
+input.sw:hover{filter:brightness(.94)}
+.tog{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.chip{height:28px;padding:0 12px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--mute);font-weight:500;cursor:pointer}
+.chip:hover{color:var(--ink);border-color:var(--sep)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:2px;gap:2px}
+.seg button{height:26px;padding:0 12px;border:0;border-radius:4px;background:transparent;color:var(--mute);font-weight:500;cursor:pointer}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel)}
+
+/* Layout shell */
+.stage{min-height:100vh;display:flex;justify-content:center;background:var(--stage);padding-bottom:56px}
+.frame{container-type:inline-size;width:100%;background:var(--bg);min-height:100vh;position:relative}
+body[data-width="300"] .frame{width:300px;border-inline:1px solid var(--line)}
+body[data-width="420"] .frame{width:420px;border-inline:1px solid var(--line)}
+.top{background:var(--panel);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 32px;min-height:56px}
+.brand{font-weight:600;font-size:15px;letter-spacing:-.01em;margin-right:32px;white-space:nowrap}
+.brand small{font-weight:400;color:var(--mute);font-size:13px;margin-left:8px;letter-spacing:0}
+nav{display:flex;gap:4px;height:56px}
+nav a{display:flex;align-items:center;padding:0 12px;color:var(--mute);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+nav a:hover{color:var(--ink)}
+nav a[aria-current=page]{color:var(--ink);font-weight:500;border-color:var(--ink)}
+nav a:focus-visible{outline-offset:-2px}
+.status{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--mute);white-space:nowrap}
+.status b{color:var(--ink);font-weight:500}
+.status .btn{margin-left:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block;flex:none}
+.sep{color:var(--sep)}
+.attn{min-height:44px;background:var(--attn-bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;padding:8px 32px}
+.attn .dot{background:var(--sig)}
+.attn .msg{flex:1;min-width:0}
+.attn b{font-weight:500}
+.attn .sub{color:var(--mute)}
+.attn .btn{margin-left:auto;flex:none}
+.attn.boxed{border:1px solid var(--line);border-radius:8px}
+main{padding:32px}
+.pagehead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+h1{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.02em}
+.subtitle{color:var(--mute);margin-top:4px}
+h2{font-size:15px;line-height:24px;font-weight:600;letter-spacing:-.01em}
+h3{font-size:13px;line-height:20px;font-weight:600}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px}
+.sechead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;min-height:32px}
+.sechead .mute{white-space:nowrap}
+
+/* Agents */
+.agents{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:24px;align-items:start}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.name{display:flex;align-items:center;gap:8px;min-width:0}
+.mono-sq{width:24px;height:24px;border-radius:6px;background:var(--chip);border:1px solid var(--line);display:grid;place-items:center;font-size:12px;font-weight:600;flex:none}
+.plan{color:var(--mute);margin-top:4px;min-height:20px}
+.signed{color:var(--sig-ink);font-weight:500}
+.meter{margin-top:16px}
+.meter .lbl{display:flex;justify-content:space-between;color:var(--mute);margin-bottom:6px;gap:8px}
+.meter .lbl span:last-child{color:var(--ink)}
+.bar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--fill)}
+.bar i.hot{background:var(--sig)}
+.cap{color:var(--mute);margin-top:4px;font-size:12px;line-height:16px}
+.foot{display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:16px;border-top:1px solid var(--line);gap:8px}
+.foot .acts{display:flex;gap:8px}
+.rel{position:relative}
+.menu{position:absolute;right:0;top:36px;z-index:5;min-width:176px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 4px 16px rgb(0 0 0/.08)}
+.menu button{display:block;width:100%;text-align:left;height:28px;padding:0 8px;border:0;border-radius:4px;background:transparent;cursor:pointer}
+.menu button:hover{background:var(--hover)}
+.menu button[disabled]{opacity:.45;cursor:not-allowed}
+.accts{margin-top:16px}
+.accts .lbl{color:var(--mute);margin-bottom:4px}
+.acct{display:flex;justify-content:space-between;align-items:center;padding:4px 0}
+.acct span:last-child{color:var(--mute)}
+.drawer{margin-top:16px;padding-top:16px;border-top:1px solid var(--line);display:grid;gap:12px}
+.fld{display:grid;gap:4px}
+.fld>label,.fld>span.l{color:var(--mute)}
+.fld .field{width:100%}
+.fld input[type=number].field{width:88px}
+.inline{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.drawer .end{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:4px}
+.steps{margin-top:16px;display:grid;gap:16px}
+.steps h3{margin-bottom:8px}
+.steps .row{display:flex;gap:8px;flex-wrap:wrap}
+.url{display:block;margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-family:"Geist Mono",ui-monospace,monospace;font-size:12px;line-height:16px;word-break:break-all;user-select:all}
+.steps .field{flex:1;min-width:120px}
+.notinst{display:flex;align-items:center;gap:8px;margin-top:16px;color:var(--mute)}
+.lower{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-top:32px;align-items:start}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.kv{display:flex;justify-content:space-between;margin-top:8px;color:var(--mute);gap:8px}
+.kv span:last-child{color:var(--ink)}
+.addform{margin-bottom:16px;display:grid;grid-template-columns:auto 1fr 1.4fr;gap:12px;align-items:end}
+.addform .acts{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.addform .acts .gap{margin-left:auto}
+.stack{display:flex;height:8px;border-radius:2px;overflow:hidden;gap:2px;margin-top:12px}
+.stack i{display:block;height:100%}
+.legend{margin-top:12px;display:grid;grid-template-columns:1fr auto;row-gap:4px;color:var(--mute)}
+.legend span:nth-child(even){color:var(--ink);text-align:right}
+.legend em{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;font-style:normal}
+.big{font-size:22px;line-height:28px;font-weight:500;letter-spacing:-.02em;margin-top:4px}
+.disc{margin-top:32px}
+.disc,.doc{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.disc summary,.doc summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;cursor:pointer;font-weight:500;border-radius:8px}
+.disc summary::-webkit-details-marker,.doc summary::-webkit-details-marker{display:none}
+.disc summary:hover,.doc summary:hover{background:var(--hover)}
+.disc summary:focus-visible,.doc summary:focus-visible{outline-offset:-2px}
+.disc summary .i,.doc summary .i{color:var(--mute);transition:transform .15s}
+details[open]>summary .i{transform:rotate(180deg)}
+.disc .body{padding:4px 16px 16px;display:grid;gap:12px;max-width:520px}
+
+/* Models */
+.group{margin-top:24px;padding:0;overflow:hidden}
+.group:first-of-type{margin-top:24px}
+.ghead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line);min-height:56px}
+.ghead .acts{display:flex;gap:8px}
+.ghead .acts.edit,.group.editing .acts.view{display:none}
+.group.editing .acts.edit{display:flex}
+.group .e{display:none}
+.group.editing .e{display:block}
+.group.editing .v{display:none}
+.tbl{width:100%;border-collapse:collapse;table-layout:fixed}
+.tbl td{overflow-wrap:anywhere}
+.tbl th{text-align:left;font-weight:500;color:var(--mute);font-size:12px;padding:8px 16px}
+.tbl td{padding:8px 16px;border-top:1px solid var(--line);vertical-align:middle;height:44px}
+.tbl .field{width:100%;max-width:260px}
+.more{padding:8px 16px;border-top:1px solid var(--line);color:var(--mute);display:flex;align-items:center;gap:8px}
+
+/* Usage */
+.filters{display:grid;gap:12px;margin-top:24px}
+.frow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.frow>.l{color:var(--mute);width:88px;flex:none}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.nodata{margin-top:12px;color:var(--mute);display:flex;align-items:center;gap:8px}
+.chartp{margin-top:24px}
+.plotwrap{display:grid;grid-template-columns:44px 1fr;gap:8px;margin-top:16px}
+.yax{position:relative;height:200px;font-variant-numeric:tabular-nums;font-size:11px;line-height:16px;color:var(--mute);text-align:right}
+.yax span{position:absolute;right:0;transform:translateY(50%)}
+.plot{position:relative;height:200px}
+.plot svg{width:100%;height:100%;display:block;overflow:visible}
+.plot .col rect.hit{fill:transparent}
+.plot .col:hover rect.hit,.plot .col.on rect.hit{fill:color-mix(in srgb,var(--ink) 6%,transparent)}
+.plot .col rect.s{stroke:var(--panel);stroke-width:1;vector-effect:non-scaling-stroke}
+.grid line{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.xax{display:flex;margin-left:52px;margin-top:8px;font-variant-numeric:tabular-nums;font-size:11px;line-height:16px;color:var(--mute)}
+.xax span{flex:1;text-align:center;white-space:nowrap;overflow:visible;position:relative}
+.xax span i{position:absolute;left:50%;transform:translateX(-50%);font-style:normal}
+.xax span:not(.l5) i{display:none}
+.tip{position:absolute;top:4px;z-index:3;transform:translateX(-50%);min-width:176px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;box-shadow:0 4px 16px rgb(0 0 0/.1);pointer-events:none}
+.tip h3{margin-bottom:8px}
+.tip .r{display:flex;justify-content:space-between;gap:16px;color:var(--mute)}
+.tip .r span:last-child{color:var(--ink)}
+.tip em{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;font-style:normal}
+.totals{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:24px}
+.totals .panel .big{margin-top:8px}
+.totals .t{display:flex;align-items:center;color:var(--mute)}
+.totals em{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px}
+.retain{margin-top:24px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+
+/* Server / Docs */
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px;align-items:start}
+.cols .wide{grid-column:1/-1}
+.line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.line .grow{flex:1;min-width:0}
+.codebox{display:block;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-family:"Geist Mono",ui-monospace,monospace;font-size:12px;line-height:20px;user-select:all;overflow-wrap:anywhere}
+.divider{display:flex;align-items:center;gap:12px;margin:32px 0 16px;color:var(--mute)}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
+.docs{display:grid;gap:8px;margin-top:24px;max-width:760px}
+.doc .body{padding:4px 16px 16px;display:grid;gap:12px;color:var(--ink)}
+.doc .body p,.doc .body li{color:var(--ink)}
+.doc ul{padding-left:16px;display:grid;gap:8px}
+code{font-family:"Geist Mono",ui-monospace,monospace;font-size:12px;background:var(--chip);padding:0 4px;border-radius:4px}
+.codebox code{background:transparent;padding:0}
+
+/* Review toolbar (prototype only) */
+.proto{position:fixed;right:16px;bottom:16px;z-index:50;display:flex;flex-direction:column;align-items:flex-end;gap:8px;font-size:12px}
+.proto .pill{height:28px;padding:0 12px;border:1px dashed var(--sep);border-radius:14px;background:var(--panel);color:var(--mute);font-weight:500;cursor:pointer;white-space:nowrap}
+.proto .pill:hover,.proto .pill[aria-expanded=true]{color:var(--ink);border-color:var(--ink)}
+.proto .box{background:var(--panel);color:var(--ink);border:1px dashed var(--sep);border-radius:8px;padding:8px 12px;display:grid;gap:8px;max-width:calc(100vw - 32px)}
+.proto .r{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+.proto .seg button{height:22px;padding:0 8px;font-size:12px;white-space:nowrap}
+
+/* Narrow: container of 640px or less */
+@container (max-width:1100px){.agents{grid-template-columns:repeat(2,1fr)}.totals{grid-template-columns:repeat(2,1fr)}}
+@container (max-width:900px){.lower{grid-template-columns:1fr}}
+@container (max-width:640px){
+ .top{display:grid;grid-template-columns:1fr auto;grid-template-rows:auto auto;padding:0;align-items:center}
+ .brand{grid-area:1/1;margin:0;padding:12px 16px}
+ .brand small{display:none}
+ .status{grid-area:1/2;margin:0;padding:0 16px}
+ .status>:not(.dot):not(b){display:none}
+ nav{grid-area:2/1/3/3;height:44px;overflow-x:auto;padding:0 8px;border-top:1px solid var(--line);scrollbar-width:none}
+ nav::-webkit-scrollbar{display:none}
+ .attn{padding:8px 16px;flex-wrap:wrap}
+ .attn .msg{flex:1 1 calc(100% - 24px)}
+ .attn .btn{margin-left:16px}
+ main{padding:16px}
+ .pagehead{flex-wrap:wrap}
+ .agents,.two,.cols,.totals,.addform{grid-template-columns:1fr}
+ .agents{margin-top:16px}
+ .lower{margin-top:24px}
+ .frow>.l{width:100%}
+ .foot{flex-wrap:wrap}
+ .tbl thead{display:none}
+ .tbl,.tbl tbody,.tbl tr,.tbl td{display:block;width:100%}
+ .tbl tr{padding:8px 16px;border-top:1px solid var(--line)}
+ .tbl td{border:0;padding:4px 0;height:auto;display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:right}
+ .tbl td::before{content:attr(data-l);color:var(--mute);text-align:left;flex:none}
+ .tbl td:first-child{width:100%}
+ .tbl .field{max-width:none;width:60%}
+ .tbl .more{padding:8px 16px}
+ .plot,.yax{height:160px}
+ .xax span.l5:not(.l10) i{display:none}
+ .xax span.l10 i{display:block}
+ .ghead{flex-wrap:wrap}
+ .retain{align-items:flex-start}
+ .disc .body{max-width:none}
+}
+</style></head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".75"/><circle cx="8" cy="8" r=".75"/><circle cx="12.5" cy="8" r=".75"/></symbol>
+<symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.55"/><path d="M13 2.5v3h-3"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></symbol>
+<symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 2.5h4.5V7M13.5 2.5l-6 6M11.5 9v3.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1H7"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+<symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+</defs></svg>
+
+<div class="stage"><div class="frame" id="frame">
+<header class="top">
+  <div class="brand">ACP Hub<small>Local model server</small></div>
+  <nav aria-label="Views">
+    <a href="#agents" data-tab="agents" aria-current="page">Agents</a><a href="#models" data-tab="models">Models</a><a href="#usage" data-tab="usage">Usage</a><a href="#server" data-tab="server">Server</a><a href="#docs" data-tab="docs">Docs</a>
+  </nav>
+  <div class="status"><span class="dot"></span><b>Running</b><span class="sep">·</span><span class="mono">127.0.0.1:8791</span><span class="sep">·</span><span>up <span class="num">3 h 12 m</span></span><button class="btn" data-copy="http://127.0.0.1:8791/v1"><svg class="i"><use href="#i-copy"/></svg><span class="t">Copy base URL</span></button></div>
+</header>
+
+<div class="attn" id="attn"><span class="dot"></span><p class="msg"><b>Antigravity needs you:</b> sign-in expired <span class="sub">· limits are unavailable until you sign in</span></p><button class="btn signal sm" data-signin>Sign in</button></div>
+
+<main>
+<!-- AGENTS -->
+<section class="view" id="v-agents">
+  <div class="pagehead"><div><h1>Agents</h1><p class="subtitle">4 ready · 1 needs sign-in</p></div><button class="btn"><svg class="i"><use href="#i-plus"/></svg>Add agent</button></div>
+  <div class="agents">
+    <article class="panel" id="claude">
+      <div class="head"><div class="name"><span class="mono-sq">C</span><h2>Claude</h2></div><label class="tog">Enabled<input class="sw" type="checkbox" checked></label></div>
+      <p class="plan">Claude Max</p>
+      <div class="accts"><p class="lbl">Accounts</p>
+        <div class="acct"><span>work</span><span>Signed in</span></div>
+        <div class="acct"><span>personal</span><span>Signed in</span></div>
+      </div>
+      <div class="meter"><div class="lbl"><span>5-hour limit</span><span class="num">42%</span></div><div class="bar"><i style="width:42%"></i></div><p class="cap">work · resets 18:40</p></div>
+      <div class="meter"><div class="lbl"><span>Weekly limit</span><span class="num">61%</span></div><div class="bar"><i style="width:61%"></i></div><p class="cap">work · resets Mon 09:00</p></div>
+      <div class="foot"><span class="num mute">6 models</span><span class="acts rel"><button class="btn" data-toggle="claude-drawer" aria-expanded="false"><svg class="i"><use href="#i-settings"/></svg>Settings</button><button class="btn icon" data-menu aria-label="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
+        <div class="menu" role="menu" hidden><button role="menuitem">Check for updates</button><button role="menuitem">Refresh models</button></div></span></div>
+      <div class="drawer" id="claude-drawer" hidden>
+        <div class="fld"><label for="c-model">Model for planning</label><select class="field" id="c-model"><option>Opus</option><option selected>Sonnet</option><option>Haiku</option></select></div>
+        <div class="fld"><label for="c-eff">Thinking effort</label><select class="field" id="c-eff"><option>low</option><option selected>medium</option><option>high</option></select></div>
+        <div class="fld"><label for="c-max">Max sessions</label><input class="field" id="c-max" type="number" min="1" value="4"></div>
+        <div class="fld"><span class="l">Enabled accounts</span>
+          <div class="inline"><span>work</span><input class="sw" type="checkbox" checked aria-label="Enable work"></div>
+          <div class="inline"><span>personal</span><input class="sw" type="checkbox" checked aria-label="Enable personal"></div></div>
+        <div class="end"><button class="btn quiet" style="padding-left:0">Uninstall agent</button><button class="btn primary" data-flash="Saved">Save settings</button></div>
+      </div>
+    </article>
+    <article class="panel">
+      <div class="head"><div class="name"><span class="mono-sq">X</span><h2>Codex</h2></div><label class="tog">Enabled<input class="sw" type="checkbox" checked></label></div>
+      <p class="plan">ChatGPT Plus</p>
+      <div class="meter"><div class="lbl"><span>5-hour limit</span><span class="num">12%</span></div><div class="bar"><i style="width:12%"></i></div><p class="cap">resets 20:05</p></div>
+      <div class="meter"><div class="lbl"><span>Weekly limit</span><span class="num">27%</span></div><div class="bar"><i style="width:27%"></i></div><p class="cap">resets Thu 14:00</p></div>
+      <div class="foot"><span class="num mute">4 models</span><span class="acts rel"><button class="btn"><svg class="i"><use href="#i-settings"/></svg>Settings</button><button class="btn icon" data-menu aria-label="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
+        <div class="menu" role="menu" hidden><button role="menuitem">Check for updates</button><button role="menuitem">Refresh models</button></div></span></div>
+    </article>
+    <article class="panel" id="anti">
+      <div class="head"><div class="name"><span class="mono-sq">A</span><h2>Antigravity</h2></div><label class="tog mute" title="Sign in to enable">Signed out<input class="sw" type="checkbox" disabled title="Sign in to enable" aria-label="Enable Antigravity (sign in to enable)"></label></div>
+      <p class="plan signed">Sign-in expired</p>
+      <div id="anti-meters">
+        <div class="meter"><div class="lbl"><span>5-hour limit</span><span class="num">—</span></div><div class="bar"></div><p class="cap">unknown until signed in</p></div>
+        <div class="meter"><div class="lbl"><span>Weekly limit</span><span class="num">—</span></div><div class="bar"></div><p class="cap">unknown until signed in</p></div>
+      </div>
+      <div class="steps" id="anti-steps" hidden>
+        <div><h3>1. Open the sign-in page</h3>
+          <div class="row"><a class="btn sm" href="#" target="_blank" rel="noopener">Open in browser<svg class="i"><use href="#i-ext"/></svg></a><button class="btn sm" data-copy="https://accounts.example.com/signin?code_challenge=Zx81q"><svg class="i"><use href="#i-copy"/></svg><span class="t">Copy URL</span></button></div>
+          <span class="url">https://accounts.example.com/signin?code_challenge=Zx81q</span></div>
+        <div><h3>2. Paste the code it shows</h3>
+          <div class="row"><input class="field" id="anti-code" placeholder="Paste code" aria-label="Sign-in code" autocomplete="off"><button class="btn primary" id="anti-submit" disabled>Submit code</button></div></div>
+      </div>
+      <div class="foot"><span id="anti-signbtns"><button class="btn signal" data-signin>Sign in</button></span><button class="btn quiet" id="anti-cancel" hidden>Cancel sign-in</button><span class="acts rel"><button class="btn"><svg class="i"><use href="#i-settings"/></svg>Settings</button><button class="btn icon" data-menu aria-label="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
+        <div class="menu" role="menu" hidden><button role="menuitem">Check for updates</button><button role="menuitem">Refresh models</button></div></span></div>
+    </article>
+    <article class="panel">
+      <div class="head"><div class="name"><span class="mono-sq">G</span><h2>Gemini CLI</h2></div><label class="tog">Enabled<input class="sw" type="checkbox" checked></label></div>
+      <p class="plan">API key</p>
+      <div class="meter"><div class="lbl"><span>Daily requests</span><span class="num">230 / 1,000</span></div><div class="bar"><i style="width:23%"></i></div><p class="cap">23% used</p></div>
+      <div class="meter"><div class="lbl"><span>Weekly limit</span><span>—</span></div><div class="bar"></div><p class="cap">not reported for API keys</p></div>
+      <div class="foot"><span class="num mute">3 models</span><span class="acts rel"><button class="btn"><svg class="i"><use href="#i-settings"/></svg>Settings</button><button class="btn icon" data-menu aria-label="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
+        <div class="menu" role="menu" hidden><button role="menuitem">Check for updates</button><button role="menuitem">Refresh models</button></div></span></div>
+    </article>
+  </div>
+  <p class="notinst"><span>Qwen Code — not installed ·</span><button class="btn quiet sm" style="padding:0 4px;margin-left:-8px;color:var(--ink);text-decoration:underline;text-underline-offset:3px">Install</button></p>
+
+  <div class="lower">
+    <div>
+      <div class="sechead"><h2>Providers</h2><button class="btn" data-toggle="addform" aria-expanded="false"><svg class="i"><use href="#i-plus"/></svg>Add provider</button></div>
+      <form class="panel addform" id="addform" hidden onsubmit="return false">
+        <div class="fld"><label for="p-type">Type</label><select class="field" id="p-type"><option>OpenCode Go</option><option>OpenRouter</option></select></div>
+        <div class="fld"><label for="p-label">Label</label><input class="field" id="p-label" placeholder="work" autocomplete="off"></div>
+        <div class="fld"><label for="p-key">API key</label><input class="field" id="p-key" type="password" placeholder="Paste key" autocomplete="off"></div>
+        <div class="acts"><button class="btn primary" id="p-add" disabled>Add</button><button class="btn" type="button" data-toggle="addform">Cancel</button><a class="gap" href="#" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:4px">Get a key<svg class="i"><use href="#i-ext"/></svg></a></div>
+      </form>
+      <div class="two">
+        <article class="panel">
+          <div class="head"><h2>OpenCode Go · work</h2><span class="acts rel" style="display:flex;align-items:center;gap:8px"><label class="tog">On<input class="sw" type="checkbox" checked></label><button class="btn icon sm" data-menu aria-label="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
+            <div class="menu" role="menu" hidden><button role="menuitem">Replace key</button><button role="menuitem">Refresh models</button><button role="menuitem">Base URL</button><button role="menuitem">Extra headers</button><button role="menuitem">Remove</button></div></span></div>
+          <div class="kv"><span>API key</span><span class="mono">sk-…***</span></div>
+          <div class="kv"><span>Models</span><span class="num">12</span></div>
+          <div class="meter" style="margin-top:12px"><div class="lbl"><span>Monthly budget</span><span class="num">38%</span></div><div class="bar"><i style="width:38%"></i></div></div>
+        </article>
+        <article class="panel">
+          <div class="head"><h2>OpenRouter</h2><span class="acts rel" style="display:flex;align-items:center;gap:8px"><label class="tog mute">Off<input class="sw" type="checkbox"></label><button class="btn icon sm" data-menu aria-label="More" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
+            <div class="menu" role="menu" hidden><button role="menuitem">Replace key</button><button role="menuitem">Refresh models</button><button role="menuitem">Base URL</button><button role="menuitem">Extra headers</button><button role="menuitem">Remove</button></div></span></div>
+          <div class="kv"><span>API key</span><span>saved</span></div>
+          <div class="kv"><span>Models</span><span class="num">214</span></div>
+          <div class="meter" style="margin-top:12px"><div class="lbl"><span>Monthly budget</span><span>Not set</span></div><div class="bar"></div></div>
+        </article>
+      </div>
+    </div>
+    <div>
+      <div class="sechead"><h2>Usage</h2><span class="mute">Last 30 days</span></div>
+      <article class="panel">
+        <span class="mute">Total tokens</span>
+        <div class="big mono">18.4 M</div>
+        <div class="stack"><i style="width:81%;background:var(--s-read)"></i><i style="width:11.4%;background:var(--s-input)"></i><i style="width:4.9%;background:var(--s-write)"></i><i style="width:2.7%;background:var(--s-out)"></i></div>
+        <div class="legend">
+          <span><em style="background:var(--s-read)"></em>Cache read</span><span class="mono">14.9 M</span>
+          <span><em style="background:var(--s-input)"></em>Input</span><span class="mono">2.1 M</span>
+          <span><em style="background:var(--s-write)"></em>Cache write</span><span class="mono">0.9 M</span>
+          <span><em style="background:var(--s-out)"></em>Output</span><span class="mono">0.5 M</span>
+        </div>
+      </article>
+    </div>
+  </div>
+
+  <details class="disc"><summary>Settings for all agents<svg class="i"><use href="#i-chevron"/></svg></summary>
+    <div class="body">
+      <div class="inline"><span>Pass the client's system prompt to agents</span><input class="sw" type="checkbox" aria-label="Pass the client's system prompt to agents"></div>
+      <div class="inline"><label for="idle">Close idle chat sessions after (minutes)</label><input class="field" id="idle" type="number" min="1" value="30" style="width:88px"></div>
+      <div><button class="btn" data-flash="Saved">Save</button></div>
+    </div></details>
+</section>
+
+<!-- MODELS -->
+<section class="view" id="v-models" hidden>
+  <div class="pagehead"><div><h1>Models</h1><p class="subtitle">Names shown in Copilot Chat's picker</p></div></div>
+
+  <article class="panel group">
+    <div class="ghead"><h2>Claude</h2><span class="acts view"><button class="btn sm" data-edit>Rename</button><button class="btn sm"><svg class="i"><use href="#i-refresh"/></svg>Refresh models</button></span><span class="acts edit"><button class="btn sm" data-edit-cancel>Cancel</button><button class="btn primary sm" data-edit-cancel>Save</button></span></div>
+    <table class="tbl"><colgroup><col style="width:34%"><col style="width:30%"><col style="width:14%"><col style="width:22%"></colgroup><thead><tr><th>Model id</th><th>Display name</th><th>Context</th><th>Effort levels</th></tr></thead><tbody>
+      <tr><td data-l="Model id" class="mono">claude/sonnet</td><td data-l="Display name"><span class="v">Claude Sonnet</span><input class="field e" value="Claude Sonnet" aria-label="Display name for claude/sonnet"></td><td data-l="Context" class="num">200 k</td><td data-l="Effort levels" class="mute">low · medium · high</td></tr>
+      <tr><td data-l="Model id" class="mono">claude/opus</td><td data-l="Display name"><span class="v">Claude Opus</span><input class="field e" value="Claude Opus" aria-label="Display name for claude/opus"></td><td data-l="Context" class="num">200 k</td><td data-l="Effort levels" class="mute">low · medium · high</td></tr>
+      <tr><td data-l="Model id" class="mono">claude/haiku</td><td data-l="Display name"><span class="v">Claude Haiku</span><input class="field e" value="Claude Haiku" aria-label="Display name for claude/haiku"></td><td data-l="Context" class="num">200 k</td><td data-l="Effort levels" class="mute">—</td></tr>
+    </tbody></table>
+    <div class="more"><span>3 more</span></div>
+  </article>
+
+  <article class="panel group editing">
+    <div class="ghead"><span class="v"><h2>Codex</h2></span><input class="field e" value="Codex" aria-label="Group name" style="max-width:240px"><span class="acts view"><button class="btn sm" data-edit>Rename</button><button class="btn sm"><svg class="i"><use href="#i-refresh"/></svg>Refresh models</button></span><span class="acts edit"><button class="btn sm" data-edit-cancel>Cancel</button><button class="btn primary sm" data-edit-cancel>Save</button></span></div>
+    <table class="tbl"><colgroup><col style="width:34%"><col style="width:30%"><col style="width:14%"><col style="width:22%"></colgroup><thead><tr><th>Model id</th><th>Display name</th><th>Context</th><th>Effort levels</th></tr></thead><tbody>
+      <tr><td data-l="Model id" class="mono">codex/gpt-5-codex</td><td data-l="Display name"><span class="v">GPT-5 Codex</span><input class="field e" value="GPT-5 Codex" aria-label="Display name for codex/gpt-5-codex"></td><td data-l="Context" class="num">400 k</td><td data-l="Effort levels" class="mute">low · medium · high</td></tr>
+      <tr><td data-l="Model id" class="mono">codex/gpt-5</td><td data-l="Display name"><span class="v">GPT-5</span><input class="field e" value="GPT-5" aria-label="Display name for codex/gpt-5"></td><td data-l="Context" class="num">400 k</td><td data-l="Effort levels" class="mute">low · medium · high</td></tr>
+    </tbody></table>
+    <div class="more"><span>2 more</span></div>
+  </article>
+
+  <article class="panel group">
+    <div class="ghead"><h2>Antigravity</h2><span class="acts view"><button class="btn sm" data-edit>Rename</button><button class="btn sm" disabled title="Sign in to refresh"><svg class="i"><use href="#i-refresh"/></svg>Refresh models</button></span><span class="acts edit"><button class="btn sm" data-edit-cancel>Cancel</button><button class="btn primary sm" data-edit-cancel>Save</button></span></div>
+    <table class="tbl"><colgroup><col style="width:34%"><col style="width:30%"><col style="width:14%"><col style="width:22%"></colgroup><thead><tr><th>Model id</th><th>Display name</th><th>Context</th><th>Effort levels</th></tr></thead><tbody>
+      <tr><td data-l="Model id" class="mono">antigravity/gemini-pro</td><td data-l="Display name"><span class="v">Gemini Pro</span><input class="field e" value="Gemini Pro" aria-label="Display name for antigravity/gemini-pro"></td><td data-l="Context" class="num">1 M</td><td data-l="Effort levels" class="mute">low · high</td></tr>
+    </tbody></table>
+  </article>
+
+  <article class="panel group">
+    <div class="ghead"><h2>OpenCode Go · work</h2><span class="acts view"><button class="btn sm" data-edit>Rename</button><button class="btn sm"><svg class="i"><use href="#i-refresh"/></svg>Refresh models</button></span><span class="acts edit"><button class="btn sm" data-edit-cancel>Cancel</button><button class="btn primary sm" data-edit-cancel>Save</button></span></div>
+    <table class="tbl"><colgroup><col style="width:34%"><col style="width:30%"><col style="width:14%"><col style="width:22%"></colgroup><thead><tr><th>Model id</th><th>Display name</th><th>Context</th><th>Effort levels</th></tr></thead><tbody>
+      <tr><td data-l="Model id" class="mono">opencode-go-work/kimi-k2</td><td data-l="Display name"><span class="v">Kimi K2</span><input class="field e" value="Kimi K2" aria-label="Display name for opencode-go-work/kimi-k2"></td><td data-l="Context" class="num">256 k</td><td data-l="Effort levels" class="mute">—</td></tr>
+      <tr><td data-l="Model id" class="mono">opencode-go-work/glm-4.6</td><td data-l="Display name"><span class="v">GLM 4.6</span><input class="field e" value="GLM 4.6" aria-label="Display name for opencode-go-work/glm-4.6"></td><td data-l="Context" class="num">200 k</td><td data-l="Effort levels" class="mute">low · medium · high</td></tr>
+    </tbody></table>
+    <div class="more"><span>10 more</span></div>
+  </article>
+
+  <article class="panel group">
+    <div class="ghead"><h2>OpenRouter</h2><span class="acts view"><button class="btn sm" data-edit>Rename</button><button class="btn sm"><svg class="i"><use href="#i-refresh"/></svg>Refresh models</button></span><span class="acts edit"><button class="btn sm" data-edit-cancel>Cancel</button><button class="btn primary sm" data-edit-cancel>Save</button></span></div>
+    <table class="tbl"><colgroup><col style="width:34%"><col style="width:30%"><col style="width:14%"><col style="width:22%"></colgroup><thead><tr><th>Model id</th><th>Display name</th><th>Context</th><th>Effort levels</th></tr></thead><tbody>
+      <tr><td data-l="Model id" class="mono">openrouter/deepseek/deepseek-chat-v3.1</td><td data-l="Display name"><span class="v">DeepSeek V3.1</span><input class="field e" value="DeepSeek V3.1" aria-label="Display name for deepseek-chat-v3.1"></td><td data-l="Context" class="num">128 k</td><td data-l="Effort levels" class="mute">—</td></tr>
+      <tr><td data-l="Model id" class="mono">openrouter/qwen/qwen3-coder</td><td data-l="Display name"><span class="v">Qwen3 Coder</span><input class="field e" value="Qwen3 Coder" aria-label="Display name for qwen3-coder"></td><td data-l="Context" class="num">262 k</td><td data-l="Effort levels" class="mute">—</td></tr>
+      <tr><td data-l="Model id" class="mono">openrouter/openai/gpt-oss-120b</td><td data-l="Display name"><span class="v">gpt-oss 120B</span><input class="field e" value="gpt-oss 120B" aria-label="Display name for gpt-oss-120b"></td><td data-l="Context" class="num">131 k</td><td data-l="Effort levels" class="mute">low · medium · high</td></tr>
+    </tbody></table>
+    <div class="more"><button class="btn quiet sm" style="padding:0">211 more</button></div>
+  </article>
+</section>
+
+<!-- USAGE -->
+<section class="view" id="v-usage" hidden>
+  <div class="pagehead"><div><h1>Usage</h1><p class="subtitle">Tokens by day, from the history ACP Hub keeps</p></div></div>
+  <div class="filters">
+    <div class="frow"><span class="l">Range</span><div class="seg" data-seg role="group" aria-label="Range"><button aria-pressed="false">7 days</button><button aria-pressed="true">30 days</button><button aria-pressed="false">90 days</button></div></div>
+    <div class="frow"><span class="l">Agents</span><div class="chips" role="group" aria-label="Agents"><button class="chip" aria-pressed="true">Claude</button><button class="chip" aria-pressed="true">Codex</button><button class="chip" aria-pressed="true">Gemini CLI</button><button class="chip" aria-pressed="true">OpenCode Go · work</button><button class="chip" id="chip-anti" aria-pressed="false">Antigravity</button></div></div>
+    <div class="frow"><span class="l">Workspaces</span><div class="chips" role="group" aria-label="Workspaces"><button class="chip" aria-pressed="true">acp-hub-for-copilot</button><button class="chip" aria-pressed="true">website</button><button class="chip" aria-pressed="true">notes</button></div></div>
+  </div>
+  <p class="nodata" id="nodata" hidden><svg class="i"><use href="#i-close"/></svg>No usage for Antigravity in this range.</p>
+  <article class="panel chartp">
+    <div class="sechead" style="margin:0"><h2>Tokens per day</h2>
+      <span class="mute" style="display:flex;gap:16px;flex-wrap:wrap"><span><em style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;background:var(--s-read)"></em>Cache read</span><span><em style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;background:var(--s-input)"></em>Input</span><span><em style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;background:var(--s-write)"></em>Cache write</span><span><em style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;background:var(--s-out)"></em>Output</span></span></div>
+    <div class="plotwrap"><div class="yax" id="yax"></div>
+      <div class="plot" id="plot"><svg viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="Stacked column chart of tokens per day for the last 30 days"><g class="grid"><line x1="0" x2="600" y1="0.5" y2="0.5"/><line x1="0" x2="600" y1="50" y2="50"/><line x1="0" x2="600" y1="100" y2="100"/><line x1="0" x2="600" y1="150" y2="150"/><line x1="0" x2="600" y1="199.5" y2="199.5"/></g><g id="cols"></g></svg>
+        <div class="tip" id="tip"></div></div></div>
+    <div class="xax" id="xax"></div>
+  </article>
+  <div class="totals">
+    <div class="panel"><span class="t"><em style="background:var(--s-input)"></em>Input</span><div class="big mono">2.1 M</div></div>
+    <div class="panel"><span class="t"><em style="background:var(--s-read)"></em>Cache read</span><div class="big mono">14.9 M</div></div>
+    <div class="panel"><span class="t"><em style="background:var(--s-write)"></em>Cache write</span><div class="big mono">0.9 M</div></div>
+    <div class="panel"><span class="t"><em style="background:var(--s-out)"></em>Output</span><div class="big mono">0.5 M</div></div>
+  </div>
+  <article class="panel" style="margin-top:16px;max-width:420px">
+    <div class="meter" style="margin-top:0"><div class="lbl"><span>OpenCode Go · work budget</span><span class="num" style="color:var(--sig-ink)">86%</span></div><div class="bar"><i class="hot" style="width:86%"></i></div><p class="cap">resets Dec 1</p></div>
+  </article>
+  <div class="retain"><label for="keep">Keep history for</label><input class="field" id="keep" type="number" min="1" value="90"><span>days</span><button class="btn" data-flash="Saved">Save</button></div>
+</section>
+
+<!-- SERVER -->
+<section class="view" id="v-server" hidden>
+  <div class="pagehead"><div><h1>Server</h1><p class="subtitle">Local address, token and port</p></div></div>
+  <div class="cols">
+    <article class="panel"><h2>Status</h2>
+      <div class="kv"><span>State</span><span><span class="dot" style="margin-right:8px"></span>Running</span></div>
+      <div class="kv"><span>Since</span><span class="num">09:14</span></div>
+      <div class="kv"><span>Uptime</span><span class="num">3 h 12 m</span></div>
+      <div class="kv"><span>PID</span><span class="num">18244</span></div>
+      <div style="margin-top:16px"><button class="btn"><svg class="i"><use href="#i-refresh"/></svg>Restart server</button></div>
+    </article>
+    <article class="panel"><h2>Address</h2>
+      <div class="fld" style="margin-top:12px"><span class="l">Base URL</span><div class="line"><span class="codebox grow">http://127.0.0.1:8791/v1</span><button class="btn" data-copy="http://127.0.0.1:8791/v1"><svg class="i"><use href="#i-copy"/></svg><span class="t">Copy</span></button></div></div>
+      <div class="fld" style="margin-top:12px"><span class="l">Token</span><div class="line"><span class="codebox grow" id="token">••••••••</span><button class="btn" id="tok-show">Show</button><button class="btn" data-copy="acp_8f3a91c27d5e"><svg class="i"><use href="#i-copy"/></svg><span class="t">Copy</span></button></div></div>
+    </article>
+    <article class="panel wide"><h2>Port</h2>
+      <div class="line" style="margin-top:12px"><label for="port" class="mute">Port</label><input class="field num" id="port" type="number" value="8791"><button class="btn" data-flash="Saved">Save</button><span class="mute">Restart the server to apply</span></div>
+    </article>
+  </div>
+  <div class="divider"><span>Design state: server down</span></div>
+  <div class="attn boxed"><span class="dot"></span><p class="msg"><b>Server not running</b> <span class="sub">· Start it with <span class="mono">npm run server</span>, or let VS Code start it</span></p><button class="btn signal sm">Start server</button></div>
+</section>
+
+<!-- DOCS -->
+<section class="view" id="v-docs" hidden>
+  <div class="pagehead"><div><h1>Docs</h1><p class="subtitle">Connect a client and manage providers</p></div></div>
+  <div class="docs">
+    <details class="doc"><summary>Connect GitHub Copilot CLI<svg class="i"><use href="#i-chevron"/></svg></summary><div class="body">
+      <p>Run <b>ACP Hub: Sync Models</b> from the VS Code Command Palette, then restart the CLI. It writes the models, address and token to this file, keeping entries it did not write.</p>
+      <span class="codebox">~/.copilot/providers.json</span>
+      <p>Set <code>COPILOT_PROVIDERS_CONFIG</code> to use a different path.</p></div></details>
+    <details class="doc"><summary>Connect any OpenAI-compatible client<svg class="i"><use href="#i-chevron"/></svg></summary><div class="body">
+      <ul><li><b>Base URL:</b> <code>http://127.0.0.1:8791/v1</code>. Set the port in Server settings or with <code>ACP_HUB_PORT</code>.</li>
+      <li><b>Auth:</b> send the token from <code>~/.acp-hub/server.token</code> or <code>ACP_HUB_TOKEN</code>.</li>
+      <li><b>Model:</b> an id from <code>GET /v1/models</code>; <code>reasoning_effort</code> picks the thinking level.</li>
+      <li><b>Chats:</b> send <code>x-chat-id</code> to keep a conversation in one agent session and <code>x-acp-cwd</code> to name its folder.</li></ul>
+      <span class="codebox">Authorization: Bearer &lt;token&gt;</span>
+      <span class="codebox">curl http://127.0.0.1:8791/v1/models -H "Authorization: Bearer $ACP_HUB_TOKEN"</span></div></details>
+    <details class="doc"><summary>Chats and workspaces<svg class="i"><use href="#i-chevron"/></svg></summary><div class="body">
+      <p>Send <code>x-chat-id</code> with each request to keep one conversation in one agent session. Send <code>x-acp-cwd</code> to name the folder the agent works in. Usage is grouped by agent and workspace.</p>
+      <span class="codebox">x-chat-id: my-chat
+x-acp-cwd: C:\work\acp-hub-for-copilot</span></div></details>
+    <details class="doc"><summary>Key-based providers<svg class="i"><use href="#i-chevron"/></svg></summary><div class="body">
+      <p>A key-based provider is a plain HTTP model API that you reach with an API key. It sits beside your agents. OpenCode Go and OpenRouter are supported.</p>
+      <ul><li><b>Add</b> one in the Providers section of the Agents view: pick the type, give it a label (1 to 20 letters, digits, spaces or hyphens) and paste the key. A key the provider rejects is not saved.</li>
+      <li><b>Ids.</b> The provider id is the type prefix plus the label slug, and its models are <code>&lt;providerId&gt;/&lt;model&gt;</code>.</li>
+      <li><b>One key</b> per provider. To use two keys, add two providers.</li>
+      <li><b>Remove</b> deletes the provider, its key and its saved model list.</li></ul>
+      <span class="codebox">opencode-go-work/kimi-k2</span></div></details>
+  </div>
+</section>
+</main>
+</div></div>
+
+<div class="proto" role="group" aria-label="Prototype controls">
+  <div class="box" id="protobox" hidden>
+  <div class="r"><span>Theme</span><div class="seg" data-seg id="theme"><button data-v="auto" aria-pressed="true">Auto</button><button data-v="light" aria-pressed="false">Light</button><button data-v="dark" aria-pressed="false">Dark</button></div></div>
+  <div class="r"><span>Width</span><div class="seg" data-seg id="width"><button data-v="full" aria-pressed="true">Full</button><button data-v="300" aria-pressed="false">Panel 300 px</button><button data-v="420" aria-pressed="false">Panel 420 px</button></div></div>
+  </div>
+  <button class="pill" id="protopill" aria-expanded="false" aria-controls="protobox">Prototype</button>
+</div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+function show(v){if(!$('#v-'+v))v='agents';$$('section.view').forEach(x=>x.hidden=x.id!=='v-'+v);$$('[data-tab]').forEach(a=>a.dataset.tab===v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'))}
+addEventListener('hashchange',()=>show(location.hash.slice(1)));show(location.hash.slice(1)||'agents');
+$$('[data-tab]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();history.replaceState(null,'','#'+a.dataset.tab);show(a.dataset.tab)}));
+
+// Disclosures in place
+$$('[data-toggle]').forEach(b=>b.addEventListener('click',()=>{const t=document.getElementById(b.dataset.toggle);t.hidden=!t.hidden;$$('[data-toggle="'+b.dataset.toggle+'"]').forEach(x=>x.setAttribute('aria-expanded',String(!t.hidden)))}));
+
+// Menus
+function closeMenus(){$$('.menu').forEach(m=>m.hidden=true)}
+$$('[data-menu]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();const m=b.parentElement.querySelector('.menu'),was=m.hidden;closeMenus();m.hidden=!was}));
+addEventListener('click',closeMenus);addEventListener('keydown',e=>{if(e.key==='Escape')closeMenus()});
+
+// Copy and flash feedback
+function flash(b,label){const u=$('use',b),t=$('.t',b)||b,oh=u&&u.getAttribute('href'),ot=t.textContent;if(u)u.setAttribute('href','#i-check');if(t===b){b.lastChild.textContent=label}else t.textContent=label;setTimeout(()=>{if(u)u.setAttribute('href',oh);if(t===b){b.lastChild.textContent=ot}else t.textContent=ot},1500)}
+$$('[data-copy]').forEach(b=>b.addEventListener('click',()=>{try{navigator.clipboard.writeText(b.dataset.copy)}catch(e){}flash(b,'Copied')}));
+$$('[data-flash]').forEach(b=>b.addEventListener('click',()=>{const t=b.textContent;b.textContent=b.dataset.flash;setTimeout(()=>b.textContent=t,1500)}));
+
+// Antigravity sign-in in place
+const aM=$('#anti-meters'),aS=$('#anti-steps'),aB=$('#anti-signbtns'),aC=$('#anti-cancel');
+function sign(on){aM.hidden=on;aS.hidden=!on;aB.hidden=on;aC.hidden=!on;if(on)$('#anti-code').focus()}
+$$('[data-signin]').forEach(b=>b.addEventListener('click',()=>{show('agents');history.replaceState(null,'','#agents');sign(true);$('#anti').scrollIntoView({block:'nearest'})}));
+aC.addEventListener('click',()=>sign(false));
+$('#anti-code').addEventListener('input',e=>$('#anti-submit').disabled=!e.target.value.trim());
+$('#anti-submit').addEventListener('click',e=>{e.target.textContent='Checking…';e.target.disabled=true});
+
+// Add provider form
+const pf=()=>$('#p-add').disabled=!($('#p-label').value.trim()&&$('#p-key').value.trim());
+$('#p-label').addEventListener('input',pf);$('#p-key').addEventListener('input',pf);
+
+// Segments and chips
+$$('[data-seg]').forEach(g=>g.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$$('button',g).forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}));
+$$('.chip').forEach(c=>c.addEventListener('click',()=>{c.setAttribute('aria-pressed',String(c.getAttribute('aria-pressed')!=='true'));$('#nodata').hidden=$('#chip-anti').getAttribute('aria-pressed')!=='true'}));
+
+// Models edit mode
+$$('[data-edit]').forEach(b=>b.addEventListener('click',()=>b.closest('.group').classList.add('editing')));
+$$('[data-edit-cancel]').forEach(b=>b.addEventListener('click',()=>b.closest('.group').classList.remove('editing')));
+
+// Token
+let shown=false;$('#tok-show').addEventListener('click',e=>{shown=!shown;$('#token').textContent=shown?'acp_8f3a91c27d5e':'••••••••';e.target.textContent=shown?'Hide':'Show'});
+
+// Review toolbar
+$('#protopill').addEventListener('click',e=>{const b=$('#protobox');b.hidden=!b.hidden;e.target.setAttribute('aria-expanded',String(!b.hidden))});
+$('#theme').addEventListener('click',e=>{const v=e.target.dataset.v;if(!v)return;v==='auto'?delete document.body.dataset.theme:document.body.dataset.theme=v});
+$('#width').addEventListener('click',e=>{const v=e.target.dataset.v;if(v)document.body.dataset.width=v});
+
+// Usage chart: 30 stacked columns, Oct 29 to Nov 27
+const D=[],M=1000000,mix=[.81,.114,.049,.027];
+for(let i=0;i<30;i++){const t=i===26?751000:Math.round((260000+((Math.sin(i*1.7)+1)*260000)+(i%7===5||i%7===6?-120000:80000)+(i*7919%140000))/1000)*1000;
+ const tt=Math.min(Math.max(t,90000),960000);
+ D.push(i===26?{r:610000,i:92000,w:31000,o:18000}:{r:Math.round(tt*mix[0]),i:Math.round(tt*mix[1]),w:Math.round(tt*mix[2]),o:Math.round(tt*mix[3])})}
+const lab=i=>i<3?'Oct '+(29+i):'Nov '+(i-2),fmt=n=>n>=1e6?(n/1e6).toFixed(n%1e6?1:0)+' M':Math.round(n/1000)+' k';
+const cols=$('#cols'),NS='http://www.w3.org/2000/svg',tip=$('#tip');
+D.forEach((d,i)=>{const g=document.createElementNS(NS,'g');g.setAttribute('class','col'+(i===26?' on':''));let y=200;
+ const h=v=>v/M*200;
+ const mk=(v,c)=>{const r=document.createElementNS(NS,'rect'),H=h(v);y-=H;r.setAttribute('class','s');r.setAttribute('x',i*20+3);r.setAttribute('width',14);r.setAttribute('y',y);r.setAttribute('height',H);r.setAttribute('fill','var(--'+c+')');g.append(r)};
+ const hit=document.createElementNS(NS,'rect');hit.setAttribute('class','hit');hit.setAttribute('x',i*20);hit.setAttribute('width',20);hit.setAttribute('y',0);hit.setAttribute('height',200);g.prepend(hit);
+ mk(d.r,'s-read');mk(d.i,'s-input');mk(d.w,'s-write');mk(d.o,'s-out');
+ g.addEventListener('mouseenter',()=>tipAt(i));cols.append(g)});
+function tipAt(i){$$('.col').forEach((c,k)=>c.classList.toggle('on',k===i));const d=D[i];
+ tip.innerHTML='<h3>'+lab(i)+'</h3><div class="r"><span><em style="background:var(--s-input)"></em>Input</span><span class="mono">'+fmt(d.i)+'</span></div><div class="r"><span><em style="background:var(--s-read)"></em>Cache read</span><span class="mono">'+fmt(d.r)+'</span></div><div class="r"><span><em style="background:var(--s-write)"></em>Cache write</span><span class="mono">'+fmt(d.w)+'</span></div><div class="r"><span><em style="background:var(--s-out)"></em>Output</span><span class="mono">'+fmt(d.o)+'</span></div>';
+ tip.style.left=Math.min(Math.max((i+.5)/30*100,18),82)+'%'}
+tipAt(26);
+$('#yax').innerHTML=[0,250000,500000,750000,1000000].map(v=>'<span style="bottom:'+v/M*100+'%">'+(v?fmt(v):'0')+'</span>').join('');
+$('#xax').innerHTML=D.map((_,i)=>'<span class="'+(i%5===0?'l5 ':'')+(i%10===0?'l10':'')+'"><i>'+lab(i)+'</i></span>').join('');
+</script>
+</body></html>
