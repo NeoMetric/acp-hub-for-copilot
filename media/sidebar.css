@@ -476,6 +476,7 @@ input[type="number"].field {
 	border: 0;
 	border-radius: 4px;
 	background: transparent;
+	color: var(--ink);
 	text-align: left;
 	cursor: pointer;
 }
@@ -1006,7 +1007,7 @@ body {
 	font-weight: 600;
 }
 
-button {
+button:where(:not(.btn, .chip, .menu *, .seg *, .tabs *)) {
 	height: 32px;
 	padding: 0 12px;
 	border: 1px solid var(--ink);
@@ -1037,4 +1038,58 @@ select {
 	border: 1px solid var(--line);
 	border-radius: 6px;
 	background: var(--panel);
+}
+
+/* Transitional: layout the Usage and account markup still needs until Task 6. */
+.usage-chart {
+	width: 100%;
+	height: auto;
+	overflow: visible;
+}
+
+.legend,
+.usage-filters,
+.usage-filter-group {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	align-items: center;
+}
+
+.legend-entry,
+.usage-filter {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.legend-total {
+	margin-left: auto;
+	color: var(--mute);
+}
+
+.account-row {
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid var(--line);
+}
+
+.account-head,
+.add-account {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.account-head {
+	justify-content: space-between;
+}
+
+.add-account {
+	margin-top: 8px;
+}
+
+.add-account input {
+	flex: 1;
+	min-width: 0;
 }
