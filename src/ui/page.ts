@@ -354,6 +354,11 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	root.addEventListener('click', event => {
+		for (const help of Array.from(root.querySelectorAll?.('.setting-info[open]') ?? []) as HTMLElement[]) {
+			if (!help.contains?.(event.target as Node)) {
+				help.removeAttribute?.('open');
+			}
+		}
 		const chip = (event.target as HTMLElement).closest('button[data-agent-filter], button[data-workspace-filter]') as HTMLButtonElement | null;
 		if (chip?.dataset.agentFilter !== undefined || chip?.dataset.workspaceFilter !== undefined) {
 			const pressed = chip.getAttribute('aria-pressed') !== 'true';

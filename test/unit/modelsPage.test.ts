@@ -27,9 +27,25 @@ describe('renderModels', () => {
 	it('shows the agent\'s own name beside a name the user chose, and nothing beside one they did not', () => {
 		const html = renderModels(VIEW);
 
-		expect(html).toContain('<span class="muted">Opus 5</span>');
-		expect(html).toContain('<span class="muted">Claude Agent</span>');
-		expect(html).not.toContain('<span class="muted">Sonnet 5.5</span>');
+		expect(html).toContain('<span class="muted">was Opus 5</span>');
+		expect(html).toContain('<span class="muted">was Claude Agent</span>');
+		expect(html).not.toContain('was Sonnet 5.5');
+	});
+
+	it('lists each model as its name with the id in mono underneath, without column labels', () => {
+		const html = renderModels(VIEW);
+
+		expect(html).toContain('<li><span class="nm">Sonnet 5.5</span><span class="sub mono">sonnet</span></li>');
+		expect(html).toContain('<span class="count">2 models</span>');
+		expect(html).not.toContain('Model id');
+		expect(html).not.toContain('Display name');
+		expect(html).not.toContain('<table');
+	});
+
+	it('keeps the model id visible under each input while editing', () => {
+		const html = renderModels(VIEW, undefined, { editing: 'claude' });
+
+		expect(html).toMatch(/data-model="sonnet"[^>]*>\s*<span class="sub mono">sonnet<\/span>/);
 	});
 
 	it('turns the provider name and every model name of the agent into inputs, holding only chosen names', () => {

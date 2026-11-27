@@ -28,25 +28,18 @@ const MODELS: ModelsView = {
 describe('the Models view', () => {
 	const html = renderModels(MODELS);
 
-	it('draws every group as a stacked table with the same column widths', () => {
-		expect(html.match(/<table class="table stack"/g)).toHaveLength(2);
-		const colgroups = html.match(/<colgroup>.*?<\/colgroup>/g) ?? [];
-		expect(colgroups).toHaveLength(2);
-		expect(new Set(colgroups).size).toBe(1);
+	it('draws every group as a list with one row per model', () => {
+		expect(html.match(/<ul class="models"/g)).toHaveLength(2);
+		expect(html.match(/<li>/g)).toHaveLength(3);
 	});
 
-	it('labels every cell and sets the model id in mono', () => {
-		const cells = html.match(/<td[^>]*>/g) ?? [];
-		expect(cells).toHaveLength(6);
-		for (const cell of cells) {
-			expect(cell).toContain('data-label="');
-		}
-		expect(html).toContain('<td data-label="Model id" class="mono">sonnet</td>');
+	it('sets the model id in mono under the name', () => {
+		expect(html).toContain('<span class="sub mono">sonnet</span>');
 	});
 
 	it('puts Rename and an icon Refresh models in the group header', () => {
 		expect(html).toMatch(/<button class="btn sm" data-action="editNames" data-agent="claude"[^>]*>Rename<\/button>/);
-		expect(html).toMatch(/<button class="btn sm" data-action="refreshModels"[^>]*><svg[^>]*>.*?<\/svg>Refresh models<\/button>/);
+		expect(html).toMatch(/<button class="btn icon sm" data-action="refreshModels" aria-label="Refresh models"[^>]*><svg[^>]*>.*?<\/svg><\/button>/);
 		expect(html).not.toContain('✎');
 	});
 

@@ -555,35 +555,38 @@ function nameInput(label: string, attributes: string, name: string, fallback: st
 
 /** A name as text, with the agent's own name beside it when the user chose another. */
 function nameText(name: string, fallback: string): string {
-	const original = name === fallback ? '' : ` <span class="muted">${escapeHtml(fallback)}</span>`;
+	const original = name === fallback ? '' : ` <span class="muted">was ${escapeHtml(fallback)}</span>`;
 	return `${escapeHtml(name)}${original}`;
 }
 
 /**
- * The Models view: one table for each agent, headed by its provider name with one Rename button
+ * The Models view: one list for each agent, headed by its provider name with one Rename button
  * that opens the provider name and every model name under it for editing together, and the
- * refresh button. `editing` is the id of the agent whose names are inputs.
+ * refresh button. Each model is its name with its id in mono underneath, so no column labels are
+ * needed. `editing` is the id of the agent whose names are inputs.
  */
 export function renderModels(models: ModelsView, notice?: string, options: { refreshing?: boolean; editing?: string } = {}): string {
 	const { refreshing = false, editing } = options;
 	const status = refreshing
 		? '<p class="caption fetching" role="status"><progress aria-label="Fetching models"></progress> Fetching models from the agents…</p>'
 		: notice ? `<p class="caption" role="status">${escapeHtml(notice).replace(/\n/g, '<br>')}</p>` : '';
-	const refresh = `<button class="btn sm" data-action="refreshModels"${refreshing ? ' disabled' : ''}>${icon('refresh')}Refresh models</button>`;
+	const refresh = `<button class="btn icon sm" data-action="refreshModels" aria-label="Refresh models" title="Refresh models"${refreshing ? ' disabled' : ''}>${icon('refresh')}</button>`;
 	const sections = models.agents.map(agent => {
 		const id = escapeHtml(agent.agentId);
 		const open = editing === agent.agentId;
 		const empty = agent.models.length === 0 ? '<p class="more">No models yet; press Refresh to load them.</p>' : '';
-		const rows = agent.models.map(model => `<tr><td data-label="Model id" class="mono">${escapeHtml(model.value)}</td><td data-label="Display name">${open
-			? nameInput(`name of ${model.default}`, `data-models="model" data-agent="${id}" data-model="${escapeHtml(model.value)}"`, model.name, model.default)
-			: nameText(model.name, model.default)}</td></tr>`).join('');
-		const table = agent.models.length === 0 ? ''
-			: `<table class="table stack"><colgroup><col style="width:45%"><col style="width:55%"></colgroup>`
-				+ `<thead><tr><th>Model id</th><th>Display name</th></tr></thead><tbody>${rows}</tbody></table>`;
+		const rows = agent.models.map(model => {
+			const modelId = `<span class="sub mono">${escapeHtml(model.value)}</span>`;
+			return open
+				? `<li>${nameInput(`name of ${model.default}`, `data-models="model" data-agent="${id}" data-model="${escapeHtml(model.value)}"`, model.name, model.default)}${modelId}</li>`
+				: `<li><span class="nm">${nameText(model.name, model.default)}</span>${modelId}</li>`;
+		}).join('');
+		const table = agent.models.length === 0 ? '' : `<ul class="models">${rows}</ul>`;
+		const count = agent.models.length === 0 ? '' : `<span class="count">${agent.models.length} ${agent.models.length === 1 ? 'model' : 'models'}</span>`;
 		const head = open
 			? `<div class="group-head">${nameInput('provider name', `data-models="provider" data-agent="${id}"`, agent.provider.name, agent.provider.default)}`
 				+ `<span class="acts"><button class="btn sm" data-action="cancelNames" data-agent="${id}">Cancel</button><button class="btn primary sm" data-action="saveNames" data-agent="${id}">Save</button></span></div>`
-			: `<div class="group-head"><h2 class="name">${nameText(agent.provider.name, agent.provider.default)}</h2>`
+			: `<div class="group-head"><div class="group-title"><h2 class="name">${nameText(agent.provider.name, agent.provider.default)}</h2>${count}</div>`
 				+ `<span class="acts"><button class="btn sm" data-action="editNames" data-agent="${id}" aria-label="Rename ${escapeHtml(agent.provider.name)} and its models">Rename</button>${refresh}</span></div>`;
 		return `<section class="panel group" data-agent="${id}" tabindex="-1">${head}${table}${empty}</section>`;
 	}).join('');

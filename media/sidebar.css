@@ -296,6 +296,10 @@ pre code {
 	color: var(--mute);
 }
 
+.btn.icon.sm {
+	width: 28px;
+}
+
 .btn.icon:hover {
 	color: var(--ink);
 }
@@ -988,11 +992,55 @@ main {
 	max-width: 240px;
 }
 
-.group .table .field {
-	flex: 1 1 0;
+.group-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 8px;
 	min-width: 0;
+}
+
+.group-title .count {
+	color: var(--mute);
+	font-size: 12px;
+}
+
+.models {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+
+.models > li {
+	display: grid;
+	gap: 2px;
+	padding: 10px 16px;
+	border-top: 1px solid var(--line);
+	overflow-wrap: anywhere;
+}
+
+.models > li:first-child {
+	border-top: 0;
+}
+
+.models .nm {
+	font-weight: 500;
+}
+
+.group .name .muted,
+.models .nm .muted {
+	margin-left: 4px;
+	font-weight: 400;
+}
+
+.models .sub {
+	color: var(--mute);
+}
+
+.models .field {
 	width: 100%;
-	max-width: 260px;
+	max-width: 360px;
+	margin-bottom: 2px;
 }
 
 .group .more {
@@ -1098,11 +1146,31 @@ main {
 	flex: 0 0 120px;
 }
 
+/* Inline with the label it explains; the help floats under the label instead of taking its own line. */
+.lbl,
+.meter-label > :first-child {
+	position: relative;
+}
+
+.setting-info {
+	display: inline-block;
+	vertical-align: middle;
+}
+
 .setting-info > summary {
 	display: inline-flex;
+	border-radius: 4px;
 	color: var(--mute);
 	list-style: none;
 	cursor: pointer;
+}
+
+.setting-info > summary:hover {
+	color: var(--ink);
+}
+
+.setting-info > summary:focus-visible {
+	outline: 2px solid var(--ink);
 }
 
 .setting-info > summary::-webkit-details-marker {
@@ -1274,9 +1342,21 @@ main {
 }
 
 .setting-help {
-	color: var(--mute);
+	position: absolute;
+	z-index: 2;
+	top: calc(100% + 6px);
+	left: 0;
+	width: max-content;
+	max-width: min(240px, 80cqw);
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--panel);
+	box-shadow: 0 4px 16px rgb(0 0 0 / 0.08);
+	color: var(--ink);
 	font-size: 12px;
 	line-height: 16px;
+	font-weight: 400;
 }
 
 progress {
