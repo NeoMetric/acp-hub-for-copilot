@@ -9,7 +9,6 @@ import * as vscode from 'vscode';
 import { scopedLog } from './core/logging';
 import { resolveNode } from './core/nodeRuntime';
 import { REGISTRY } from './core/registry';
-import { migrateSecretsOnce } from './core/secretsMigration';
 import { migrateSettingsOnce } from './core/settingsMigration';
 import { loadConfig } from './hosts/http/config';
 import { migrateInstallsOnce, migrateState, openSharedStore } from './core/sharedStore';
@@ -74,14 +73,6 @@ export function activate(context: vscode.ExtensionContext): void {
 		state: shared.store.state,
 		log,
 	}).catch(error => log(`Could not move the agent installs into ${agentsDir}: ${messageOf(error)}`, 'warn'));
-	// A key the previous version saved in the window's secret storage moves into the shared store once, so the sidebar still offers it.
-	void migrateSecretsOnce({
-		secrets: context.secrets,
-		target: shared.store.secrets,
-		agentIds: REGISTRY.agents.map(agent => agent.id),
-		state: shared.store.state,
-		log,
-	}).catch(error => log(`Could not carry the saved API keys into the shared store: ${messageOf(error)}`, 'warn'));
 	// The previous version read the agents' settings from the user's own settings; the server reads them from config.json, so what the user saved moves there once.
 	void migrateSettingsOnce({
 		saved: section => settings.inspect(section)?.globalValue,

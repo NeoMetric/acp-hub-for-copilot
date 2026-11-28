@@ -19,7 +19,6 @@ function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
 		install: 'installed',
 		removable: true,
 		signedIn: 'yes',
-		hasSavedKey: false,
 		enabled: true,
 		visible: true,
 		settings: [],
@@ -209,10 +208,10 @@ describe('renderCards', () => {
 		expect(html).toContain('<progress aria-label="Installing agent">');
 	});
 
-	it('does not offer API key removal as browser account sign-out', () => {
-		const html = renderCards([card({ signedIn: 'yes', hasSavedKey: false })]);
+	it('shows a signed-in account without a sign-in button', () => {
+		const html = renderCards([card({ signedIn: 'yes' })]);
 		expect(html).toContain('Signed in');
-		expect(html).not.toContain('data-action="signOut"');
+		expect(html).not.toContain('data-action="signIn"');
 	});
 
 	it('shows an unknown account status without assuming the agent is signed out', () => {
@@ -225,33 +224,6 @@ describe('renderCards', () => {
 	it('offers sign-in when the agent reports it is signed out', () => {
 		const html = renderCards([card({ signedIn: 'no' })]);
 		expect(html).toContain('>Sign in</button>');
-	});
-
-	it('offers API key removal when a key is saved', () => {
-		const html = renderCards([card({ signedIn: 'yes', hasSavedKey: true })]);
-		expect(html).toContain('Remove API key');
-		expect(html).toContain('data-action="signOut"');
-	});
-
-	it('offers an API key beside the account sign-in, and the field only once it is opened', () => {
-		const keyed = card({ signedIn: 'no', apiKey: { label: 'Anthropic API key', keyPrefix: 'sk-ant-' } });
-		const closed = renderCards([keyed]);
-		expect(closed).toContain('>Sign in</button>');
-		expect(closed).toContain('data-action="showApiKey"');
-		expect(closed).toContain('Use API key');
-		expect(closed).not.toContain('type="password"');
-
-		const entering = renderCards([keyed], new Set(), [], new Set(['one']));
-		expect(entering).toContain('type="password"');
-		expect(entering).toContain('placeholder="sk-ant-..."');
-		expect(entering).toContain('data-action="saveApiKey"');
-	});
-
-	it('offers replacing a saved key, and nothing for an agent without key sign-in', () => {
-		const saved = renderCards([card({ hasSavedKey: true, apiKey: { label: 'Key' } })]);
-		expect(saved).toContain('Replace API key');
-		expect(saved).toContain('Remove API key');
-		expect(renderCards([card({ signedIn: 'no' })])).not.toContain('showApiKey');
 	});
 
 	it('explains when usage is unsupported', () => {
@@ -297,13 +269,13 @@ describe('renderCards', () => {
 		expect(html).toContain('Session lifetime');
 	});
 
-	it('explains cache metrics and authentication options', () => {
+	it('explains cache metrics and enum options', () => {
 		const html = renderCards([card({
-			settings: [{ key: 'authPreference', label: 'Auth preference', description: 'Choose credentials.', type: 'enum', value: 'auto', options: ['auto'], optionDescriptions: ['Use the available account.'] }],
+			settings: [{ key: 'toolSearch', label: 'Tool search', description: 'Load tools on demand.', type: 'enum', value: 'on', options: ['on'], optionDescriptions: ['Load tools on demand.'] }],
 			usage: { status: 'ok', windows: [{ label: 'Cumulative cache hit rate', usedPercent: 50 }] },
 		})], open);
-		expect(html).toContain('aria-label="About Auth preference"');
-		expect(html).toContain('auto: Use the available account.');
+		expect(html).toContain('aria-label="About Tool search"');
+		expect(html).toContain('on: Load tools on demand.');
 		expect(html).toContain('aria-label="About Cumulative cache hit rate"');
 		expect(html).toContain('token-weighted cache hit rate');
 	});
@@ -415,7 +387,7 @@ describe('the Usage view ranges', () => {
 });
 
 describe('account cards', () => {
-	const perAccount = [{ key: 'authPreference', label: 'Auth preference', description: '', type: 'string' as const, value: 'auto', perAccount: true }];
+	const perAccount = [{ key: 'enabled', label: 'Enabled', description: '', type: 'boolean' as const, value: true, perAccount: true }];
 	const shared = { key: 'idleTimeoutSeconds', label: 'Idle session timeout', description: '', type: 'number' as const, value: 120 };
 	const base = (): AgentCardState => card({ id: 'base', displayName: 'Base', accountsEnabled: true, settings: [shared, ...perAccount] });
 	const work = (): AgentCardState => card({ id: 'base-work', displayName: 'Base', accountOf: 'base', accountName: 'Work', removable: false, settings: perAccount });
@@ -440,8 +412,8 @@ describe('account cards', () => {
 		const html = renderCards([base(), work()], gear);
 		expect(html).toContain('Idle session timeout');
 		expect(html).toContain('Per account');
-		expect(html).toContain('data-agent="base" data-key="authPreference"');
-		expect(html).toContain('data-agent="base-work" data-key="authPreference"');
+		expect(html).toContain('data-agent="base" data-key="enabled"');
+		expect(html).toContain('data-agent="base-work" data-key="enabled"');
 		expect(html.match(/Remove account/g)).toHaveLength(1);
 		expect(html).toMatch(/data-action="removeAccount" data-agent="base-work"/);
 		expect(html).toMatch(/data-account-name="true" data-agent="base"/);
@@ -452,10 +424,10 @@ describe('account cards', () => {
 	});
 
 	it('asks once more before removing an account', () => {
-		const html = renderCards([base(), work()], gear, [], new Set(), { confirmRemove: new Set(['base-work']) });
+		const html = renderCards([base(), work()], gear, [], { confirmRemove: new Set(['base-work']) });
 		expect(html).toContain('data-action="confirmRemoveAccount" data-agent="base-work"');
 		expect(html).not.toContain('data-action="removeAccount"');
-		expect(html).toContain('sign-in, API key and saved chats are deleted');
+		expect(html).toContain('Its sign-in and saved chats are deleted');
 	});
 
 	it('shows an add or remove error once, above the rows, not in the Default row', () => {
@@ -467,7 +439,7 @@ describe('account cards', () => {
 	});
 
 	it('keeps the typed account name across a redraw', () => {
-		const html = renderCards([base()], gear, [], new Set(), { nameDrafts: new Map([['base', 'Wor']]) });
+		const html = renderCards([base()], gear, [], { nameDrafts: new Map([['base', 'Wor']]) });
 		expect(html).toMatch(/data-account-name[^>]*value="Wor"/);
 	});
 

@@ -160,54 +160,18 @@ describe('ControlService', () => {
 		expect(await service.installState('a')).toBe('installed');
 	});
 
-	it('signs in through the host and clears the saved key on sign-out', async () => {
-		const { service, secrets, host } = setup();
+	it('signs in through the host', async () => {
+		const { service, host } = setup();
 		expect(await service.signIn('a')).toEqual({ ok: true });
 		expect(host.signIn).toHaveBeenCalledWith('a');
-
-		await secrets.set('a', 'key-1');
-		await service.signOut('a');
-		expect(await secrets.get('a')).toBeUndefined();
-		expect(host.restartAgent).toHaveBeenCalledWith('a');
-		expect(host.refreshAgent).toHaveBeenCalledWith('a');
 	});
-
-	it('saves an API key for an agent that takes one and restarts the agent with it', async () => {
-		const keyed = adapter('k', { auth: [{ kind: 'api-key', label: 'Key', envVar: 'K_KEY' }] });
-		const { service, secrets, state, host } = setup({ adapters: [keyed, adapter('b')] });
-
-		expect(await service.saveApiKey('k', '  sk-test  ')).toEqual({ ok: true });
-		expect(await secrets.get('k')).toBe('sk-test');
-		expect(state.get('signedIn.k')).toBe(true);
-		expect(host.restartAgent).toHaveBeenCalledWith('k');
-		expect(host.refreshAgent).toHaveBeenCalledWith('k');
-	});
-
-	it('refuses an empty API key and an agent that takes none', async () => {
-		const keyed = adapter('k', { auth: [{ kind: 'api-key', label: 'Key', envVar: 'K_KEY' }] });
-		const { service, secrets, host } = setup({ adapters: [keyed, adapter('b')] });
-
-		expect(await service.saveApiKey('k', '   ')).toEqual({ ok: false, message: 'Enter the API key.' });
-		expect(await service.saveApiKey('b', 'sk-test')).toEqual({ ok: false, message: 'Agent b does not sign in with an API key.' });
-		expect(await secrets.get('k')).toBeUndefined();
-		expect(await secrets.get('b')).toBeUndefined();
-		expect(host.restartAgent).not.toHaveBeenCalled();
-	});
-
-	it('reads the saved key as signed in, then the state the usage read wrote', async () => {
-		const { service, state, secrets } = setup();
+	it('reads the sign-in state the usage read wrote', async () => {
+		const { service, state } = setup();
 		expect(await service.isSignedIn('a')).toBeUndefined();
-		expect(await service.hasSavedKey('a')).toBe(false);
 
 		await state.update('signedIn.a', true);
 		expect(await service.isSignedIn('a')).toBe(true);
-
-		await secrets.set('a', 'key-1');
-		await state.update('signedIn.a', false);
-		expect(await service.isSignedIn('a')).toBe(true);
-		expect(await service.hasSavedKey('a')).toBe(true);
 	});
-
 	it('remembers what a usage read proved about the account', async () => {
 		const read = vi.fn()
 			.mockResolvedValueOnce({ windows: [{ label: '5h', usedPercent: 1 }] })
@@ -419,10 +383,10 @@ describe('ControlService accounts', () => {
 		const { service, base, options, written } = withAccount();
 		(options.adapters as AgentAdapter[]).push(accountAdapter(base, { id: 'base-work', name: 'Work' }));
 		await service.writeSetting('base-work', 'level', 'high');
-		await service.writeSetting('base-work', 'authPreference', 'oauth');
+		await service.writeSetting('base-work', 'enabled', false);
 		expect(written).toEqual([
 			{ key: 'agents.base.level', value: 'high' },
-			{ key: 'agents.base-work.authPreference', value: 'oauth' },
+			{ key: 'agents.base-work.enabled', value: false },
 		]);
 	});
 

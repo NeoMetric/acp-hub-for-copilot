@@ -11,7 +11,7 @@ function fakeAdapter(id: string): AgentAdapter {
 		id,
 		displayName: `Agent ${id}`,
 		install: { kind: 'npm' },
-		auth: id === 'a' ? [{ kind: 'api-key', label: 'Key of a', envVar: 'A_KEY', keyPrefix: 'sk-' }] : [],
+		auth: [],
 		settings: [{ key: 'level', type: 'string', label: 'Level', description: '', default: 'low' }],
 	} as unknown as AgentAdapter;
 }
@@ -28,11 +28,8 @@ function fake(overrides: Partial<ControlSurface> = {}) {
 		install: vi.fn(async (id: string) => { installed.set(id, 'installed'); }),
 		uninstall: vi.fn(async (id: string) => { installed.set(id, 'not-installed'); return true; }),
 		isSignedIn: async () => undefined,
-		hasSavedKey: async () => false,
 		signIn: async () => ({ ok: true }),
 		submitSignInCode: () => false,
-		saveApiKey: async () => ({ ok: true }),
-		signOut: async () => { },
 		readSettings: () => ({}),
 		writeSetting: vi.fn(async () => { }),
 		readGlobalSetting: () => undefined,
@@ -158,27 +155,6 @@ describe('ControlPage server', () => {
 		const { page } = setup();
 		await expect(page.handle({ type: 'setServerPort', port: 9100 })).resolves.toBeUndefined();
 		await expect(page.handle({ type: 'restartServer' })).resolves.toBeUndefined();
-	});
-});
-
-describe('ControlPage API key', () => {
-	it('offers a key field only for an agent that signs in with a key', async () => {
-		const { page } = setup();
-		const state = await page.state();
-		expect(state.agents.find(item => item.id === 'a')?.apiKey).toEqual({ label: 'Key of a', keyPrefix: 'sk-' });
-		expect(state.agents.find(item => item.id === 'b')?.apiKey).toBeUndefined();
-	});
-
-	it('saves the key through the surface and shows a refusal on the card', async () => {
-		const saveApiKey = vi.fn(async (_id: string, key: string) => key ? { ok: true } : { ok: false, message: 'Enter the API key.' });
-		const { page, card } = setup({ saveApiKey });
-
-		await page.handle({ type: 'saveApiKey', agentId: 'a', key: 'sk-1' });
-		expect(saveApiKey).toHaveBeenCalledWith('a', 'sk-1');
-		expect(card('a').error).toBeUndefined();
-
-		await page.handle({ type: 'saveApiKey', agentId: 'a', key: '' });
-		expect(card('a').error).toBe('Enter the API key.');
 	});
 });
 
@@ -474,7 +450,7 @@ describe('ControlPage accounts', () => {
 			auth: [],
 			settings: [
 				{ key: 'level', type: 'string', label: 'Level', description: '', default: 'low' },
-				{ key: 'authPreference', type: 'enum', label: 'Auth', description: '', default: 'auto', options: ['auto', 'key'] },
+				{ key: 'enabled', type: 'boolean', label: 'Enabled', description: '', default: true },
 			],
 			...extra,
 		} as unknown as AgentAdapter;
@@ -484,7 +460,7 @@ describe('ControlPage accounts', () => {
 			vendor: 'base · Work',
 			accountName: 'Work',
 			installId: 'base',
-			settings: [{ key: 'authPreference', type: 'enum', label: 'Auth', description: '', default: 'auto', options: ['auto', 'key'] }],
+			settings: [{ key: 'enabled', type: 'boolean', label: 'Enabled', description: '', default: true }],
 		});
 		return setup({
 			agents: () => [accountAdapter('base'), work],
@@ -505,11 +481,11 @@ describe('ControlPage accounts', () => {
 		expect(work.vendor).toMatch(/· Work$/);
 		expect(work.removable).toBe(false);
 		expect(work.accountsEnabled).toBeUndefined();
-		expect(work.settings.map(s => s.key)).toEqual(['authPreference']);
+		expect(work.settings.map(s => s.key)).toEqual(['enabled']);
 		expect(work.settings.every(s => s.perAccount)).toBe(true);
 		expect(agents[0].accountsEnabled).toBe(true);
 		expect(agents[0].settings.find(s => s.key === 'level')!.perAccount).toBeFalsy();
-		expect(agents[0].settings.find(s => s.key === 'authPreference')!.perAccount).toBe(true);
+		expect(agents[0].settings.find(s => s.key === 'enabled')!.perAccount).toBe(true);
 	});
 
 	it('runs addAccount and shows a refused name as the card error', async () => {

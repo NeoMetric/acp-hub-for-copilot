@@ -24,7 +24,7 @@ You need **Node.js**, a checkout of this repository, and access to at least one 
 1. `npm ci`, then `npm run compile`.
 2. `npm run server`. It prints a link like `http://127.0.0.1:<port>/?token=<token>`.
 3. Open the link once; a cookie keeps the control page signed in afterwards.
-4. Install an agent and sign in or add an API key from its card. For Claude, **Sign in** opens a page that ends in a code; paste it into the card.
+4. Install an agent and sign in from its card. Agents sign in with your plan's account only; to pay per token with a key, add an API Key provider instead. For Claude, **Sign in** opens a page that ends in a code; paste it into the card.
 5. Point a client at the server (below).
 
 ## Using it from a client
@@ -71,10 +71,10 @@ The optional extension needs **VS Code 1.105+** and **GitHub Copilot Chat**. It 
 Claude and Codex can have more than one account (Windows only for now); Antigravity cannot.
 
 - **Add** a named account under **+ Add account** in the card's ⚙; your existing one shows as **Default**.
-- **Each account** has its own switch, sign-in or API key, and usage bars. The card's **Enabled** switch turns all of them off.
+- **Each account** has its own switch, sign-in and usage bars. The card's **Enabled** switch turns all of them off.
 - **Ids.** Account `Work` on Claude is the agent `claude-work`, with models `claude-work/<model>` and the picker group `Claude Agent · Work`.
 - **Reload** the VS Code window after adding or removing an account.
-- **Remove account** deletes its login, API key, chats and folder.
+- **Remove account** deletes its login, chats and folder.
 
 ## API Key providers
 
@@ -106,7 +106,7 @@ The control page distinguishes **ACP agents**, which run local processes, from *
 
 Requests (conversation, file contents, tool definitions and results) go to the selected agent, which sends them to its provider under that provider's terms ([Anthropic](https://www.anthropic.com/legal/privacy), [OpenAI](https://openai.com/policies/privacy-policy/), [Google](https://policies.google.com/privacy)). ACP Hub also contacts services to install agents and read models and usage. Third-party agents may make their own network requests or collect telemetry.
 
-API keys are stored in `~/.acp-hub/secrets.json`, readable by your account only. Agent sign-ins are managed by the agents. Logs can contain diagnostic details.
+API Key provider keys are stored in `~/.acp-hub/secrets.json`, readable by your account only. Agent sign-ins are managed by the agents, which never receive an API key: the hub keeps key variables such as `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY` out of their environment. Logs can contain diagnostic details.
 
 **ACP Hub automatically approves permission requests from an agent's own built-in tools**, which are off by default. Client tools are unaffected: the client's own confirmation flow decides. Use only agents and workspaces you trust.
 

@@ -40,9 +40,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	const usageAgents = new Set<string>();
 	const usageWorkspaces = new Set<string>();
 
-	/** The agents whose API key field is open, and what was typed in each, so a redraw does not wipe it. */
-	const keyEntry = new Set<string>();
-	const keyDrafts = new Map<string, string>();
 	/** The sign-in code typed for each agent, kept until it is sent. */
 	const codeDrafts = new Map<string, string>();
 	/** Accounts whose removal waits for a second click, and the name typed to add one, by agent type. */
@@ -78,13 +75,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			}
 		}
 
-	function restoreKeyDrafts(): void {
-		for (const input of Array.from(root.querySelectorAll?.('input[data-key-input]') ?? []) as HTMLInputElement[]) {
-			if (input.dataset?.keyInput) {
-				input.value = keyDrafts.get(input.dataset.agent ?? '') ?? '';
-			}
-		}
-	}
 
 	function restoreCodeDrafts(): void {
 		for (const input of Array.from(root.querySelectorAll?.('input[data-code-input]') ?? []) as HTMLInputElement[]) {
@@ -121,9 +111,9 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	function renderAgents(): string {
 		if (!providers) {
-			return renderCards(agents, openSettings, globalSettings, keyEntry, { confirmRemove, nameDrafts });
+			return renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts });
 		}
-		const cards = renderCards(agents, openSettings, globalSettings, keyEntry, { confirmRemove, nameDrafts });
+		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts });
 		return cards + renderProviders(providers, providerTypes, {
 			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, adding: addingProviders,
 			addDrafts: providerLabels, openSettings: providerSettings, pendingAdds: pendingProviderAdds,
@@ -263,13 +253,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		}
 	}
 
-	function saveApiKey(agentId: string): void {
-		const key = keyDrafts.get(agentId) ?? '';
-		keyEntry.delete(agentId);
-		keyDrafts.delete(agentId);
-		transport.send({ type: 'saveApiKey', agentId, key });
-		draw();
-	}
 
 	function draw(): void {
 		if (linkError !== undefined) {
@@ -279,7 +262,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		const available = { models: models !== undefined, usage: usage !== undefined, server: server !== undefined };
 		if (!available.models && !available.usage && !available.server) {
 			root.innerHTML = renderAgents();
-			restoreKeyDrafts();
 			restoreCodeDrafts();
 			restoreNameDrafts();
 			restoreProviderKeys();
@@ -297,7 +279,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		const attention = attentionOf(agents, providers);
 		const signingIn = attention?.kind === 'signIn' && Boolean(agents.find(agent => agent.id === attention.targetId)?.busy);
 		root.innerHTML = `<div class="app">${renderTopBar(view, available, server, false)}${renderAttention(attention, signingIn)}<main>${body}</main></div>`;
-		restoreKeyDrafts();
 		restoreCodeDrafts();
 		restoreNameDrafts();
 		restoreProviderKeys();
@@ -482,22 +463,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			stopEditing();
 			return;
 		}
-		if (action === 'showApiKey') {
-			keyEntry.add(agentId);
-			draw();
-			(root.querySelector?.(`input[data-key-input][data-agent="${agentId}"]`) as HTMLInputElement | null | undefined)?.focus();
-			return;
-		}
-		if (action === 'cancelApiKey') {
-			keyEntry.delete(agentId);
-			keyDrafts.delete(agentId);
-			draw();
-			return;
-		}
-		if (action === 'saveApiKey') {
-			saveApiKey(agentId);
-			return;
-		}
 		if (action === 'submitSignInCode') {
 			submitSignInCode(agentId);
 			return;
@@ -528,7 +493,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			draw();
 			return;
 		}
-		if (action === 'install' || action === 'uninstall' || action === 'signIn' || action === 'signOut' || action === 'refreshUsage' || action === 'copySignInUrl' || action === 'openSignInUrl' || action === 'addAgent' || action === 'removeAgent') {
+		if (action === 'install' || action === 'uninstall' || action === 'signIn' || action === 'refreshUsage' || action === 'copySignInUrl' || action === 'openSignInUrl' || action === 'addAgent' || action === 'removeAgent') {
 			transport.send({ type: action, agentId });
 		}
 	});
@@ -556,9 +521,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			if (row) {
 				row[providerField === 'headerName' ? 0 : 1] = target.value;
 			}
-		}
-		if (target.dataset?.keyInput && target.dataset.agent) {
-			keyDrafts.set(target.dataset.agent, target.value);
 		}
 		if (target.dataset?.codeInput && target.dataset.agent) {
 			codeDrafts.set(target.dataset.agent, target.value);
@@ -590,7 +552,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (target.dataset.providerAdd !== undefined) {
 			return;
 		}
-		if (target.dataset.keyInput || target.dataset.codeInput || target.dataset.accountName !== undefined) {
+		if (target.dataset.codeInput || target.dataset.accountName !== undefined) {
 			return;
 		}
 		if (target.dataset.models) {
@@ -634,17 +596,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			} else if (key === 'Escape') {
 				providerKeyEntry.delete(field.provider);
 				providerKeyDrafts.delete(field.provider);
-				draw();
-			}
-			return;
-		}
-		const keyAgent = (target as HTMLElement).dataset?.keyInput ? (target as HTMLElement).dataset.agent : undefined;
-		if (keyAgent) {
-			if (key === 'Enter') {
-				saveApiKey(keyAgent);
-			} else if (key === 'Escape') {
-				keyEntry.delete(keyAgent);
-				keyDrafts.delete(keyAgent);
 				draw();
 			}
 			return;

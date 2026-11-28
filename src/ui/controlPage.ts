@@ -255,17 +255,6 @@ export class ControlPage {
 					await this.publish();
 				}
 				return;
-			case 'saveApiKey':
-				await this.runBusy(adapter, 'Saving API key...', async () => {
-					const result = await this.control.saveApiKey(adapter.id, action.key);
-					if (!result.ok) {
-						throw new Error(result.message ?? 'The API key was not saved.');
-					}
-				});
-				return;
-			case 'signOut':
-				await this.runBusy(adapter, 'Signing out...', () => this.control.signOut(adapter.id));
-				return;
 			case 'refreshUsage':
 				await this.control.refreshUsage(adapter.id);
 				return;
@@ -489,10 +478,8 @@ export class ControlPage {
 	private async buildCard(adapter: AgentAdapter): Promise<AgentCardState> {
 		const installState = await this.control.installState(adapter.id);
 		const signedIn = await this.control.isSignedIn(adapter.id);
-		const hasSavedKey = await this.control.hasSavedKey(adapter.id);
 		const usage = this.control.usage(adapter.id);
 		const settings = this.control.readSettings(adapter.id);
-		const keyMethod = adapter.auth.find(method => method.kind === 'api-key');
 
 		const isAccount = !!adapter.accountName;
 		const typeId = typeIdOf(adapter);
@@ -518,8 +505,6 @@ export class ControlPage {
 			install: this.installing.has(typeId) ? 'installing' : installState,
 			removable: !isAccount && canUninstall(adapter),
 			signedIn: signedIn === undefined ? 'unknown' : signedIn ? 'yes' : 'no',
-			hasSavedKey,
-			apiKey: keyMethod?.kind === 'api-key' ? { label: keyMethod.label, keyPrefix: keyMethod.keyPrefix } : undefined,
 			enabled: this.control.isEnabled(adapter.id),
 			visible: this.visibleAgents!.has(typeId),
 			settings: settingViews,

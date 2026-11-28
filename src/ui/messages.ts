@@ -40,9 +40,6 @@ export interface AgentCardState {
 	/** Whether the extension installed the agent and so can uninstall it. */
 	removable: boolean;
 	signedIn: SignedInView;
-	hasSavedKey: boolean;
-	/** Present when the agent can sign in with an API key; the page then offers a field for one. */
-	apiKey?: { label: string; keyPrefix?: string };
 	enabled: boolean;
 	visible: boolean;
 	settings: SettingView[];
@@ -209,9 +206,8 @@ export type ToWebview = { type: 'state' } & ControlState;
 export type FromWebview =
 	| { type: 'ready' }
 	| { type: 'setGlobalSetting'; key: string; value: SettingValue }
-	| { type: 'install' | 'uninstall' | 'signIn' | 'signOut' | 'refreshUsage' | 'copySignInUrl' | 'openSignInUrl'; agentId: string }
+	| { type: 'install' | 'uninstall' | 'signIn' | 'refreshUsage' | 'copySignInUrl' | 'openSignInUrl'; agentId: string }
 	| { type: 'addAgent' | 'removeAgent'; agentId: string }
-	| { type: 'saveApiKey'; agentId: string; key: string }
 	| { type: 'submitSignInCode'; agentId: string; code: string }
 	| { type: 'setEnabled'; agentId: string; enabled: boolean }
 	/** `agentId` is the type id. */

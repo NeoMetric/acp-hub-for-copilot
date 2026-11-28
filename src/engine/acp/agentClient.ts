@@ -237,7 +237,7 @@ export class AgentClient implements Disposable {
 	}
 
 	/**
-	 * Hands the client a new launch context (a changed API key, a changed
+	 * Hands the client a new launch context (a changed install, a changed
 	 * setting). A running agent was started with the old one, so it is restarted.
 	 */
 	async updateContext(ctx: LaunchContext): Promise<void> {
@@ -251,7 +251,7 @@ export class AgentClient implements Disposable {
 
 	/** Starts the agent if needed and returns the live connection. */
 	async ensureStarted(): Promise<JsonRpcConnection> {
-		// A restart (a changed API key, a sign-in) can overtake a start in flight; the start
+		// A restart (a changed setting, a sign-in) can overtake a start in flight; the start
 		// then begins again against the new state instead of failing the caller.
 		for (let attempt = 0; ; attempt++) {
 			try {
@@ -646,7 +646,7 @@ export class AgentClient implements Disposable {
 		if (strays.length > 0) {
 			this.log(`Stopped ${strays.length} leftover agent process(es) from closed windows: ${strays.join(', ')}`, 'warn');
 		}
-		this.log(`Starting the ${this.adapter.displayName} agent${this.ctx.apiKey ? ' with the saved API key' : ''}`);
+		this.log(`Starting the ${this.adapter.displayName} agent`);
 		this.log(`Command ${spec.command} ${spec.args.join(' ')} in ${this.ctx.workspaceFolder}`, 'debug');
 
 		const options: cp.SpawnOptions = {
@@ -750,7 +750,7 @@ export class AgentClient implements Disposable {
 
 	/** Some agents refuse sessions until a sign-in method was chosen; the adapter says which call to make. */
 	private async authenticate(rpc: JsonRpcConnection): Promise<void> {
-		const request = this.adapter.authenticate?.([...this.authMethods], this.ctx.apiKey, this.ctx.settings);
+		const request = this.adapter.authenticate?.([...this.authMethods], this.ctx.settings);
 		if (!request) {
 			return;
 		}

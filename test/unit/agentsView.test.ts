@@ -15,7 +15,6 @@ function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
 		install: 'installed',
 		removable: true,
 		signedIn: 'yes',
-		hasSavedKey: false,
 		enabled: true,
 		visible: true,
 		settings: [],
@@ -80,11 +79,10 @@ describe('the Agents view', () => {
 		expect(html).toMatch(/<input class="switch" type="checkbox" data-action="setEnabled" data-agent="one" checked>/);
 	});
 
-	it('draws the settings and more buttons as inline svg, never as glyphs', () => {
-		const html = renderCards([card({ apiKey: { label: 'Key' } })]);
+	it('draws the settings and refresh buttons as inline svg, never as glyphs', () => {
+		const html = renderCards([card()]);
 		const buttons = [
 			/<button[^>]*data-action="toggleSettings"[^>]*>[^]*?<\/button>/.exec(html)?.[0],
-			/<summary[^>]*aria-label="More[^>]*>[^]*?<\/summary>/.exec(html)?.[0],
 			/<button[^>]*data-action="refreshUsage"[^>]*>[^]*?<\/button>/.exec(renderCards([card({ usage: { status: 'ok', windows: [] } })]))?.[0],
 		];
 		for (const button of buttons) {

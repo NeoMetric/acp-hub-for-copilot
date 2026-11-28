@@ -10,13 +10,12 @@ import { AGENT_BASE_IDENTITY } from '../../../src/core/toolServer';
 
 const STORAGE = path.join('C:', 'Users', 'Zoë Müller', 'storage', 'claude');
 
-function launchContext(settings: AgentSettings = {}, apiKey?: string): LaunchContext {
+function launchContext(settings: AgentSettings = {}): LaunchContext {
 	return {
 		entryPath: path.join('C:', 'Users', 'Zoë Müller', 'storage', 'claude', 'node_modules', 'claude-agent-acp', 'dist', 'index.js'),
 		installDir: STORAGE,
 		storageDir: STORAGE,
 		settings,
-		apiKey,
 		workspaceFolder: path.join('C:', 'My Projects', 'é'),
 	};
 }
@@ -35,7 +34,7 @@ describe('claudeAdapter', () => {
 			manifestDirectory: 'adapters/claude',
 		});
 		expect(claudeAdapter.usage).toBe(claudeUsage);
-		expect(claudeAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'authPreference', 'toolSearch', 'defaultEffort', 'showThinking', 'replaceSystemPrompt', 'maxChatSessions']);
+		expect(claudeAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'toolSearch', 'defaultEffort', 'showThinking', 'replaceSystemPrompt', 'maxChatSessions']);
 	});
 
 	it('points an extra account at its own config folder', () => {
@@ -51,9 +50,6 @@ describe('claudeAdapter', () => {
 	it('drops inherited Anthropic credentials for an extra account', () => {
 		const account = accountAdapter(claudeAdapter, { id: 'claude-work', name: 'Work' });
 		expect(account.launch(launchContext()).unsetEnv).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']);
-		const keyed = account.launch(launchContext({}, 'sk-ant-x'));
-		expect(keyed.env.ANTHROPIC_API_KEY).toBe('sk-ant-x');
-		expect(keyed.unsetEnv).toEqual(['ANTHROPIC_AUTH_TOKEN']);
 	});
 
 	it('checks the sign-in of the folder it was given', () => {
@@ -70,7 +66,6 @@ describe('claudeAdapter', () => {
 	it('lists its sign-in methods', () => {
 		expect(claudeAdapter.auth).toEqual([
 			{ kind: 'oauth-browser', label: 'Claude account (browser)', terminalCommand: ['--cli', 'auth', 'login'] },
-			{ kind: 'api-key', label: 'Anthropic API key', envVar: 'ANTHROPIC_API_KEY', keyPrefix: 'sk-ant-' },
 		]);
 	});
 
@@ -96,14 +91,6 @@ describe('claude launch', () => {
 		});
 	});
 
-	it('hands the saved key to the agent', () => {
-		expect(claudeAdapter.launch(launchContext({}, 'sk-ant-1')).env.ANTHROPIC_API_KEY).toBe('sk-ant-1');
-		expect(claudeAdapter.launch(launchContext({ authPreference: 'apiKey' }, 'sk-ant-1')).env.ANTHROPIC_API_KEY).toBe('sk-ant-1');
-	});
-
-	it('leaves the saved key out when only the signed-in account is wanted', () => {
-		expect(claudeAdapter.launch(launchContext({ authPreference: 'oauth' }, 'sk-ant-1')).env.ANTHROPIC_API_KEY).toBeUndefined();
-	});
 });
 
 describe('claude mergeConfig', () => {
@@ -124,11 +111,12 @@ describe('claude mergeConfig', () => {
 		expect(claudeAdapter.mergeConfig?.({ toolSearch: 'off' }, {}).ENABLE_TOOL_SEARCH).toBe('false');
 	});
 
-	it('removes a key of the shell when only the signed-in account is wanted', () => {
-		const env = { ANTHROPIC_API_KEY: 'sk-ant-shell' };
+	it('never passes a key or token of the shell to the agent', () => {
+		const merged = claudeAdapter.mergeConfig?.({}, { ANTHROPIC_API_KEY: 'sk-ant-shell', ANTHROPIC_AUTH_TOKEN: 'token', PATH: 'x' });
 
-		expect(claudeAdapter.mergeConfig?.({ authPreference: 'oauth' }, env).ANTHROPIC_API_KEY).toBeUndefined();
-		expect(claudeAdapter.mergeConfig?.({ authPreference: 'auto' }, env).ANTHROPIC_API_KEY).toBe('sk-ant-shell');
+		expect(merged?.ANTHROPIC_API_KEY).toBeUndefined();
+		expect(merged?.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+		expect(merged?.PATH).toBe('x');
 	});
 });
 

@@ -17,13 +17,12 @@ afterEach(() => {
 	fs.rmSync(storage, { recursive: true, force: true });
 });
 
-function launchContext(settings: AgentSettings = {}, apiKey?: string): LaunchContext {
+function launchContext(settings: AgentSettings = {}): LaunchContext {
 	return {
 		entryPath: path.join(storage, 'node_modules', 'codex-acp', 'dist', 'index.js'),
 		installDir: storage,
 		storageDir: storage,
 		settings,
-		apiKey,
 		workspaceFolder: path.join(storage, 'Mi Proyecto é'),
 	};
 }
@@ -47,15 +46,14 @@ describe('codexAdapter', () => {
 			version: '2.3.0',
 			manifestDirectory: 'adapters/codex',
 		});
-		expect(codexAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'authPreference', 'maxContextWindow', 'defaultEffort', 'replaceSystemPrompt']);
+		expect(codexAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'maxContextWindow', 'defaultEffort', 'replaceSystemPrompt']);
 		expect(codexAdapter.defaultSessionMode).toBe('agent-full-access');
 	});
 
 	it('lists its sign-in methods', () => {
 		expect(codexAdapter.auth).toEqual([
-			{ kind: 'oauth-browser', label: 'ChatGPT account', agentMethodId: 'chat-gpt', browserAuthPreference: 'chatgpt' },
-						{ kind: 'oauth-browser', label: 'ChatGPT account (code, any browser)', agentMethodId: 'chat-gpt-device-code', browserAuthPreference: 'chatgpt' },
-						{ kind: 'api-key', label: 'OpenAI API key', envVar: 'CODEX_API_KEY', keyPrefix: 'sk-' },
+			{ kind: 'oauth-browser', label: 'ChatGPT account', agentMethodId: 'chat-gpt' },
+			{ kind: 'oauth-browser', label: 'ChatGPT account (code, any browser)', agentMethodId: 'chat-gpt-device-code' },
 		]);
 	});
 });
@@ -82,13 +80,6 @@ describe('codex launch', () => {
 		expect(codexAdapter.declaresBridgeOnModelLookup).toBe(true);
 	});
 
-	it('hands the saved key to the agent as CODEX_API_KEY', () => {
-		expect(codexAdapter.launch(launchContext({}, 'sk-1')).env.CODEX_API_KEY).toBe('sk-1');
-	});
-
-	it('leaves the saved key out when only the ChatGPT account is wanted', () => {
-		expect(codexAdapter.launch(launchContext({ authPreference: 'chatgpt' }, 'sk-1')).env.CODEX_API_KEY).toBeUndefined();
-	});
 });
 
 describe('codex mergeConfig', () => {
@@ -167,17 +158,12 @@ describe('codex mergeConfig', () => {
 		expect(() => mergeCodexConfig('"text"', false)).toThrow('not a JSON object');
 	});
 
-	it('withholds the OpenAI key of the shell, and the CODEX key too for the ChatGPT preference', () => {
-		const env = { OPENAI_API_KEY: 'sk-shell', CODEX_API_KEY: 'sk-codex', PATH: 'x' };
+	it('withholds the OpenAI and Codex keys of the shell', () => {
+		const merged = codexAdapter.mergeConfig?.({}, { OPENAI_API_KEY: 'sk-shell', CODEX_API_KEY: 'sk-codex', PATH: 'x' });
 
-		const auto = codexAdapter.mergeConfig?.({ authPreference: 'auto' }, env);
-		expect(auto?.OPENAI_API_KEY).toBeUndefined();
-		expect(auto?.CODEX_API_KEY).toBe('sk-codex');
-
-		const chatgpt = codexAdapter.mergeConfig?.({ authPreference: 'chatgpt' }, env);
-		expect(chatgpt?.OPENAI_API_KEY).toBeUndefined();
-		expect(chatgpt?.CODEX_API_KEY).toBeUndefined();
-		expect(chatgpt?.PATH).toBe('x');
+		expect(merged?.OPENAI_API_KEY).toBeUndefined();
+		expect(merged?.CODEX_API_KEY).toBeUndefined();
+		expect(merged?.PATH).toBe('x');
 	});
 
 	it('removes the variables of the Claude agent', () => {
@@ -192,12 +178,9 @@ describe('codex mergeConfig', () => {
 });
 
 describe('codex hooks', () => {
-	it('authenticates with the API key method only when a key is saved', () => {
-		expect(codexAdapter.authenticate?.([], 'sk-1')).toEqual({ methodId: 'api-key', _meta: { 'api-key': { apiKey: 'sk-1' } } });
-		expect(codexAdapter.authenticate?.([], 'sk-1', { authPreference: 'chatgpt' })).toBeUndefined();
-		expect(codexAdapter.authenticate?.([{ id: 'chat-gpt' }], undefined)).toBeUndefined();
+	it('makes no authenticate call of its own', () => {
+		expect(codexAdapter.authenticate).toBeUndefined();
 	});
-
 	it('sends the system prompt on a new session only', () => {
 		const prompt = { systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'guidance' }] } };
 

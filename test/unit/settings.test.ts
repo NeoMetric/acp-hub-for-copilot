@@ -37,12 +37,12 @@ describe('readAgentSettings', () => {
 			launch: () => ({ command: 'b', args: [], env: {} }),
 			settings: [
 				{ key: 'level', type: 'enum', label: 'Level', description: '', default: 'low', options: ['low', 'high'] },
-				{ key: 'authPreference', type: 'enum', label: 'Auth', description: '', default: 'api-key', options: ['api-key', 'oauth'] },
+				{ key: 'enabled', type: 'boolean', label: 'Enabled', description: '', default: true },
 			],
 		} as unknown as AgentAdapter;
 		const copy = accountAdapter(base, { id: 'base-work', name: 'Work' });
-		const result = readAgentSettings(copy, configOf({ 'agents.base.level': 'high', 'agents.base-work.level': 'low', 'agents.base-work.authPreference': 'oauth' }));
-		expect(result.values).toEqual({ level: 'high', authPreference: 'oauth' });
+		const result = readAgentSettings(copy, configOf({ 'agents.base.level': 'high', 'agents.base-work.level': 'low', 'agents.base-work.enabled': false }));
+		expect(result.values).toEqual({ level: 'high', enabled: false });
 	});
 
 	it('falls back to the default and warns on a wrong type', () => {

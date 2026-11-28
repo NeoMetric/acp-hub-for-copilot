@@ -67,7 +67,6 @@ export interface LaunchContext {
 	/** A folder of the agent's own in the extension's global storage, for state that must survive updates. */
 	storageDir: string;
 	settings: AgentSettings;
-	apiKey?: string;
 	workspaceFolder: string;
 }
 
@@ -89,8 +88,7 @@ export interface AccountSupport {
 }
 
 export type AuthMethodSpec =
-	| { kind: 'oauth-browser'; label: string; terminalCommand?: string[]; agentMethodId?: string; browserAuthPreference?: string }
-	| { kind: 'api-key'; label: string; envVar: string; agentMethodId?: string; /** Start of a usual key; a key without it only gets a warning. */ keyPrefix?: string }
+	| { kind: 'oauth-browser'; label: string; terminalCommand?: string[]; agentMethodId?: string }
 	| { kind: 'agent-managed'; label: string };
 
 export interface UsageWindow {
@@ -260,7 +258,7 @@ export interface AgentAdapter {
 	/** Added to the environment of a login program run without a terminal, whose printed page the client is already shown. */
 	backgroundLoginEnv?: Record<string, string>;
 	/** Picks the `authenticate` call to make after `initialize`, or `undefined` for none. */
-	authenticate?(methods: AcpAuthMethod[], apiKey: string | undefined, settings?: AgentSettings): AuthenticateRequest | undefined;
+	authenticate?(methods: AcpAuthMethod[], settings?: AgentSettings): AuthenticateRequest | undefined;
 	/**
 	 * The last model call of a session so far, for an agent that reports no `usage_update` and only
 	 * the sums of a turn. Read when a turn reports its usage, so the context the agent holds is

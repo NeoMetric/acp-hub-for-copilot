@@ -150,9 +150,6 @@ function renderInstallButton(agent: AgentCardState): string {
 
 /** What the entry's account is, in one line; a signed-out account is the thing that needs the user. */
 function renderAccountLine(agent: AgentCardState): string {
-	if (agent.hasSavedKey) {
-		return '<p class="plan">API key saved</p>';
-	}
 	if (agent.signedIn === 'yes') {
 		return '<p class="plan">Signed in</p>';
 	}
@@ -167,7 +164,7 @@ function accountDisabled(agent: AgentCardState): string {
 }
 
 function renderSignIn(agent: AgentCardState): string {
-	if (agent.hasSavedKey || agent.signedIn === 'yes') {
+	if (agent.signedIn === 'yes') {
 		return '';
 	}
 	const id = escapeHtml(agent.id);
@@ -177,35 +174,10 @@ function renderSignIn(agent: AgentCardState): string {
 	return `<button class="btn signal" data-action="signIn" data-agent="${id}"${accountDisabled(agent)}>Sign in</button>`;
 }
 
-function renderKeyMenu(agent: AgentCardState): string[] {
-	const id = escapeHtml(agent.id);
-	const disabled = accountDisabled(agent);
-	const items: string[] = [];
-	if (agent.apiKey) {
-		items.push(`<button role="menuitem" data-action="showApiKey" data-agent="${id}"${disabled}>${agent.hasSavedKey ? 'Replace API key' : 'Use API key'}</button>`);
-	}
-	if (agent.hasSavedKey) {
-		items.push(`<button role="menuitem" data-action="signOut" data-agent="${id}"${disabled}>Remove API key</button>`);
-	}
-	return items;
-}
-
-/** The buttons of an entry's account: its sign-in, the usage refresh and the key menu. */
+/** The buttons of an entry's account: its sign-in and the usage refresh. */
 function renderEntryActions(agent: AgentCardState): string {
 	const refresh = agent.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${escapeHtml(agent.id)}"`, 'Refresh usage');
-	return `<div class="foot"><span class="acts">${renderSignIn(agent)}</span><span class="acts rel">${refresh}${renderMore(entryName(agent) === 'Default' ? agent.displayName : entryName(agent), renderKeyMenu(agent))}</span></div>`;
-}
-
-/** The field an API key is typed into; the page keeps what was typed across redraws. */
-function renderKeyEntry(agent: AgentCardState): string {
-	if (!agent.apiKey) {
-		return '';
-	}
-	const id = escapeHtml(agent.id);
-	const label = escapeHtml(agent.apiKey.label);
-	const placeholder = agent.apiKey.keyPrefix ? ` placeholder="${escapeHtml(agent.apiKey.keyPrefix)}..."` : '';
-	return `<div class="row"><input class="field" type="password" aria-label="${label}" data-key-input="true" data-agent="${id}" autocomplete="off" spellcheck="false"${placeholder}>`
-		+ `<button class="btn primary" data-action="saveApiKey" data-agent="${id}">Save</button><button class="btn" data-action="cancelApiKey" data-agent="${id}">Cancel</button></div>`;
+	return `<div class="foot"><span class="acts">${renderSignIn(agent)}</span><span class="acts rel">${refresh}</span></div>`;
 }
 
 function renderUninstall(agent: AgentCardState): string {
@@ -244,7 +216,7 @@ function renderSettingsButton(agent: AgentCardState, settingsOpen: boolean): str
 	return `<button class="btn" data-action="toggleSettings" data-agent="${escapeHtml(agent.id)}" aria-label="Settings for ${escapeHtml(agent.displayName)}" aria-expanded="${settingsOpen}">${icon('settings')}Settings</button>`;
 }
 
-function renderCard(agent: AgentCardState, settingsOpen: boolean, keyOpen: boolean): string {
+function renderCard(agent: AgentCardState, settingsOpen: boolean): string {
 	const id = escapeHtml(agent.id);
 	const checked = agent.enabled ? ' checked' : '';
 
@@ -253,12 +225,11 @@ function renderCard(agent: AgentCardState, settingsOpen: boolean, keyOpen: boole
 		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${id}"${checked}></label></div>`
 		+ renderAccountLine(agent)
 		+ renderInstallProgress(agent)
-		+ (keyOpen ? renderKeyEntry(agent) : '')
 		+ renderStatus(agent)
 		+ renderUsage(agent)
 		+ `<div class="foot"><span class="acts">${renderInstallButton(agent)}${renderSignIn(agent)}</span>`
 		+ `<span class="acts rel">${agent.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${id}"`, 'Refresh usage')}`
-		+ `${renderSettingsButton(agent, settingsOpen)}${renderMore(agent.displayName, renderKeyMenu(agent))}</span></div>`
+		+ `${renderSettingsButton(agent, settingsOpen)}</span></div>`
 		+ (settingsOpen ? renderSettingsPanel(agent) : '')
 		+ `</section>`;
 }
@@ -288,7 +259,7 @@ function renderAccountSettingsPanel(type: AgentCardState, accounts: AgentCardSta
 		let remove = '';
 		if (entry.accountName !== undefined) {
 			remove = ui.confirmRemove?.has(entry.id)
-				? `<p class="caption">Remove ${escapeHtml(entry.accountName)} ? Its sign-in, API key and saved chats are deleted.</p>`
+				? `<p class="caption">Remove ${escapeHtml(entry.accountName)} ? Its sign-in and saved chats are deleted.</p>`
 					+ `<div class="row"><button class="btn" data-action="confirmRemoveAccount" data-agent="${entryId}"${disabled}>Yes, remove</button>`
 					+ `<button class="btn" data-action="cancelRemoveAccount" data-agent="${entryId}">Keep</button></div>`
 				: `<div class="row"><button class="btn" data-action="removeAccount" data-agent="${entryId}"${disabled}>Remove account</button></div>`;
@@ -307,7 +278,7 @@ function renderAccountSettingsPanel(type: AgentCardState, accounts: AgentCardSta
 }
 
 /** One card for an agent that has accounts: a row for Default and one for each extra account. */
-function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], settingsOpen: boolean, keyEntry: ReadonlySet<string>, ui: AccountUi): string {
+function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], settingsOpen: boolean, ui: AccountUi): string {
 	const id = escapeHtml(type.id);
 	const rows = [type, ...accounts].map(entry => {
 		const entryId = escapeHtml(entry.id);
@@ -315,7 +286,6 @@ function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], set
 			+ `<div class="acct-head"><span class="name">${escapeHtml(entryName(entry))}</span>`
 			+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${entryId}"${entry.enabled ? ' checked' : ''}></label></div>`
 			+ renderAccountLine(entry)
-			+ (keyEntry.has(entry.id) ? renderKeyEntry(entry) : '')
 			+ renderStatus(entry, entry.accountOf !== undefined)
 			+ renderUsage(entry)
 			+ renderEntryActions(entry)
@@ -773,12 +743,12 @@ export function renderGlobalSettings(settings: SettingView[], open: boolean): st
 		+ settings.map(setting => renderSetting(undefined, setting, full && (setting.key === 'resume.transcriptMaxCharacters' || setting.key === 'resume.transcriptMaxToolResultCharacters'))).join('') + `</section>`;
 }
 
-export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], keyEntry: ReadonlySet<string> = new Set(), accountUi: AccountUi = {}): string {
+export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], accountUi: AccountUi = {}): string {
 	// An extra account is a row inside its type's card, never a card or an entry of Add agent.
 	const types = agents.filter(agent => agent.accountOf === undefined);
 	const cards = types.filter(agent => agent.visible).map(agent => agent.accountsEnabled !== undefined
-		? renderAccountCard(agent, agents.filter(item => item.accountOf === agent.id), openSettings.has(agent.id), keyEntry, accountUi)
-		: renderCard(agent, openSettings.has(agent.id), keyEntry.has(agent.id))).join('');
+		? renderAccountCard(agent, agents.filter(item => item.accountOf === agent.id), openSettings.has(agent.id), accountUi)
+		: renderCard(agent, openSettings.has(agent.id))).join('');
 	const available = types.filter(agent => !agent.visible);
 	const choices = available.map(agent => `<button role="menuitem" data-action="addAgent" data-agent="${escapeHtml(agent.id)}">${escapeHtml(agent.displayName)}</button>`).join('');
 	const addAgent = available.length

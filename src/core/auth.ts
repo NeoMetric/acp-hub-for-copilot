@@ -1,12 +1,5 @@
 import type { AgentAdapter, AuthMethodSpec, LaunchContext } from './adapter';
 
-/** The part of the secret store that sign-in needs; the shared store's secrets fit it. */
-export interface KeyStore {
-	get(agentId: string): Promise<string | undefined>;
-	set(agentId: string, value: string): Promise<void>;
-	delete(agentId: string): Promise<void>;
-}
-
 export interface TerminalOptions {
 	name: string;
 	shellPath: string;
@@ -20,14 +13,12 @@ export interface TerminalOptions {
 export type TerminalRunner = (options: TerminalOptions) => Promise<void>;
 
 export interface SignInDeps {
-	store: KeyStore;
 	ctx: LaunchContext;
 	runTerminal: TerminalRunner;
 	startAgent?(methodId?: string): Promise<boolean>;
 }
 
 export type SignInChoice =
-	| { kind: 'api-key'; key: string }
 	| { kind: 'terminal'; method: AuthMethodSpec }
 	| { kind: 'browser'; method: AuthMethodSpec };
 
@@ -47,7 +38,7 @@ export interface AdvertisedAuthMethod {
 	args?: readonly unknown[];
 }
 
-/** Checks a typed API key. An error blocks saving; a warning does not. */
+/** Checks a typed provider key. An error blocks saving; a warning does not. */
 export function validateApiKey(value: string, keyPrefix?: string): KeyProblem | undefined {
 	const key = value.trim();
 	if (key.length === 0) {
@@ -116,17 +107,6 @@ export function terminalMethodsFrom(adapter: AgentAdapter, advertised: readonly 
 	return adapter.auth.filter(method => method.kind === 'oauth-browser' && method.terminalCommand !== undefined);
 }
 
-/** Saves the key for this agent only. */
-export async function signInWithApiKey(agentId: string, key: string, store: KeyStore): Promise<SignInResult> {
-	const trimmed = key.trim();
-	const problem = validateApiKey(trimmed);
-	if (problem?.severity === 'error') {
-		return { ok: false, message: problem.message };
-	}
-	await store.set(agentId, trimmed);
-	return { ok: true };
-}
-
 /** Runs the adapter's own login command in a terminal and resolves when the terminal closes. */
 export async function signInWithTerminal(
 	adapter: AgentAdapter,
@@ -155,28 +135,12 @@ export async function signInWithTerminal(
 }
 
 export async function signIn(adapter: AgentAdapter, choice: SignInChoice, deps: SignInDeps): Promise<SignInResult> {
-	if (choice.kind === 'api-key') {
-		const hasApiKeyMethod = adapter.auth.some(method => method.kind === 'api-key');
-		if (!hasApiKeyMethod) {
-			return { ok: false, message: `${adapter.displayName} does not sign in with an API key.` };
-		}
-		return signInWithApiKey(adapter.id, choice.key, deps.store);
-	}
 	if (choice.kind === 'browser') {
 		const declared = adapter.auth.some(method => method.kind === 'oauth-browser' && !method.terminalCommand && method.label === choice.method.label);
 		if (!declared || !deps.startAgent) { return { ok: false, message: 'This browser sign-in is not available.' }; }
 		const method = adapter.auth.find(item => item.kind === 'oauth-browser' && item.label === choice.method.label);
 		const methodId = method?.kind === 'oauth-browser' ? method.agentMethodId : undefined;
-		const preference = method?.kind === 'oauth-browser' ? method.browserAuthPreference : undefined;
-		if (deps.ctx.apiKey && preference && deps.ctx.settings.authPreference !== preference) {
-			return { ok: false, message: `A saved API key takes precedence. Remove it or set authPreference to ${preference} before signing in.` };
-		}
 		return await deps.startAgent(methodId) ? { ok: true } : { ok: false, message: 'Sign-in did not complete.' };
 	}
 	return signInWithTerminal(adapter, choice.method, deps.ctx, deps);
-}
-
-/** Removes the saved API key of this agent. Other agents' keys stay. */
-export async function signOut(agentId: string, store: KeyStore): Promise<void> {
-	await store.delete(agentId);
 }

@@ -18,8 +18,11 @@ import { booleanSetting, stringListSetting, stringSetting } from './settingValue
 
 const ID = 'google';
 
-/** Environment variables the agent reads an API key or Vertex AI setup from. */
+/** The agent signs in with the Google account only, so key variables of the shell never reach it. */
 const API_KEY_VARIABLES = ['GEMINI_API_KEY', 'GOOGLE_API_KEY'];
+
+/** The method the agent advertises for a key, which is never chosen. */
+const API_KEY_METHOD = 'gemini-api-key';
 
 /** Arguments that are safe to hand to `cmd.exe` unquoted. */
 const SHELL_SAFE_ARGUMENT = /^[\w@+=:,./\\-]+$/;
@@ -123,10 +126,6 @@ export function assertShellSafe(args: readonly string[]): void {
 	}
 }
 
-function usesSignedInAccountOnly(settings: AgentSettings): boolean {
-	return stringSetting(settings, 'authPreference', 'auto') === 'oauth';
-}
-
 /**
  * The program and arguments for the settings. Without a command override the
  * downloaded CLI runs as `agy acp`. An override is looked up on PATH and started
@@ -136,9 +135,6 @@ function usesSignedInAccountOnly(settings: AgentSettings): boolean {
  */
 export function googleLaunchSpec(ctx: LaunchContext, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home: string = os.homedir()): LaunchSpec {
 	const launchEnv: Record<string, string> = {};
-	if (ctx.apiKey && !usesSignedInAccountOnly(ctx.settings)) {
-		launchEnv.GEMINI_API_KEY = ctx.apiKey;
-	}
 
 	// Antigravity's own tools come from its own agent; the chat's tools need the extension's agent,
 	// whose `tools: []` is the only way to turn them off.
@@ -173,10 +169,7 @@ function launch(ctx: LaunchContext): LaunchSpec {
 	return googleLaunchSpec(ctx, process.env, process.platform);
 }
 
-function mergeConfig(settings: AgentSettings, env: Record<string, string>): Record<string, string> {
-	if (!usesSignedInAccountOnly(settings)) {
-		return env;
-	}
+function mergeConfig(_settings: AgentSettings, env: Record<string, string>): Record<string, string> {
 	const merged = { ...env };
 	for (const name of API_KEY_VARIABLES) {
 		delete merged[name];
@@ -184,17 +177,14 @@ function mergeConfig(settings: AgentSettings, env: Record<string, string>): Reco
 	return merged;
 }
 
-/** The method for ACP `authenticate`, which the server wants before it creates a session. */
-export function authenticateMethodFor(advertised: readonly AcpAuthMethod[], hasApiKey: boolean): string | undefined {
+/** The method for ACP `authenticate`, which the server wants before it creates a session: any but the key's. */
+export function authenticateMethodFor(advertised: readonly AcpAuthMethod[]): string | undefined {
 	const ids = advertised.map(method => method.id).filter((id): id is string => typeof id === 'string' && id.length > 0);
-	if (hasApiKey && ids.includes('gemini-api-key')) {
-		return 'gemini-api-key';
-	}
-	return ids.find(id => id !== 'gemini-api-key') ?? ids[0];
+	return ids.find(id => id !== API_KEY_METHOD);
 }
 
-function authenticate(methods: AcpAuthMethod[], apiKey: string | undefined, settings: AgentSettings = {}): { methodId: string } | undefined {
-	const methodId = authenticateMethodFor(methods, apiKey !== undefined && !usesSignedInAccountOnly(settings));
+function authenticate(methods: AcpAuthMethod[]): { methodId: string } | undefined {
+	const methodId = authenticateMethodFor(methods);
 	return methodId ? { methodId } : undefined;
 }
 
@@ -250,8 +240,7 @@ export const googleAdapter: AgentAdapter = {
 	launch,
 	findCommandOverride: settings => stringSetting(settings, 'command').trim() || undefined,
 	auth: [
-		{ kind: 'oauth-browser', label: 'Google account', browserAuthPreference: 'oauth' },
-		{ kind: 'api-key', label: 'Gemini API key', envVar: 'GEMINI_API_KEY', keyPrefix: 'AIza' },
+		{ kind: 'oauth-browser', label: 'Google account' },
 	],
 	settings: [...REGISTRY.commonSettings, ...registry.settings],
 	modelPolicy: googleModelPolicy,

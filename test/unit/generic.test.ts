@@ -39,10 +39,10 @@ it('starts a registry-only agent and streams its reply', async () => {
 	const adapter = manifestToAdapter({
 		id: 'fixture', displayName: 'Fixture', settings: [],
 		install: { kind: 'existing-cli', command: process.execPath },
-		launch: { args: [script], env: { MOCK_ACP_MODE: 'key-auth' } },
-		auth: [{ kind: 'api-key', label: 'Fixture key', envVar: 'MOCK_API_KEY', agentMethodId: 'mock-login' }],
+		launch: { args: [script] },
+		auth: [],
 	});
-	const ctx = { entryPath: process.execPath, installDir: '', storageDir: temp, workspaceFolder: temp, settings: {}, apiKey: 'fixture-key' };
+	const ctx = { entryPath: process.execPath, installDir: '', storageDir: temp, workspaceFolder: temp, settings: {} };
 	const client = new AgentClient(adapter, ctx, { log: () => {}, storageDir: temp, clientVersion: '1' });
 	try {
 		const session = await client.createSession({ cwd: temp, mcpServers: [] });

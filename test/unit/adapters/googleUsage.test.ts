@@ -30,9 +30,9 @@ const summary = {
 
 const NOT_SIGNED_IN = new Error('The Antigravity CLI answered RetrieveUserQuotaSummary with HTTP 500: {"code":"internal","message":"internal: failed to get load code assist response: error getting token source: You are not logged into Antigravity."}');
 
-function context(settings: AgentSettings = {}, apiKey?: string): UsageContext {
+function context(settings: AgentSettings = {}): UsageContext {
 	return {
-		launch: { entryPath: 'C:\\agy\\agy.exe', installDir: '', storageDir: 'C:\\storage\\google', settings, apiKey, workspaceFolder: '' },
+		launch: { entryPath: 'C:\\agy\\agy.exe', installDir: '', storageDir: 'C:\\storage\\google', settings, workspaceFolder: '' },
 		askAgent: async () => { throw new Error('the quota is not read through the chat'); },
 	};
 }
@@ -104,23 +104,6 @@ describe('Google usage', () => {
 		expect(vi.mocked(env.call).mock.calls.length).toBeGreaterThan(1);
 		expect(vi.mocked(env.call).mock.calls.length).toBeLessThanOrEqual(40);
 		expect(stop).toHaveBeenCalledOnce();
-	});
-
-	it('does not start the language server when an API key is in use', async () => {
-		const { env } = environment(summary);
-
-		const reading = await quotaUsage(env).read(context({}, 'AIza-key'), signal);
-
-		expect(reading).toEqual({ windows: [], note: expect.stringContaining('API key') });
-		expect(env.startHub).not.toHaveBeenCalled();
-	});
-
-	it('reads the quota of the account when the saved key is set aside for it', async () => {
-		const { env } = environment(summary);
-
-		const reading = await quotaUsage(env).read(context({ authPreference: 'oauth' }, 'AIza-key'), signal);
-
-		expect(reading?.windows).toHaveLength(4);
 	});
 
 	it('surfaces other errors, and still stops the language server', async () => {

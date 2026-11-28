@@ -10,7 +10,6 @@ function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
 		install: 'installed',
 		removable: true,
 		signedIn: 'yes',
-		hasSavedKey: false,
 		enabled: true,
 		visible: true,
 		settings: [],
@@ -32,15 +31,14 @@ describe('the agents whose card changed what the picker may offer', () => {
 		expect(changedAgents(state, stateOf(card(), card({ id: 'two' })))).toEqual([]);
 	});
 
-	it('an install, an enable, a sign-in or a saved key each count', () => {
-		const before = stateOf(card(), card({ id: 'two' }), card({ id: 'three' }), card({ id: 'four' }));
+	it('an install, an enable or a sign-in each count', () => {
+		const before = stateOf(card(), card({ id: 'two' }), card({ id: 'three' }));
 
 		expect(changedAgents(before, stateOf(
 			card({ install: 'not-installed' }),
 			card({ id: 'two', enabled: false }),
 			card({ id: 'three', signedIn: 'no' }),
-			card({ id: 'four', hasSavedKey: true }),
-		))).toEqual(['one', 'two', 'three', 'four']);
+		))).toEqual(['one', 'two', 'three']);
 	});
 
 	it('an agent the state adds counts, and one that leaves does not', () => {

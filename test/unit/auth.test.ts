@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
-import { signIn, signInWithApiKey, signOut, terminalMethodsFrom, validateApiKey } from '../../src/core/auth';
-import type { SecretStore } from '../../src/engine/ports/state';
+import { signIn, terminalMethodsFrom, validateApiKey } from '../../src/core/auth';
 
 function makeAdapter(id: string, auth: AgentAdapter['auth']): AgentAdapter {
 	return { id, displayName: `Test ${id}`, auth } as unknown as AgentAdapter;
@@ -11,20 +10,9 @@ const LOGIN = ['--cli', 'auth', 'login'];
 
 const adapter = makeAdapter('a1', [
 	{ kind: 'oauth-browser', label: 'Subscription', terminalCommand: LOGIN },
-	{ kind: 'api-key', label: 'API key', envVar: 'KEY', keyPrefix: 'sk-test-' },
 ]);
 
 const ctx = { entryPath: '/x/entry.js' } as LaunchContext;
-
-/** The agents' credentials, in memory, as the server keeps them in the shared store. */
-function makeStore(): SecretStore {
-	const values = new Map<string, string>();
-	return {
-		get: (id: string) => Promise.resolve(values.get(id)),
-		set: (id: string, value: string) => { values.set(id, value); return Promise.resolve(); },
-		delete: (id: string) => { values.delete(id); return Promise.resolve(); },
-	};
-}
 
 describe('terminalMethodsFrom', () => {
 	it('keeps the login flows the agent advertises', () => {
@@ -60,22 +48,12 @@ describe('terminalMethodsFrom', () => {
 });
 
 describe('agent browser sign in', () => {
-	it('does not claim browser sign-in while a saved key takes precedence', async () => {
-		const browser = { kind: 'oauth-browser', label: 'Account', browserAuthPreference: 'oauth' } as const;
-		const startAgent = vi.fn();
-		const result = await signIn(makeAdapter('browser', [browser]), { kind: 'browser', method: browser }, {
-			store: makeStore(), ctx: { ...ctx, apiKey: 'saved', settings: { authPreference: 'auto' } }, runTerminal: vi.fn(), startAgent,
-		});
-		expect(result.ok).toBe(false);
-		expect(startAgent).not.toHaveBeenCalled();
-	});
-
 	it('starts the agent for a declared browser login without a terminal command', async () => {
 		const browser = { kind: 'oauth-browser', label: 'Google account' } as const;
 		const agent = makeAdapter('browser', [browser]);
 		const startAgent = vi.fn().mockResolvedValue(true);
 		const result = await signIn(agent, { kind: 'browser', method: browser }, {
-			store: makeStore(), ctx, runTerminal: vi.fn(), startAgent,
+			ctx, runTerminal: vi.fn(), startAgent,
 		});
 		expect(startAgent).toHaveBeenCalledOnce();
 		expect(result).toEqual({ ok: true });
@@ -99,48 +77,12 @@ describe('validateApiKey', () => {
 	});
 });
 
-describe('signIn with an API key', () => {
-	it('stores the trimmed key for that agent', async () => {
-		const store = makeStore();
-		const result = await signIn(adapter, { kind: 'api-key', key: '  sk-test-1 ' }, { store, ctx, runTerminal: vi.fn() });
-
-		expect(result).toEqual({ ok: true });
-		expect(await store.get('a1')).toBe('sk-test-1');
-	});
-
-	it('rejects an invalid key and stores nothing', async () => {
-		const store = makeStore();
-		const result = await signInWithApiKey('a1', 'a b', store);
-
-		expect(result.ok).toBe(false);
-		expect(await store.get('a1')).toBeUndefined();
-	});
-
-	it('does not collide between agents', async () => {
-		const store = makeStore();
-		await signInWithApiKey('a1', 'key-one', store);
-		await signInWithApiKey('a2', 'key-two', store);
-
-		expect(await store.get('a1')).toBe('key-one');
-		expect(await store.get('a2')).toBe('key-two');
-	});
-
-	it('refuses an agent without an API key method', async () => {
-		const store = makeStore();
-		const noKey = makeAdapter('a3', [{ kind: 'oauth-browser', label: 'Login', terminalCommand: LOGIN }]);
-		const result = await signIn(noKey, { kind: 'api-key', key: 'k' }, { store, ctx, runTerminal: vi.fn() });
-
-		expect(result.ok).toBe(false);
-		expect(await store.get('a3')).toBeUndefined();
-	});
-});
-
 describe('signIn with a terminal', () => {
 	it('runs the entry file with the login args and waits for the terminal to close', async () => {
 		const runTerminal = vi.fn().mockResolvedValue(undefined);
 		const method = { kind: 'oauth-browser' as const, label: 'Subscription', terminalCommand: [...LOGIN, '--x'] };
 
-		const result = await signIn(adapter, { kind: 'terminal', method }, { store: makeStore(), ctx, runTerminal });
+		const result = await signIn(adapter, { kind: 'terminal', method }, { ctx, runTerminal });
 
 		expect(result).toEqual({ ok: true });
 		expect(runTerminal).toHaveBeenCalledWith(expect.objectContaining({
@@ -154,7 +96,7 @@ describe('signIn with a terminal', () => {
 		const runTerminal = vi.fn();
 		const method = { kind: 'oauth-browser' as const, label: 'Evil', terminalCommand: ['--eval', 'x'] };
 
-		const result = await signIn(adapter, { kind: 'terminal', method }, { store: makeStore(), ctx, runTerminal });
+		const result = await signIn(adapter, { kind: 'terminal', method }, { ctx, runTerminal });
 
 		expect(result.ok).toBe(false);
 		expect(runTerminal).not.toHaveBeenCalled();
@@ -164,22 +106,9 @@ describe('signIn with a terminal', () => {
 		const runTerminal = vi.fn();
 		const method = { kind: 'agent-managed' as const, label: 'Managed' };
 
-		const result = await signIn(adapter, { kind: 'terminal', method }, { store: makeStore(), ctx, runTerminal });
+		const result = await signIn(adapter, { kind: 'terminal', method }, { ctx, runTerminal });
 
 		expect(result.ok).toBe(false);
 		expect(runTerminal).not.toHaveBeenCalled();
-	});
-});
-
-describe('signOut', () => {
-	it('removes only that agent\'s key', async () => {
-		const store = makeStore();
-		await store.set('a1', 'one');
-		await store.set('a2', 'two');
-
-		await signOut('a1', store);
-
-		expect(await store.get('a1')).toBeUndefined();
-		expect(await store.get('a2')).toBe('two');
 	});
 });

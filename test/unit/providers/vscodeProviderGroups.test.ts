@@ -78,7 +78,6 @@ vi.mock('../../../src/sidebar/relay', () => ({
 		dispose() { }
 	},
 }));
-vi.mock('../../../src/core/secretsMigration', () => ({ migrateSecretsOnce: () => Promise.resolve(true) }));
 vi.mock('../../../src/sidebar/host', () => ({ SidebarHost: class { } }));
 
 import { activate } from '../../../src/extension';

@@ -9,7 +9,7 @@ export interface AccountRecord {
 }
 
 /** The settings an account keeps for itself; every other key is read under the type id. */
-export const PER_ACCOUNT_SETTINGS: ReadonlySet<string> = new Set(['enabled', 'authPreference']);
+export const PER_ACCOUNT_SETTINGS: ReadonlySet<string> = new Set(['enabled']);
 
 /** The card switch that turns all extra accounts of a type on or off (default on). */
 export const ACCOUNTS_ENABLED_KEY = 'accountsEnabled';

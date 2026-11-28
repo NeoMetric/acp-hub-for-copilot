@@ -19,13 +19,12 @@ afterEach(() => {
 	fs.rmSync(temp, { recursive: true, force: true });
 });
 
-function launchContext(settings: AgentSettings = {}, apiKey?: string): LaunchContext {
+function launchContext(settings: AgentSettings = {}): LaunchContext {
 	return {
 		entryPath: path.join(temp, 'v1.5.3', 'agy.exe'),
 		installDir: path.join(temp, 'v1.5.3'),
 		storageDir: path.join(temp, 'storage é'),
 		settings,
-		apiKey,
 		workspaceFolder: temp,
 	};
 }
@@ -60,8 +59,7 @@ describe('googleAdapter', () => {
 
 	it('lists its sign-in methods', () => {
 		expect(googleAdapter.auth).toEqual([
-			{ kind: 'oauth-browser', label: 'Google account', browserAuthPreference: 'oauth' },
-			{ kind: 'api-key', label: 'Gemini API key', envVar: 'GEMINI_API_KEY', keyPrefix: 'AIza' },
+			{ kind: 'oauth-browser', label: 'Google account' },
 		]);
 	});
 
@@ -97,13 +95,13 @@ describe('google launch', () => {
 	const ownAgent = { useAgentBuiltInTools: true };
 
 	it('runs the downloaded CLI as an ACP server on its own conversations, without a shell, in a path with spaces and é', () => {
-		const ctx = launchContext(ownAgent, 'AIza-key');
+		const ctx = launchContext(ownAgent);
 		const spec = googleLaunchSpec(ctx, {}, 'win32', path.join(temp, 'home'));
 
 		expect(spec.command).toBe(ctx.entryPath);
 		expect(spec.args).toEqual(['acp', '--app-data-dir=antigravity-copilot']);
 		expect(spec.shell).toBeUndefined();
-		expect(spec.env).toEqual({ GEMINI_API_KEY: 'AIza-key' });
+		expect(spec.env).toEqual({});
 	});
 
 	it('passes the launch of the real adapter through', () => {
@@ -111,12 +109,6 @@ describe('google launch', () => {
 
 		expect(spec.command).toBe(launchContext().entryPath);
 		expect(spec.args).toEqual(['acp', '--app-data-dir=antigravity-copilot']);
-		expect(spec.env.GEMINI_API_KEY).toBeUndefined();
-	});
-
-	it('leaves the saved key out when only the signed-in account is wanted', () => {
-		const spec = googleLaunchSpec(launchContext({ authPreference: 'oauth', ...ownAgent }, 'AIza-key'), {}, 'win32', path.join(temp, 'home'));
-
 		expect(spec.env.GEMINI_API_KEY).toBeUndefined();
 	});
 
@@ -280,11 +272,8 @@ describe('assertShellSafe', () => {
 });
 
 describe('google hooks', () => {
-	it('removes API key variables of the shell when only the account is wanted', () => {
-		const env = { GEMINI_API_KEY: 'a', GOOGLE_API_KEY: 'b', PATH: 'x' };
-
-		expect(googleAdapter.mergeConfig?.({ authPreference: 'oauth' }, env)).toEqual({ PATH: 'x' });
-		expect(googleAdapter.mergeConfig?.({ authPreference: 'auto' }, env)).toEqual(env);
+	it('never passes an API key variable of the shell to the agent', () => {
+		expect(googleAdapter.mergeConfig?.({}, { GEMINI_API_KEY: 'a', GOOGLE_API_KEY: 'b', PATH: 'x' })).toEqual({ PATH: 'x' });
 	});
 
 	it('turns the built-in tools off unless the setting asks for them', () => {
@@ -336,14 +325,13 @@ describe('google hooks', () => {
 		expect(googleAdapter.mapError?.(new RpcError('Internal error', -32603))).toBeUndefined();
 	});
 
-	it('picks the API key method only when a key is saved', () => {
-		const methods = [{ id: 'oauth-personal' }, { id: 'gemini-api-key' }];
+	it('authenticates with the account, never with the API key method', () => {
+		const methods = [{ id: 'gemini-api-key' }, { id: 'oauth-personal' }];
 
-		expect(authenticateMethodFor(methods, true)).toBe('gemini-api-key');
-		expect(authenticateMethodFor(methods, false)).toBe('oauth-personal');
-		expect(authenticateMethodFor([], false)).toBeUndefined();
-		expect(googleAdapter.authenticate?.(methods, 'AIza')).toEqual({ methodId: 'gemini-api-key' });
-		expect(googleAdapter.authenticate?.(methods, 'AIza', { authPreference: 'oauth' })).toEqual({ methodId: 'oauth-personal' });
-		expect(googleAdapter.authenticate?.([], undefined)).toBeUndefined();
+		expect(authenticateMethodFor(methods)).toBe('oauth-personal');
+		expect(authenticateMethodFor([{ id: 'gemini-api-key' }])).toBeUndefined();
+		expect(authenticateMethodFor([])).toBeUndefined();
+		expect(googleAdapter.authenticate?.(methods)).toEqual({ methodId: 'oauth-personal' });
+		expect(googleAdapter.authenticate?.([])).toBeUndefined();
 	});
 });

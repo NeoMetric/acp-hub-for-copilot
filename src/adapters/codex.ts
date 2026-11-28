@@ -1,7 +1,6 @@
-import type { AcpAuthMethod } from '../core/protocol';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { AgentAdapter, AgentSettings, AuthenticateRequest, LaunchContext, LaunchSpec, SessionParamsInput } from '../core/adapter';
+import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../core/adapter';
 import { nativeSessionPolicy } from '../core/nativeSessionPolicy';
 import { REGISTRY, registryAgent } from '../core/registry';
 import type { SessionPolicy } from '../core/sessionPolicy';
@@ -10,7 +9,7 @@ import { vendorOf } from '../core/vendors';
 import { ensureCodexHome } from './codexHome';
 import { codexModelPolicy } from './codexModels';
 import { codexUsage } from './codexUsage';
-import { booleanSetting, stringSetting } from './settingValues';
+import { booleanSetting } from './settingValues';
 
 const ID = 'codex';
 const ADAPTER_VERSION = '2.3.0';
@@ -82,9 +81,8 @@ const EXEC_YIELD_TIME_MS = 30 * 60_000;
  */
 const RAISED_CONTEXT_WINDOW = 10_000_000;
 
-function usesChatGptOnly(settings: AgentSettings): boolean {
-	return stringSetting(settings, 'authPreference', 'auto') === 'chatgpt';
-}
+/** The agent signs in with the ChatGPT account only, so key variables of the shell never reach it. */
+const KEY_VARIABLES = ['CODEX_API_KEY', 'OPENAI_API_KEY'];
 
 function launch(ctx: LaunchContext): LaunchSpec {
 	const env: Record<string, string> = {
@@ -94,9 +92,6 @@ function launch(ctx: LaunchContext): LaunchSpec {
 		// otherwise leaves out a server the config names, which would leave the bridge unreachable.
 		DISABLE_MCP_CONFIG_FILTERING: 'true',
 	};
-	if (ctx.apiKey && !usesChatGptOnly(ctx.settings)) {
-		env.CODEX_API_KEY = ctx.apiKey;
-	}
 	return { command: process.execPath, args: [ctx.entryPath], env };
 }
 
@@ -157,8 +152,7 @@ export function mergeCodexConfig(existing: string | undefined, maxContextWindow:
 
 /**
  * Keeps the Claude and Anthropic variables a sibling agent may have left in the
- * environment away from Codex, and withholds the OpenAI keys of the shell: only
- * the saved key (set by `launch`) is a credential of this extension.
+ * environment away from Codex, and withholds the OpenAI keys of the shell.
  */
 function mergeConfig(settings: AgentSettings, env: Record<string, string>): Record<string, string> {
 	const merged = { ...env };
@@ -171,9 +165,8 @@ function mergeConfig(settings: AgentSettings, env: Record<string, string>): Reco
 		}
 	}
 
-	delete merged.OPENAI_API_KEY;
-	if (usesChatGptOnly(settings)) {
-		delete merged.CODEX_API_KEY;
+	for (const name of KEY_VARIABLES) {
+		delete merged[name];
 	}
 
 	const baseInstructionsFile = booleanSetting(settings, 'replaceSystemPrompt') ? writeBaseInstructions(merged.CODEX_HOME) : undefined;
@@ -192,17 +185,6 @@ function writeBaseInstructions(codexHome: string | undefined): string | undefine
 	const file = path.join(codexHome, 'base-instructions.md');
 	fs.writeFileSync(file, AGENT_BASE_IDENTITY);
 	return file;
-}
-
-/**
- * The key in the child's environment is not a credential the adapter reads on
- * its own, so the API-key method has to be selected as well, before any session work.
- */
-function authenticate(_methods: AcpAuthMethod[], apiKey: string | undefined, settings: AgentSettings = {}): AuthenticateRequest | undefined {
-	if (!apiKey || usesChatGptOnly(settings)) {
-		return undefined;
-	}
-	return { methodId: 'api-key', _meta: { 'api-key': { apiKey } } };
 }
 
 /** Only `session/new` may carry a system prompt: `session/resume` and `session/fork` answer `-32602` for a session with no persisted rollout yet. */
@@ -229,10 +211,9 @@ export const codexAdapter: AgentAdapter = {
 	launch,
 	auth: [
 		// The agent runs this sign-in itself (`authenticate` with its `chat-gpt` method).
-		{ kind: 'oauth-browser', label: 'ChatGPT account', agentMethodId: 'chat-gpt', browserAuthPreference: 'chatgpt' },
+		{ kind: 'oauth-browser', label: 'ChatGPT account', agentMethodId: 'chat-gpt' },
 		// The agent hands the sign-in page and a one-time code to the client, so it works in any browser profile.
-		{ kind: 'oauth-browser', label: 'ChatGPT account (code, any browser)', agentMethodId: 'chat-gpt-device-code', browserAuthPreference: 'chatgpt' },
-		{ kind: 'api-key', label: 'OpenAI API key', envVar: 'CODEX_API_KEY', keyPrefix: 'sk-' },
+		{ kind: 'oauth-browser', label: 'ChatGPT account (code, any browser)', agentMethodId: 'chat-gpt-device-code' },
 	],
 	clientCapabilities: { elicitation: { url: {} } },
 	settings: [...REGISTRY.commonSettings, ...registry.settings],
@@ -241,10 +222,9 @@ export const codexAdapter: AgentAdapter = {
 	sessionPolicy,
 	mergeConfig,
 	// Its storageDir already gives each account its own codex-home, so no extra variable is needed.
-	accounts: { environment: () => ({}), inheritedCredentials: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
+	accounts: { environment: () => ({}), inheritedCredentials: KEY_VARIABLES },
 	sessionParams,
 	// The config of its home names the bridge, and Codex refuses a session whose config names a server with no transport.
 	declaresBridgeOnModelLookup: true,
 	defaultSessionMode: SESSION_MODE,
-	authenticate,
 };

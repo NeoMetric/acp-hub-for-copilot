@@ -26,7 +26,7 @@ It reuses plans the user already pays for, through the agents' own Agent Client 
 
 ## Capabilities and Constraints
 
-- Agents: install, update, uninstall, enable, sign in (browser code flow), API key entry, multiple accounts per agent, per-agent settings, plan-limit meters with reset times.
+- Agents: install, update, uninstall, enable, sign in with the plan's account only (browser code flow), multiple accounts per agent, per-agent settings, plan-limit meters with reset times.
 - API Key providers: one card per type, a label-free first key, named extra accounts, per-account keys and usage, shared connection settings, enable, replace key and refresh models. Existing labelled provider IDs stay unchanged.
 - Models: rename provider and model display names, refresh lists.
 - Usage history with range and per-agent / per-workspace filters, retention setting.

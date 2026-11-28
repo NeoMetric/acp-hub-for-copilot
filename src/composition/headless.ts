@@ -205,7 +205,6 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			...installed,
 			storageDir: path.join(agentsDir, adapter.id),
 			settings,
-			apiKey: await host.secrets.get(adapter.id),
 			workspaceFolder: workspaceFolder(),
 		};
 	};
@@ -307,7 +306,6 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				const browser = adapter.auth.find(method => method.kind === 'oauth-browser' && !method.terminalCommand);
 				if (browser) {
 					return signIn(adapter, { kind: 'browser', method: browser }, {
-						store: host.secrets,
 						ctx: launch,
 						runTerminal: async () => { },
 						startAgent: methodId => service.startForSignIn(methodId),
@@ -356,7 +354,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 					}
 					return { ok: false, message: `This server could not run the sign-in itself. Run this in ${where}, then choose Refresh usage: ${command}` };
 				}
-				return { ok: false, message: `${adapter.displayName} signs in with an API key; save one on this page.` };
+				return { ok: false, message: `${adapter.displayName} has no sign-in this server can run.` };
 			},
 			launchOf: adapter => resolveLaunch(adapter),
 			confirmUninstall: async () => true,
@@ -380,6 +378,16 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			accountRemoved: accountId => removeAccountAdapter(accountId),
 		},
 	});
+
+	// Agents sign in with their account only; a key an earlier version saved for one is dropped.
+	void (async () => {
+		for (const adapter of [...adapters]) {
+			if (await host.secrets.get(adapter.id) !== undefined) {
+				await host.secrets.delete(adapter.id);
+				log(`Removed the API key saved for ${adapter.displayName}; agents now sign in with their account only.`);
+			}
+		}
+	})().catch(error => log(`Could not remove the saved agent API keys: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
 
 	return {
 		host,

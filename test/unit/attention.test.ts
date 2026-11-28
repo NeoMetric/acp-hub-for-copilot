@@ -14,7 +14,6 @@ function agent(id: string, over: Partial<AgentCardState> = {}): AgentCardState {
 		install: 'installed',
 		removable: true,
 		signedIn: 'yes',
-		hasSavedKey: false,
 		enabled: true,
 		visible: true,
 		settings: [],

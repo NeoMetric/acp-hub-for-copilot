@@ -8,7 +8,6 @@ import * as path from 'node:path';
 import { ACCOUNTS_ENABLED_KEY, PER_ACCOUNT_SETTINGS, accountAdapter, accountId, accountsKey, accountsSupported, readAccounts, typeIdOf, validateAccountName, type AccountRecord } from '../../core/accounts';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../../core/adapter';
 import { ModelNames } from '../models/modelNames';
-import { signInWithApiKey, signOut as clearCredentials } from '../../core/auth';
 import { getInstallState, installAgent, uninstallAgent, type InstallEnvironment, type InstallState } from '../../core/installers';
 import type { ProviderRecord } from '../../core/providerRecords';
 import { readAgentSettings, settingKey } from '../../core/settings';
@@ -76,13 +75,9 @@ export interface ControlSurface {
 	/** Resolves to false when the user declines to uninstall. */
 	uninstall(agentId: string): Promise<boolean>;
 	isSignedIn(agentId: string): Promise<boolean | undefined>;
-	hasSavedKey(agentId: string): Promise<boolean>;
 	signIn(agentId: string): Promise<SignInOutcome>;
 	/** Passes the code the user pasted to the sign-in that waits for one; false when none does. */
 	submitSignInCode(agentId: string, code: string): boolean;
-	/** Saves an API key for the agent and restarts it, so the key is the one it runs with. */
-	saveApiKey(agentId: string, key: string): Promise<SignInOutcome>;
-	signOut(agentId: string): Promise<void>;
 	readSettings(agentId: string): AgentSettings;
 	writeSetting(agentId: string, key: string, value: SettingValue): Promise<void>;
 	/** Reads a setting under `acpHub.` that applies to every agent, such as `resume.transcriptDetail`. */
@@ -203,12 +198,7 @@ export class ControlService implements ControlSurface {
 	}
 
 	async isSignedIn(agentId: string): Promise<boolean | undefined> {
-		if (await this.options.secrets.get(agentId)) { return true; }
 		return this.options.state.get<boolean>(`signedIn.${agentId}`);
-	}
-
-	async hasSavedKey(agentId: string): Promise<boolean> {
-		return Boolean(await this.options.secrets.get(agentId));
 	}
 
 	async signIn(agentId: string): Promise<SignInOutcome> {
@@ -224,21 +214,6 @@ export class ControlService implements ControlSurface {
 		return this.options.host.submitSignInCode?.(agentId, code) ?? false;
 	}
 
-	async saveApiKey(agentId: string, key: string): Promise<SignInOutcome> {
-		const adapter = this.adapter(agentId);
-		if (!adapter.auth.some(method => method.kind === 'api-key')) {
-			return { ok: false, message: `${adapter.displayName} does not sign in with an API key.` };
-		}
-		const outcome = await signInWithApiKey(agentId, key, this.options.secrets);
-		if (outcome.ok) {
-			await this.options.state.update(`signedIn.${agentId}`, true);
-			await this.options.host.restartAgent?.(agentId);
-			this.options.host.refreshAgent?.(agentId);
-			void this.refreshUsage(agentId);
-		}
-		return outcome;
-	}
-
 	/** Passes on the page an agent asks the user to open to sign in. */
 	reportSignInUrl(agentId: string, prompt: SignInUrlPrompt | undefined): void {
 		for (const listener of [...this.signInUrlListeners]) {
@@ -249,12 +224,6 @@ export class ControlService implements ControlSurface {
 	onSignInUrl(listener: (agentId: string, prompt: SignInUrlPrompt | undefined) => void): { dispose(): void } {
 		this.signInUrlListeners.add(listener);
 		return { dispose: () => { this.signInUrlListeners.delete(listener); } };
-	}
-
-	async signOut(agentId: string): Promise<void> {
-		await clearCredentials(agentId, this.options.secrets);
-		await this.options.host.restartAgent?.(agentId);
-		this.options.host.refreshAgent?.(agentId);
 	}
 
 	readSettings(agentId: string): AgentSettings {

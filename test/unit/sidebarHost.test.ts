@@ -17,7 +17,6 @@ function stateOf(card: Partial<AgentCardState> = {}): ControlState {
 			install: 'installed',
 			removable: true,
 			signedIn: 'yes',
-			hasSavedKey: false,
 			enabled: true,
 			visible: true,
 			settings: [],

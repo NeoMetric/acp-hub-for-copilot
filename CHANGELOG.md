@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Agents sign in with their account only.** The agents' API key option is gone: there is no **Use API key** on the cards and no **Auth preference** setting, and a key an earlier version saved for an agent is deleted at startup. Key variables of the environment (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`) never reach an agent. To pay per token with a key, add an API Key provider.
 - Control page: distinguish **ACP agents** (local processes) from **API Key providers**. Each API type has one card with separate accounts; its first key needs no label and uses a bare model prefix, while extra accounts use hyphenated IDs. Existing provider IDs stay unchanged. Connection settings move into the card's Settings, and **Settings for all ACP agents** opens above the ACP cards.
 
 - Full chat restoration is now the default when no preference is saved and forwards all available message text, tool arguments and results without character limits. Both restoration limit fields are disabled in full mode; an explicitly saved compact preference and its existing size limit are preserved. The receiving agent's context window still applies.

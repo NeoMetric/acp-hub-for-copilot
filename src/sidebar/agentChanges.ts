@@ -13,7 +13,7 @@ function typeSwitchOn(state: ControlState, agent: AgentCardState): boolean {
 
 /** What a card says about whether its agent's models may be offered, in one comparable string. */
 function factsOf(state: ControlState, agent: AgentCardState): string {
-	return [agent.install, agent.enabled, agent.signedIn, agent.hasSavedKey, typeSwitchOn(state, agent)].join('|');
+	return [agent.install, agent.enabled, agent.signedIn, typeSwitchOn(state, agent)].join('|');
 }
 
 /** A key-based provider is offered when it is on and has a key. */

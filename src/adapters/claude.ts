@@ -25,17 +25,16 @@ function launch(ctx: LaunchContext): LaunchSpec {
 		CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
 		CLAUDE_AGENT_LOGS: path.join(ctx.storageDir, 'logs'),
 	};
-	// A saved key wins over one in the environment and over a signed-in account.
-	if (ctx.apiKey && stringSetting(ctx.settings, 'authPreference', 'auto') !== 'oauth') {
-		env.ANTHROPIC_API_KEY = ctx.apiKey;
-	}
 	return { command: process.execPath, args: [ctx.entryPath], env };
 }
 
+/** The agent signs in with the account only, so key variables of the shell never reach it. */
+const KEY_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+
 function mergeConfig(settings: AgentSettings, env: Record<string, string>): Record<string, string> {
 	const merged = { ...env };
-	if (stringSetting(settings, 'authPreference', 'auto') === 'oauth') {
-		delete merged.ANTHROPIC_API_KEY;
+	for (const name of KEY_VARIABLES) {
+		delete merged[name];
 	}
 	// The agent gives up on a tool call after 60 seconds by default, but a call waits for
 	// Copilot to run the tool, which can take as long as the user needs to answer a
@@ -177,7 +176,6 @@ export const claudeAdapter: AgentAdapter = {
 		// Only the start of the command is declared: the agent advertises the rest
 		// (`--claudeai`, `--console`) and `terminalMethodsFrom` accepts what begins like this.
 		{ kind: 'oauth-browser', label: 'Claude account (browser)', terminalCommand: ['--cli', 'auth', 'login'] },
-		{ kind: 'api-key', label: 'Anthropic API key', envVar: 'ANTHROPIC_API_KEY', keyPrefix: 'sk-ant-' },
 	],
 	settings: [...REGISTRY.commonSettings, ...registry.settings],
 	modelPolicy: claudeModelPolicy,
@@ -189,7 +187,7 @@ export const claudeAdapter: AgentAdapter = {
 	backgroundLoginEnv: { BROWSER: 'true' },
 	accounts: {
 		environment: dir => ({ CLAUDE_CONFIG_DIR: path.join(dir, 'claude-config') }),
-		inheritedCredentials: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
+		inheritedCredentials: KEY_VARIABLES,
 	},
 	disableBuiltInTools: () => true,
 	mergeConfig,
