@@ -825,7 +825,7 @@ async function complete(context: ServerContext, request: http.IncomingMessage, r
 	// A disabled agent is refused before its install is probed, so the user is told to enable it
 	// rather than to install what they already have.
 	if (!service.enabled) {
-		sendError(response, 404, `The agent of model "${model}" is disabled; enable it from the ACP Hub sidebar to use it.`, 'invalid_request_error', 'model_not_found');
+		sendError(response, 404, `The agent of model "${model}" is turned off or has no account; turn it on or add an account on the control page to use it.`, 'invalid_request_error', 'model_not_found');
 		return;
 	}
 	if (!await isInstalled(service, composition)) {

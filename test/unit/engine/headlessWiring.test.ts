@@ -34,9 +34,10 @@ function mockAdapter(mode = 'normal', usage?: AgentAdapter['usage']): AgentAdapt
 
 const cleanups: Array<() => Promise<void>> = [];
 
-/** The gateway as the server builds it, over the mock agent and a store of its own. */
+/** The gateway as the server builds it, over the mock agent, whose account was added, and a store of its own. */
 function gateway(mode = 'normal', usage?: AgentAdapter['usage']): HeadlessGateways {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-wiring-'));
+	fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { accounts: { mock: [{ id: 'mock', name: 'Default' }] } } }));
 	const composition = createHeadlessComposition({
 		root,
 		log: () => undefined,

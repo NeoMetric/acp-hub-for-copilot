@@ -25,7 +25,7 @@ import { ServerLink } from './hosts/vscode/serverLink';
 import { providerBodyOf } from './hosts/vscode/requestMapping';
 import { ServerProvider, type ServerProviderDeps } from './hosts/vscode/serverProvider';
 import { warmAgents } from './hosts/vscode/warmAgents';
-import { accountVendor, readAccounts } from './core/accounts';
+import { accountVendor, extraAccounts, readAccounts } from './core/accounts';
 import { changedAgents, offeredIn, providerOffered } from './sidebar/agentChanges';
 import { SidebarHost } from './sidebar/host';
 import { SidebarRelay } from './sidebar/relay';
@@ -174,7 +174,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	};
 	if (process.platform === 'win32') {
 		for (const agent of REGISTRY.agents) {
-			for (const record of readAccounts(config, agent.id, message => log(message, 'warn'))) {
+			for (const record of extraAccounts(readAccounts(config, agent.id, message => log(message, 'warn')), agent.id)) {
 				registerAccount(record.id, accountVendor(vendorOf(agent.id), record.name), `${agent.displayName} · ${record.name}`);
 			}
 		}

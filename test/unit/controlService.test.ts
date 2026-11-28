@@ -301,39 +301,114 @@ describe('ControlService', () => {
 describe('ControlService accounts', () => {
 	const support = { environment: (dir: string) => ({ HOME_DIR: dir }), inheritedCredentials: ['KEY'] };
 
-	function withAccount(platform: NodeJS.Platform = 'win32', stored: unknown[] = []) {
-		const base = adapter('base', { accounts: support });
+	function withAccount(platform: NodeJS.Platform = 'win32', stored: unknown[] = [], extra: Partial<AgentAdapter> = {}, hostOverrides: Partial<ControlHost> = {}) {
+		const base = adapter('base', {
+			accounts: support,
+			install: { kind: 'download', version: '1', find: async () => 'C:/agents/base/agent.exe', install: async () => '' },
+			...extra,
+		});
 		const adapters = [base];
 		const calls: string[] = [];
 		const host = hostCallbacks({
-			accountAdded: vi.fn(),
+			accountAdded: vi.fn((added: AgentAdapter) => { adapters.push(added); }),
 			closeSessions: vi.fn(async (id: string) => { calls.push(`close ${id}`); }),
 			accountRemoved: vi.fn(async (id: string) => { calls.push(`removed ${id}`); }),
+			cancelSignIn: vi.fn(async () => { }),
+			...hostOverrides,
 		});
 		const made = setup({ adapters, host, platform });
+		// The config reads what the service writes, as the hosts' configs do.
+		made.options.writeConfig = async (key, value) => { made.written.push({ key, value }); made.config.values.set(key, value); };
 		if (stored.length > 0) { made.config.values.set('accounts.base', stored); }
 		return { ...made, base, calls };
 	}
 
-	it('adds an account record and tells the host', async () => {
-		const { service, written, host } = withAccount();
+	const PERSONAL = { id: 'base', name: 'Personal' };
+
+	it('adds the first account under the type id once it signed in, and the next one as an extra account', async () => {
+		const { service, written, host, state } = withAccount();
+		await service.addAccount('base', 'Personal');
+		expect(host.signIn).toHaveBeenCalledWith('base');
+		expect(host.accountAdded).not.toHaveBeenCalled();
+		expect(written).toContainEqual({ key: 'accounts.base', value: [PERSONAL] });
+		expect(service.isAdded('base')).toBe(true);
+
 		await service.addAccount('base', 'Work');
-		expect(written).toContainEqual({ key: 'accounts.base', value: [{ id: 'base-work', name: 'Work' }] });
 		expect(host.accountAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'base-work', accountName: 'Work' }));
+		expect(host.signIn).toHaveBeenCalledWith('base-work');
+		expect(written).toContainEqual({ key: 'accounts.base', value: [PERSONAL, { id: 'base-work', name: 'Work' }] });
 		expect(host.refreshAgent).toHaveBeenCalledWith('base-work');
+		expect(state.get('signedIn.base-work')).toBe(true);
+		expect(service.addProgress('base')).toBeUndefined();
 	});
 
-	it('refuses an account for an agent that has none, or off Windows', async () => {
+	it('adds nothing when the sign-in is not finished, removes the extra account, and keeps why for the page', async () => {
+		const { service, written, host } = withAccount('win32', [PERSONAL], {}, { signIn: vi.fn(async () => ({ ok: false, message: 'The browser was closed.' })) });
+		await expect(service.addAccount('base', 'Work')).rejects.toThrow('The browser was closed.');
+		expect(written.filter(entry => entry.key === 'accounts.base')).toEqual([]);
+		expect(host.accountRemoved).toHaveBeenCalledWith('base-work');
+		expect(service.addProgress('base')).toMatchObject({ name: 'Work', step: 'failed', message: 'The browser was closed.' });
+		await service.cancelAddAccount('base');
+		expect(service.addProgress('base')).toBeUndefined();
+	});
+
+	it('adds nothing when the usage of the signed-in account cannot be read', async () => {
+		const read = vi.fn(async () => { throw new Error('no answer'); });
+		const { service, written } = withAccount('win32', [], { usage: { read } });
+		await expect(service.addAccount('base', 'Personal')).rejects.toThrow(/usage could not be read/);
+		expect(written.filter(entry => entry.key === 'accounts.base')).toEqual([]);
+		expect(service.isAdded('base')).toBe(false);
+	});
+
+	it('takes the agent\'s own sign-in as the first account without asking again when its usage proves it', async () => {
+		const read = vi.fn(async () => ({ windows: [{ label: '5h', usedPercent: 4 }] }));
+		const { service, written, host } = withAccount('win32', [], { usage: { read } });
+		await service.addAccount('base', 'Personal');
+		expect(host.signIn).not.toHaveBeenCalled();
+		expect(written).toContainEqual({ key: 'accounts.base', value: [PERSONAL] });
+	});
+
+	it('stops a sign-in that waits when the add is cancelled, and stores nothing', async () => {
+		let finish!: (outcome: { ok: boolean }) => void;
+		const signIn = vi.fn(() => new Promise<{ ok: boolean }>(resolve => { finish = resolve; }));
+		const { service, written, host } = withAccount('win32', [PERSONAL], {}, { signIn });
+		const adding = service.addAccount('base', 'Work');
+		await vi.waitFor(() => expect(signIn).toHaveBeenCalled());
+		expect(service.addProgress('base')).toMatchObject({ step: 'signIn', accountId: 'base-work' });
+
+		await service.cancelAddAccount('base');
+		expect(host.cancelSignIn).toHaveBeenCalledWith('base-work');
+		finish({ ok: true });
+		await adding;
+
+		expect(written.filter(entry => entry.key === 'accounts.base')).toEqual([]);
+		expect(service.addProgress('base')).toBeUndefined();
+		expect(host.accountRemoved).toHaveBeenCalledWith('base-work');
+	});
+
+	it('refuses an extra account for an agent that has none, or off Windows, but not a first one', async () => {
 		const plain = setup({ platform: 'win32' });
-		await expect(plain.service.addAccount('b', 'Work')).rejects.toThrow();
-		const mac = withAccount('darwin');
-		await expect(mac.service.addAccount('base', 'Work')).rejects.toThrow();
-		expect(mac.service.supportsAccounts('base')).toBe(false);
+		await expect(plain.service.addAccount('b', 'Work')).rejects.toThrow('Install');
+		const mac = withAccount('darwin', [PERSONAL]);
+		await expect(mac.service.addAccount('base', 'Work')).rejects.toThrow('more than one account');
+		expect(mac.service.canAddAccount('base')).toBe(false);
+		expect(withAccount('darwin').service.canAddAccount('base')).toBe(true);
 	});
 
-	it('refuses a name that collides with an adapter id', async () => {
-		const { service } = withAccount();
-		await expect(service.addAccount('base', 'Default')).rejects.toThrow();
+	it('refuses a name an account of the type already has', async () => {
+		const { service } = withAccount('win32', [PERSONAL]);
+		await expect(service.addAccount('base', 'personal')).rejects.toThrow('already exists');
+	});
+
+	it('removes the first account without deleting the agent\'s own sign-in', async () => {
+		const { service, written, host, state } = withAccount('win32', [PERSONAL]);
+		await state.update('signedIn.base', true);
+		await service.removeAccount('base');
+		expect(host.accountRemoved).not.toHaveBeenCalled();
+		expect(host.restartAgent).toHaveBeenCalledWith('base');
+		expect(state.get('signedIn.base')).toBeUndefined();
+		expect(written).toContainEqual({ key: 'accounts.base', value: [] });
+		expect(service.isAdded('base')).toBe(false);
 	});
 
 	it('removeAccount closes sessions before deleting the folder', async () => {
@@ -368,7 +443,7 @@ describe('ControlService accounts', () => {
 		}
 	});
 
-	it('refuses to remove the default account', async () => {
+	it('refuses to remove an account that was never added', async () => {
 		const { service } = withAccount();
 		await expect(service.removeAccount('base')).rejects.toThrow();
 	});
@@ -401,7 +476,7 @@ describe('ControlService accounts', () => {
 	});
 
 	it('refuses a name whose id an adapter already has', async () => {
-		const { service, options } = withAccount();
+		const { service, options } = withAccount('win32', [PERSONAL]);
 		(options.adapters as AgentAdapter[]).push(adapter('base-work'));
 		await expect(service.addAccount('base', 'Work')).rejects.toThrow('already exists');
 	});

@@ -2,7 +2,11 @@ import type { AgentAdapter, LaunchContext, LaunchSpec } from './adapter';
 import type { ConfigReader } from './settings';
 import { settingKey } from './settings';
 
-/** One extra account of an agent type, as `config.json` stores it. */
+/**
+ * One account of an agent type, as `config.json` stores it. The record whose id is the
+ * type id is the primary account: it runs on the agent's own sign-in, and its models keep
+ * the short ids. Any other record is an extra account with a folder of its own.
+ */
 export interface AccountRecord {
 	id: string;
 	name: string;
@@ -45,9 +49,6 @@ export function validateAccountName(name: string, existing: readonly AccountReco
 	}
 	if (!/^[A-Za-z0-9 -]+$/.test(trimmed) || !/[A-Za-z0-9]/.test(trimmed)) {
 		return 'The name may use letters, digits, spaces and hyphens only.';
-	}
-	if (trimmed.toLowerCase() === 'default') {
-		return 'The name "Default" is the account that exists already.';
 	}
 	const lower = trimmed.toLowerCase();
 	if (existing.some(record => record.name.trim().toLowerCase() === lower) || takenIds.has(accountId(typeId, trimmed))) {
@@ -93,7 +94,7 @@ export function readAccounts(config: ConfigReader, typeId: string, warn: (messag
 		const record = entry as Partial<AccountRecord> | null;
 		if (typeof record !== 'object' || record === null || typeof record.id !== 'string' || typeof record.name !== 'string') {
 			warn(`An entry of acpHub.${accountsKey(typeId)} is not an account and was ignored.`);
-		} else if (!record.id.startsWith(`${typeId}-`) || !ID_SHAPE.test(record.id)) {
+		} else if ((record.id !== typeId && !record.id.startsWith(`${typeId}-`)) || !ID_SHAPE.test(record.id)) {
 			warn(`The account "${record.id}" does not have a valid id and was ignored.`);
 		} else if (seen.has(record.id)) {
 			warn(`The account "${record.id}" is listed twice; the later entry was ignored.`);
@@ -105,10 +106,62 @@ export function readAccounts(config: ConfigReader, typeId: string, warn: (messag
 	return records;
 }
 
-/** Whether the agent is on: its own switch and, for an account, its type's account switch must not be `false`. */
+/** The extra accounts of a type: every record but the primary one. */
+export function extraAccounts(records: readonly AccountRecord[], typeId: string): AccountRecord[] {
+	return records.filter(record => record.id !== typeId);
+}
+
+/** Whether the adapter's account was added: only then is there a record of it. */
+export function isAdded(adapter: AgentAdapter, config: ConfigReader): boolean {
+	return readAccounts(config, typeIdOf(adapter)).some(record => record.id === adapter.id);
+}
+
+/**
+ * Whether the agent serves: its account was added, its own switch is not `false`, and
+ * neither is its type's account switch. An account being added has no record yet, so it
+ * can sign in and read its usage without serving.
+ */
 export function isServing(adapter: AgentAdapter, config: ConfigReader): boolean {
-	if (config.get<boolean>(settingKey(adapter.id, 'enabled')) === false) {
+	if (!isAdded(adapter, config) || config.get<boolean>(settingKey(adapter.id, 'enabled')) === false) {
 		return false;
 	}
 	return config.get<boolean>(settingKey(typeIdOf(adapter), ACCOUNTS_ENABLED_KEY)) !== false;
+}
+
+/** The state key that records the one pass of {@link migratePrimaryAccounts}. */
+export const PRIMARY_ACCOUNTS_MIGRATED = 'accounts.primaryMigrated';
+
+/** The name an agent's own sign-in gets when it becomes an account on upgrade. */
+export const MIGRATED_ACCOUNT_NAME = 'Default';
+
+/**
+ * Before accounts were explicit, every installed agent served on its own sign-in. Once, a
+ * type whose sign-in the store remembers as working gets a primary record, so an upgrade
+ * keeps the agents that worked. A type nobody signed in to is left for Add account. The writes
+ * start before this returns, so a store that applies them in memory first sees them at once.
+ */
+export function migratePrimaryAccounts(options: {
+	readonly adapters: readonly AgentAdapter[];
+	readonly config: ConfigReader;
+	readonly state: { get<T>(key: string): T | undefined; update(key: string, value: unknown): Promise<void> };
+	write(key: string, value: AccountRecord[]): Promise<void>;
+}): Promise<void> {
+	const { adapters, config, state } = options;
+	if (state.get<boolean>(PRIMARY_ACCOUNTS_MIGRATED) === true) {
+		return Promise.resolve();
+	}
+	const writes: Promise<void>[] = [];
+	for (const adapter of adapters) {
+		if (adapter.accountName) {
+			continue;
+		}
+		const records = readAccounts(config, adapter.id);
+		if (records.some(record => record.id === adapter.id) || state.get<boolean>(`signedIn.${adapter.id}`) !== true) {
+			continue;
+		}
+		const taken = records.some(record => record.name.trim().toLowerCase() === MIGRATED_ACCOUNT_NAME.toLowerCase());
+		writes.push(options.write(accountsKey(adapter.id), [{ id: adapter.id, name: taken ? adapter.displayName : MIGRATED_ACCOUNT_NAME }, ...records]));
+	}
+	writes.push(state.update(PRIMARY_ACCOUNTS_MIGRATED, true));
+	return Promise.all(writes).then(() => undefined);
 }

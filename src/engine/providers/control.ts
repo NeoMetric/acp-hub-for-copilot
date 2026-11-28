@@ -2,6 +2,7 @@ import { validateApiKey } from '../../core/auth';
 import { ProviderHttpError, type KeyCheck, type ProviderAdapter, type ProviderCall, type ProviderTypeEntry } from '../../core/provider';
 import { PROVIDERS_KEY, providerIdOf, validateBaseUrl, validateHeaders, validateProviderLabel, type ProviderRecord } from '../../core/providerRecords';
 import { settingKey } from '../../core/settings';
+import type { UsageReading } from '../../core/adapter';
 import type { UsageState } from '../chat/usage';
 import type { ConfigValue } from '../control/ControlService';
 import type { Log } from '../ports/host';
@@ -17,6 +18,14 @@ export interface ProviderOutcome {
 	readonly message?: string;
 }
 
+/** How far adding an account of a provider type got. */
+export interface ProviderAddProgress {
+	readonly name: string;
+	/** `key` checks the key, `usage` reads the meters, `failed` ended without adding it. */
+	readonly step: 'key' | 'usage' | 'failed';
+	readonly message?: string;
+}
+
 /** Meters read after a turn are at most this far apart. */
 export const METER_MIN_INTERVAL_MS = 60_000;
 
@@ -29,6 +38,8 @@ export class ProviderControl {
 	private readonly meterReads = new Map<string, Promise<void>>();
 	private readonly lastMeterRead = new Map<string, number>();
 	private readonly listeners = new Set<(id: string) => void>();
+	/** The account each type is adding now, or the failure its last attempt left; by type. */
+	private readonly adding = new Map<string, { name: string; step: ProviderAddProgress['step']; message?: string }>();
 	private chain: Promise<unknown> = Promise.resolve();
 
 	constructor(private readonly deps: {
@@ -92,24 +103,49 @@ export class ProviderControl {
 		};
 	}
 
+	/** How far adding an account of the type got, while it runs or after it failed. */
+	addProgress(type: string): ProviderAddProgress | undefined {
+		return this.adding.get(type);
+	}
+
+	/** Forgets the failure the last add of the type left; a running add finishes on its own. */
+	dismissAdd(type: string): void {
+		if (this.adding.get(type)?.step === 'failed' && this.adding.delete(type)) {
+			this.changed(type);
+		}
+	}
+
+	/**
+	 * Adds an account: the key must be accepted and, for a type with meters, its usage read
+	 * before anything is saved. The first account of a type takes the bare id prefix, so its
+	 * models are `<prefix>/<model>`; later ones are `<prefix>-<name>`.
+	 */
 	async add(type: string, label: string, key: string): Promise<ProviderOutcome> {
 		const { directory } = this.deps;
 		const adapter = directory.adapterOf(type);
 		if (!adapter) {
 			return { ok: false, message: 'This provider type is not known.' };
 		}
-		const labelProblem = (): string | undefined => {
+		if (this.adding.get(type) && this.adding.get(type)!.step !== 'failed') {
+			return { ok: false, message: `An account of ${adapter.displayName} is being added already.` };
+		}
+		const name = label.trim();
+		const idOf = (): string => {
+			const taken = new Set([...this.deps.takenIds(), ...directory.list().map(provider => provider.id)]);
+			return taken.has(adapter.idPrefix) ? providerIdOf(adapter.idPrefix, name) : adapter.idPrefix;
+		};
+		const nameProblem = (): string | undefined => {
 			const existing = directory.list();
 			const taken = new Set([...this.deps.takenIds(), ...existing.map(provider => provider.id)]);
-			if (label.trim() === '') {
-				if (taken.has(adapter.idPrefix)) {
-					return 'An agent, account or provider with this name already exists.';
-				}
-				return existing.some(provider => provider.adapter.type === type) ? 'Enter a label for an additional account.' : undefined;
+			const problem = validateProviderLabel(name, taken.has(adapter.idPrefix) ? taken : new Set(), adapter.idPrefix);
+			if (problem) {
+				return problem.replace('The label', 'The name');
 			}
-			return validateProviderLabel(label, taken, adapter.idPrefix);
+			const same = existing.filter(provider => provider.adapter.type === type)
+				.some(provider => (provider.record.label.trim() || 'Default').toLowerCase() === name.toLowerCase());
+			return same ? 'An account with this name already exists.' : undefined;
 		};
-		const problem = labelProblem();
+		const problem = nameProblem();
 		if (problem) {
 			return { ok: false, message: problem };
 		}
@@ -118,49 +154,78 @@ export class ProviderControl {
 		if (keyProblem?.severity === 'error') {
 			return { ok: false, message: redactKey(keyProblem.message, secret) };
 		}
-		const id = providerIdOf(adapter.idPrefix, label);
+		const progress = { name, step: 'key' as ProviderAddProgress['step'] };
+		this.adding.set(type, progress);
+		this.changed(type);
+		const fail = (message: string): ProviderOutcome => {
+			const text = redactKey(message, secret);
+			if (this.adding.get(type) === progress) {
+				this.adding.set(type, { name, step: 'failed', message: text });
+				this.changed(type);
+			}
+			return { ok: false, message: text };
+		};
 		const connection = directory.list().find(provider => provider.adapter.type === type);
 		const baseUrl = connection?.baseUrl ?? adapter.defaultBaseUrl;
 		const headers = connection?.headers ?? {};
-		this.setStatus(id, 'checking');
-		const check = await this.check(adapter, { baseUrl, key: secret, headers, fetch: directory.fetch });
-		if (!check.ok && check.rejected) {
-			this.statuses.delete(id);
-			this.changed(id);
-			return { ok: false, message: redactKey(`The provider rejected the key: ${check.message}`, secret) };
+		const call: ProviderCall = { baseUrl, key: secret, headers, fetch: directory.fetch };
+		const check = await this.check(adapter, call);
+		if (!check.ok) {
+			return fail(check.rejected
+				? `The provider rejected the key: ${check.message}`
+				: `${adapter.displayName} could not be reached to check the key: ${check.message}`);
 		}
-		const record: ProviderRecord = {
-			id, type: adapter.type, label: label.trim(),
-			...(baseUrl !== adapter.defaultBaseUrl ? { baseUrl } : {}),
-			...(Object.keys(headers).length ? { headers: { ...headers } } : {}),
-		};
-		const saved = await this.locked(async (): Promise<ProviderOutcome | undefined> => {
-			// The check ran outside the lock, so the label may have been taken meanwhile.
-			const problem = labelProblem();
-			if (problem) {
-				return { ok: false, message: problem };
+		let reading: UsageReading | undefined;
+		if (adapter.readMeters) {
+			progress.step = 'usage';
+			this.changed(type);
+			const timeoutMs = this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+			try {
+				reading = await withinTimeout(adapter.readMeters(call, AbortSignal.timeout(timeoutMs)), timeoutMs);
+			} catch (error) {
+				return fail(`The usage could not be read: ${messageOf(error)}`);
 			}
+		}
+		const saved = await this.locked(async (): Promise<{ id: string } | ProviderOutcome> => {
+			// The checks ran outside the lock, so the name may have been taken meanwhile.
+			const late = nameProblem();
+			if (late) {
+				return fail(late);
+			}
+			const id = idOf();
+			const record: ProviderRecord = {
+				id, type: adapter.type, label: name,
+				...(baseUrl !== adapter.defaultBaseUrl ? { baseUrl } : {}),
+				...(Object.keys(headers).length ? { headers: { ...headers } } : {}),
+			};
 			await this.deps.secrets.set(id, secret);
 			try {
 				await this.writeRecords([...directory.list().map(provider => provider.record), record]);
 				await this.deps.writeConfig(settingKey(id, 'enabled'), true);
 			} catch (error) {
 				await this.deps.secrets.delete(id);
-				this.statuses.delete(id);
-				this.changed(id);
-				return { ok: false, message: redactKey(`Could not save the provider: ${messageOf(error)}`, secret) };
+				return fail(`Could not save the account: ${messageOf(error)}`);
 			}
-			return undefined;
+			this.statuses.set(id, 'ok');
+			if (adapter.readMeters) {
+				this.lastMeterRead.set(id, this.now());
+				this.meterStates.set(id, reading
+					? { status: 'ok', reading, extraWindows: [], fetchedAt: this.now() }
+					: { status: 'unavailable', extraWindows: [] });
+			}
+			return { id };
 		});
-		if (saved) {
+		if (!('id' in saved)) {
 			return saved;
 		}
-		this.setStatus(id, check.ok ? 'ok' : 'unchecked');
+		const { id } = saved;
+		if (this.adding.get(type) === progress) {
+			this.adding.delete(type);
+		}
 		await this.deps.catalog.refresh(id);
 		this.changed(id);
-		const warnings = [keyProblem?.message, check.ok ? undefined : `The key was saved, but the provider could not be reached to check it: ${check.message}`];
-		const message = warnings.filter(Boolean).join(' ');
-		return message ? { ok: true, message: redactKey(message, secret) } : { ok: true };
+		this.changed(type);
+		return keyProblem ? { ok: true, message: redactKey(keyProblem.message, secret) } : { ok: true };
 	}
 
 	remove(id: string): Promise<void> {

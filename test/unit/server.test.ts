@@ -326,6 +326,8 @@ describe('the HTTP server', () => {
 			}
 		});
 
+		// An account serves once its record is stored, which is the last step of adding it.
+		await gateways.host.writeSetting('accounts.mock', [{ id: 'mock-work', name: 'Work' }]);
 		gateways.addAccountAdapter(accountAdapter(gateways.adapters[0], { id: 'mock-work', name: 'Work' }));
 		const listed = await (await fetch(`${url}/v1/models`)).json() as { data: Array<{ id: string }> };
 		expect(listed.data.some(entry => entry.id.startsWith('mock-work/'))).toBe(true);
@@ -702,7 +704,7 @@ describe('the HTTP server', () => {
 			expect(response.status).toBe(404);
 			const body = await response.json() as any;
 			expect(body.error.code).toBe('model_not_found');
-			expect(body.error.message).toContain('enable it from the ACP Hub sidebar');
+			expect(body.error.message).toContain('turn it on or add an account');
 		});
 
 		it('is offered and answers again once the setting is turned back on, without a restart', async () => {

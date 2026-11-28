@@ -298,7 +298,7 @@ export class ChatService {
 		// A disabled agent is not started for any entry point; the host's settings decide, so turning it
 		// back on needs no restart.
 		if (!this.enabled) {
-			throw new ChatError(`The ${this.deps.adapter.displayName} agent is disabled; enable it from the ACP Hub sidebar.`);
+			throw new ChatError(`The ${this.deps.adapter.displayName} agent is turned off or has no account; turn it on or add an account on the ACP Hub control page.`);
 		}
 		// The results of a tool the host ran continue a turn; only a new message is a request worth a line.
 		if (!carriesToolResults(request.messages)) {

@@ -12,7 +12,8 @@ import { METER_MIN_INTERVAL_MS, ProviderControl } from '../../../src/engine/prov
 import { ProviderDirectory } from '../../../src/engine/providers/directory';
 import { createFileStore, type FileStore } from '../../../src/engine/store/fileStore';
 
-const ID = 'opencode-work';
+/** The first account of a type takes the bare id prefix, whatever its name. */
+const ID = 'opencode';
 const KEY = 'sk-secret-key';
 const MODELS: ProviderModel[] = [{ id: 'm1', name: 'M1', toolCalling: true, imageInput: false, efforts: [] }];
 
@@ -114,16 +115,16 @@ describe('ProviderControl', () => {
 		expect(await store.secrets.get(ID)).toBeUndefined();
 	});
 
-	it('adds a label-free first account with a bare id and requires names for subsequent accounts', async () => {
+	it('gives the first account the bare id and later ones a named id, and needs a name on each', async () => {
 		const { control, directory } = build();
-		expect((await control.add('opencode-go', '', KEY)).ok).toBe(true);
-		expect(config.providers).toEqual([{ id: 'opencode', type: 'opencode-go', label: '' }]);
-		expect(directory.find('opencode')?.displayName).toBe('OpenCode Go');
+		expect((await control.add('opencode-go', '', KEY)).ok).toBe(false);
+		expect((await control.add('opencode-go', 'Personal', KEY)).ok).toBe(true);
+		expect(config.providers).toEqual([{ id: 'opencode', type: 'opencode-go', label: 'Personal' }]);
 		expect(await store.secrets.get('opencode')).toBe(KEY);
 		expect(control.modelCount('opencode')).toBe(1);
-		expect((await control.add('opencode-go', '', 'sk-other')).ok).toBe(false);
 		expect((await control.add('opencode-go', 'Work', 'sk-work')).ok).toBe(true);
 		expect(directory.list().map(provider => provider.id)).toEqual(['opencode', 'opencode-work']);
+		expect((await control.add('opencode-go', 'personal', 'sk-again')).message).toMatch(/already/);
 	});
 
 	it('preserves existing labelled providers and uses their connection settings for an added account', async () => {
@@ -140,41 +141,49 @@ describe('ProviderControl', () => {
 		expect((await control.add('opencode-go', '', 'sk-default')).ok).toBe(false);
 	});
 
-	it('checks bare ids against agents and overlapping default-account adds', async () => {
+	it('names the first account when an agent holds the bare id, and runs one add of a type at a time', async () => {
 		taken.add('opencode');
-		const { control } = build();
-		expect((await control.add('opencode-go', '', KEY)).message).toMatch(/already/);
+		const { control, directory } = build();
+		expect((await control.add('opencode-go', 'Work', KEY)).ok).toBe(true);
+		expect(directory.list().map(provider => provider.id)).toEqual(['opencode-work']);
 		taken.delete('opencode');
-		const outcomes = await Promise.all([control.add('opencode-go', '', KEY), control.add('opencode-go', '', 'sk-second')]);
+		const { control: other } = build();
+		const outcomes = await Promise.all([other.add('opencode-go', 'Home', 'sk-home'), other.add('opencode-go', 'Lab', 'sk-lab')]);
 		expect(outcomes.filter(outcome => outcome.ok)).toHaveLength(1);
-		expect(await store.secrets.get('opencode')).toBe(KEY);
+		expect(outcomes.find(outcome => !outcome.ok)?.message).toMatch(/being added/);
 	});
 
-	it('treats a 401 or 403 from listing models as a rejection, and other failures as unreachable', async () => {
+	it('treats a 401 or 403 from listing models as a rejection, and other failures as unreachable, saving nothing', async () => {
 		listModels = async () => { throw new ProviderHttpError(403, 'no'); };
 		const { control } = build();
-		expect((await control.add('opencode-go', 'work', KEY)).ok).toBe(false);
+		expect((await control.add('opencode-go', 'work', KEY)).message).toMatch(/rejected/);
 		listModels = async () => { throw new ProviderHttpError(500, 'down'); };
-		expect((await control.add('opencode-go', 'work', KEY)).ok).toBe(true);
+		expect((await control.add('opencode-go', 'work', KEY)).message).toMatch(/could not be reached/);
+		expect(config.providers).toBeUndefined();
+		expect(await store.secrets.get(ID)).toBeUndefined();
 	});
 
-	it('saves the key with a warning when the check cannot reach the provider', async () => {
-		checkKey = async () => ({ ok: false, rejected: false, message: 'offline' });
+	it('saves nothing when the usage of the new account cannot be read, and keeps the failure for the page', async () => {
+		meterError = new Error('meters down');
 		const { control } = build();
 		const outcome = await control.add('opencode-go', 'work', KEY);
-		expect(outcome.ok).toBe(true);
-		expect(outcome.message).toBeTruthy();
-		expect(control.keyStatus(ID)).toBe('unchecked');
-		expect(await store.secrets.get(ID)).toBe(KEY);
+		expect(outcome.ok).toBe(false);
+		expect(outcome.message).toMatch(/usage could not be read/);
+		expect(config.providers).toBeUndefined();
+		expect(await store.secrets.get(ID)).toBeUndefined();
+		expect(control.addProgress('opencode-go')).toMatchObject({ name: 'work', step: 'failed' });
+		control.dismissAdd('opencode-go');
+		expect(control.addProgress('opencode-go')).toBeUndefined();
 	});
 
-	it('refuses a label that collides with an agent, account or provider id', async () => {
-		taken.add('opencode-work');
+	it('refuses a name that collides with an agent, account or provider id', async () => {
 		const { control } = build();
-		expect((await control.add('opencode-go', 'work', KEY)).message).toMatch(/already/);
+		await control.add('opencode-go', 'Personal', KEY);
+		taken.add('opencode-work');
+		expect((await control.add('opencode-go', 'work', 'sk-work')).message).toMatch(/already/);
 		taken.delete('opencode-work');
-		await control.add('opencode-go', 'work', KEY);
-		expect((await control.add('opencode-go', 'Work', KEY)).message).toMatch(/already/);
+		expect((await control.add('opencode-go', 'work', 'sk-work')).ok).toBe(true);
+		expect((await control.add('opencode-go', 'Work', 'sk-other')).message).toMatch(/already/);
 	});
 
 	it('refuses an unknown type, a bad label, and a key with spaces', async () => {
@@ -283,7 +292,9 @@ describe('ProviderControl', () => {
 	it('reads meters at most once a minute after turns, always on force', async () => {
 		const { control } = build();
 		await control.add('opencode-go', 'work', KEY);
+		// Adding read the meters already, so the next turn reads them only a minute later.
 		meterReads = 0;
+		clock += METER_MIN_INTERVAL_MS;
 		control.afterTurn(ID);
 		await new Promise(resolve => setTimeout(resolve, 10));
 		clock += METER_MIN_INTERVAL_MS - 1;
@@ -312,7 +323,7 @@ describe('ProviderControl', () => {
 	it('reports a type without meters as unsupported', async () => {
 		const { control } = build();
 		await control.add('openrouter', 'main', 'k1');
-		expect(control.meters('openrouter-main').status).toBe('unsupported');
+		expect(control.meters('openrouter').status).toBe('unsupported');
 	});
 
 	it('never puts the key in an outcome message', async () => {

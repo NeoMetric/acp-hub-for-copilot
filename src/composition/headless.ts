@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountsSupported, isServing, readAccounts } from '../core/accounts';
+import { accountAdapter, accountsSupported, extraAccounts, isServing, migratePrimaryAccounts, readAccounts } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
@@ -118,11 +118,20 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 	// One array, changed in place, so everything holding it sees accounts come and go.
 	const adapters: AgentAdapter[] = [...(options.adapters ?? ADAPTERS)];
 	const host = createHeadlessHost({ root, log, owner: options.owner });
+	/** Writes started while the gateway is built; closing waits for them, so none lands in a folder being removed. */
+	const startup: Promise<void>[] = [];
+	startup.push(migratePrimaryAccounts({
+		adapters,
+		config: host.settings,
+		state: host.state,
+		write: (key, value) => host.writeSetting(key, value),
+	}).catch(error => log(`Could not keep the signed-in agents as accounts: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 	for (const base of [...adapters]) {
 		const warn = (message: string): void => withScope(log, base.id)(message, 'warn');
+		const extras = extraAccounts(readAccounts(host.settings, base.id, warn), base.id);
 		if (accountsSupported(base, platform)) {
-			adapters.push(...readAccounts(host.settings, base.id, warn).map(record => accountAdapter(base, record)));
-		} else if (!base.accountName && readAccounts(host.settings, base.id).length > 0) {
+			adapters.push(...extras.map(record => accountAdapter(base, record)));
+		} else if (!base.accountName && extras.length > 0) {
 			warn('Extra accounts are only available on Windows; the stored accounts are ignored.');
 		}
 	}
@@ -376,18 +385,23 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			askAgent: (agentId, prompt) => services.get(agentId)?.askAgent(prompt) ?? Promise.resolve(undefined),
 			accountAdded: adapter => addAccountAdapter(adapter),
 			accountRemoved: accountId => removeAccountAdapter(accountId),
+			cancelSignIn: async agentId => {
+				logins.get(agentId)?.cancel();
+				// A browser sign-in waits inside the agent; a restart ends the wait.
+				await services.get(agentId)?.restart();
+			},
 		},
 	});
 
 	// Agents sign in with their account only; a key an earlier version saved for one is dropped.
-	void (async () => {
+	startup.push((async () => {
 		for (const adapter of [...adapters]) {
 			if (await host.secrets.get(adapter.id) !== undefined) {
 				await host.secrets.delete(adapter.id);
 				log(`Removed the API key saved for ${adapter.displayName}; agents now sign in with their account only.`);
 			}
 		}
-	})().catch(error => log(`Could not remove the saved agent API keys: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
+	})().catch(error => log(`Could not remove the saved agent API keys: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 
 	return {
 		host,
@@ -404,6 +418,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		transcriptOptions,
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => {
+			await Promise.all(startup);
 			await Promise.all([...services.values()].map(service => service.close()));
 			// The turns of the last couple of seconds are still in memory; they reach the folder before the process goes.
 			await ledger.close();

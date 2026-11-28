@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
-import { accountAdapter, accountId, accountsSupported, isServing, readAccounts, validateAccountName } from '../../src/core/accounts';
+import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountId, accountsSupported, extraAccounts, isServing, migratePrimaryAccounts, readAccounts, validateAccountName } from '../../src/core/accounts';
 
 function adapter(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
 	return {
@@ -33,7 +33,8 @@ describe('accounts', () => {
 		const taken = new Set(['claude', 'codex', 'claude-work']);
 		expect(validateAccountName('work', existing, taken, 'claude')).toMatch(/already/);
 		expect(validateAccountName('WORK ', existing, taken, 'claude')).toMatch(/already/);
-		expect(validateAccountName('Default', [], taken, 'claude')).toBeDefined();
+		// Every account, the first one included, is added by name, so "Default" is a name like any other.
+		expect(validateAccountName('Default', [], taken, 'claude')).toBeUndefined();
 		expect(validateAccountName('a/b', [], taken, 'claude')).toBeDefined();
 		expect(validateAccountName('x'.repeat(21), [], taken, 'claude')).toBeDefined();
 		expect(validateAccountName('', [], taken, 'claude')).toBeDefined();
@@ -64,14 +65,52 @@ describe('accounts', () => {
 		expect(accountsSupported(accountAdapter(base, { id: 'claude-w', name: 'W' }), 'win32')).toBe(false);
 	});
 
-	it('serves only when the account and its type are both on', () => {
+	it('serves only when the account was added and it and its type are both on', () => {
 		const base = adapter('claude');
 		const copy = accountAdapter(base, { id: 'claude-work', name: 'Work' });
-		expect(isServing(copy, config({}))).toBe(true);
-		expect(isServing(copy, config({ 'agents.claude-work.enabled': false }))).toBe(false);
-		expect(isServing(copy, config({ 'agents.claude.accountsEnabled': false }))).toBe(false);
-		expect(isServing(base, config({ 'agents.claude.accountsEnabled': false }))).toBe(false);
-		expect(isServing(base, config({ 'agents.claude.enabled': false }))).toBe(false);
+		const added = { 'accounts.claude': [{ id: 'claude', name: 'Personal' }, { id: 'claude-work', name: 'Work' }] };
+		expect(isServing(copy, config(added))).toBe(true);
+		expect(isServing(base, config(added))).toBe(true);
+		expect(isServing(copy, config({ ...added, 'agents.claude-work.enabled': false }))).toBe(false);
+		expect(isServing(copy, config({ ...added, 'agents.claude.accountsEnabled': false }))).toBe(false);
+		expect(isServing(base, config({ ...added, 'agents.claude.accountsEnabled': false }))).toBe(false);
+		expect(isServing(base, config({ ...added, 'agents.claude.enabled': false }))).toBe(false);
+	});
+
+	it('does not serve an account that is still being added', () => {
+		const base = adapter('claude');
+		expect(isServing(base, config({}))).toBe(false);
+		expect(isServing(accountAdapter(base, { id: 'claude-work', name: 'Work' }), config({ 'accounts.claude': [{ id: 'claude', name: 'Personal' }] }))).toBe(false);
+	});
+
+	it('keeps an agent that was signed in as its first account, once', async () => {
+		const values: Record<string, unknown> = { 'accounts.codex': [{ id: 'codex-work', name: 'Default' }] };
+		const state = new Map<string, unknown>([['signedIn.claude', true], ['signedIn.codex', true], ['signedIn.google', false]]);
+		const store = { get: <T>(key: string) => state.get(key) as T | undefined, update: async (key: string, value: unknown) => { state.set(key, value); } };
+		const options = {
+			adapters: [adapter('claude'), adapter('codex'), adapter('google')],
+			config: config(values),
+			state: store,
+			write: async (key: string, value: unknown) => { values[key] = value; },
+		};
+
+		await migratePrimaryAccounts(options);
+
+		expect(values['accounts.claude']).toEqual([{ id: 'claude', name: 'Default' }]);
+		// A name an extra account already has goes to the agent's display name instead.
+		expect(values['accounts.codex']).toEqual([{ id: 'codex', name: 'Agent codex' }, { id: 'codex-work', name: 'Default' }]);
+		expect(values['accounts.google']).toBeUndefined();
+		expect(state.get(PRIMARY_ACCOUNTS_MIGRATED)).toBe(true);
+
+		delete values['accounts.claude'];
+		await migratePrimaryAccounts(options);
+		expect(values['accounts.claude']).toBeUndefined();
+	});
+
+	it('reads the primary record, whose id is the type id, beside the extra ones', () => {
+		const records = readAccounts(config({ 'accounts.claude': [{ id: 'claude', name: 'Personal' }, { id: 'claude-work', name: 'Work' }] }), 'claude');
+		expect(records.map(record => record.id)).toEqual(['claude', 'claude-work']);
+		expect(extraAccounts(records, 'claude').map(record => record.id)).toEqual(['claude-work']);
 	});
 
 	it('drops malformed, foreign, slashed and repeated records with a warning each', () => {

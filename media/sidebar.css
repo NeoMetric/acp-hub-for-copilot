@@ -1344,6 +1344,104 @@ main {
 	gap: 8px;
 }
 
+/* The first account sits right under the card head; later ones are divided by a line. */
+.panel-head + .acct {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
+
+.no-acct {
+	margin-top: 4px;
+	padding: 16px;
+	border: 1px dashed var(--line);
+	border-radius: 6px;
+	color: var(--mute);
+	text-align: center;
+}
+
+.no-acct p + p {
+	margin-top: 4px;
+}
+
+.add-acct {
+	margin-top: 12px;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--ground);
+}
+
+.add-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.add-acct .fld:first-of-type {
+	margin-top: 8px;
+}
+
+.checks {
+	display: grid;
+	gap: 6px;
+	margin-top: 12px;
+	padding: 0;
+	list-style: none;
+}
+
+.checks li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--mute);
+}
+
+.checks li.done {
+	color: var(--ink);
+}
+
+.checks li.fail {
+	color: var(--sig-ink);
+}
+
+.mark {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+}
+
+.mark.wait::before,
+.mark.now::before {
+	content: "";
+	width: 10px;
+	height: 10px;
+	border: 1.5px solid var(--off);
+	border-radius: 50%;
+}
+
+.mark.now::before {
+	border-top-color: var(--ink);
+	animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.mark.now::before {
+		animation: none;
+		border-color: var(--ink);
+	}
+}
+
 .acct-settings {
 	margin-top: 12px;
 }

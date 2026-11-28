@@ -46,6 +46,8 @@ function fakeProviders(overrides: Partial<Record<string, unknown>> = {}) {
 		modelCount: () => 2,
 		meters: () => ({ status: 'ok', extraWindows: [], reading: { windows: [{ label: 'Month', usedPercent: 40 }] } }),
 		onChange: (listener: (id: string) => void) => { listeners.push(listener); return () => { }; },
+		addProgress: () => undefined,
+		dismissAdd: vi.fn(),
 		...calls,
 		...overrides,
 	} as unknown as ProviderControl;
@@ -99,6 +101,25 @@ describe('ControlPage providers', () => {
 		const state = await page.state();
 		expect(state.providerNotice).toBe('The provider rejected the key.');
 		expect(state.providers?.map(card => card.id)).toEqual(['opencode-work']);
+	});
+
+	it('shows a failed add in the add panel of its type, not as the notice, until it is dismissed', async () => {
+		let progress: { name: string; step: string; message?: string } | undefined;
+		const dismissAdd = vi.fn(() => { progress = undefined; });
+		const { control } = fakeProviders({
+			add: async () => { progress = { name: 'home', step: 'failed', message: 'The usage could not be read: down' }; return { ok: false, message: progress.message }; },
+			addProgress: () => progress,
+			dismissAdd,
+		});
+		const page = pageOf(control);
+		await page.handle({ type: 'addProvider', providerType: 'opencode-go', label: 'home', key: KEY });
+		const state = await page.state();
+		expect(state.providerNotice).toBeUndefined();
+		expect(state.providerTypes?.[0].adding).toEqual({ name: 'home', step: 'failed', message: 'The usage could not be read: down' });
+
+		await page.handle({ type: 'dismissProviderAdd', providerType: 'opencode-go' });
+		expect(dismissAdd).toHaveBeenCalledWith('opencode-go');
+		expect((await page.state()).providerTypes?.[0].adding).toBeUndefined();
 	});
 
 	it('shows a refused key replacement on the card', async () => {

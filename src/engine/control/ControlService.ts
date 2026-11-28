@@ -62,6 +62,19 @@ export interface ControlHost {
 	accountAdded?(adapter: AgentAdapter): void;
 	/** An account was removed: the host closes its chat service and drops the adapter. */
 	accountRemoved?(accountId: string): Promise<void>;
+	/** Gives up on a sign-in that is still waiting, so its `signIn` call settles. */
+	cancelSignIn?(agentId: string): Promise<void>;
+}
+
+/** How far adding an account got; it is shown on the card of the type until it ends. */
+export interface AddAccountProgress {
+	/** The id the account gets once it is added. */
+	readonly accountId: string;
+	readonly name: string;
+	/** `signIn` waits for the user, `usage` reads the account, `failed` ended without adding it. */
+	readonly step: 'signIn' | 'usage' | 'failed';
+	/** Why it failed. */
+	readonly message?: string;
 }
 
 /** Every operation the page performs, as one surface both hosts can offer. */
@@ -87,10 +100,21 @@ export interface ControlSurface {
 	setEnabled(agentId: string, enabled: boolean): Promise<void>;
 	/** Whether the agent can run as extra accounts here. */
 	supportsAccounts(typeId: string): boolean;
-	/** The extra accounts stored for the agent type. */
+	/** The accounts stored for the agent type, the primary one included. */
 	accounts(typeId: string): AccountRecord[];
-	/** Rejects with the reason when the name cannot be used. */
+	/** Whether the agent's account was added, so the agent serves. */
+	isAdded(agentId: string): boolean;
+	/** Whether the type can take one more account here. */
+	canAddAccount(typeId: string): boolean;
+	/**
+	 * Adds an account: signs it in, reads its usage, and only then stores it. Rejects with
+	 * the reason when it ends without an account; nothing of it is left behind then.
+	 */
 	addAccount(typeId: string, name: string): Promise<void>;
+	/** Stops adding an account of the type, or forgets the failure the last attempt left. */
+	cancelAddAccount(typeId: string): Promise<void>;
+	/** How far adding an account of the type got, while it runs or after it failed. */
+	addProgress(typeId: string): AddAccountProgress | undefined;
 	removeAccount(accountId: string): Promise<void>;
 	/** The card switch for every extra account of the type (default on). */
 	accountsEnabled(typeId: string): boolean;
@@ -142,6 +166,8 @@ export class ControlService implements ControlSurface {
 	private readonly signInUrlListeners = new Set<(agentId: string, prompt: SignInUrlPrompt | undefined) => void>();
 	/** What the page draws from: a usage read, and a change of an agent the host learns of on its own. */
 	private readonly changeListeners = new Set<(agentId: string) => void>();
+	/** The account each type is adding now, or the failure its last attempt left; by type id. */
+	private readonly adding = new Map<string, AddAccountProgress & { cancelled?: boolean }>();
 
 	constructor(private readonly options: ControlServiceOptions) {
 		// A usage read is the best proof of the account: limits came back, or the agent asked for credentials.
@@ -262,45 +288,181 @@ export class ControlService implements ControlSurface {
 		return readAccounts(this.options.settings, typeId);
 	}
 
+	isAdded(agentId: string): boolean {
+		const adapter = this.adapter(agentId);
+		return this.accounts(typeIdOf(adapter)).some(record => record.id === adapter.id);
+	}
+
+	canAddAccount(typeId: string): boolean {
+		const base = this.adapter(typeId);
+		if (base.accountName) {
+			return false;
+		}
+		return !this.accounts(typeId).some(record => record.id === typeId) || accountsSupported(base, this.platform);
+	}
+
+	addProgress(typeId: string): AddAccountProgress | undefined {
+		const progress = this.adding.get(typeId);
+		return progress && { accountId: progress.accountId, name: progress.name, step: progress.step, ...(progress.message ? { message: progress.message } : {}) };
+	}
+
 	async addAccount(typeId: string, name: string): Promise<void> {
 		const base = this.adapter(typeId);
-		if (!accountsSupported(base, this.platform)) {
-			throw new Error(`${base.displayName} cannot run as more than one account here.`);
+		if (base.accountName) {
+			throw new Error(`${base.displayName} is an account; add accounts to its agent.`);
+		}
+		if (this.adding.get(typeId) && this.adding.get(typeId)!.step !== 'failed') {
+			throw new Error(`An account of ${base.displayName} is being added already.`);
 		}
 		const existing = this.accounts(typeId);
+		const primary = !existing.some(record => record.id === typeId);
+		if (!primary && !accountsSupported(base, this.platform)) {
+			throw new Error(`${base.displayName} cannot run as more than one account here.`);
+		}
 		const taken = new Set([...this.options.adapters.map(item => item.id), ...existing.map(record => record.id)]);
-		const problem = validateAccountName(name, existing, taken, typeId);
-		if (problem) { throw new Error(problem); }
-		const record: AccountRecord = { id: accountId(typeId, name), name: name.trim() };
-		await this.options.writeConfig(accountsKey(typeId), [...existing, record]);
-		this.options.host.accountAdded?.(accountAdapter(base, record));
+		const problem = validateAccountName(name, existing, primary ? new Set() : taken, typeId);
+		if (problem) {
+			throw new Error(problem);
+		}
+		if (await this.installState(typeId) !== 'installed') {
+			throw new Error(`Install ${base.displayName} first.`);
+		}
+		const record: AccountRecord = { id: primary ? typeId : accountId(typeId, name), name: name.trim() };
+		const progress: AddAccountProgress & { cancelled?: boolean } = { accountId: record.id, name: record.name, step: 'signIn' };
+		this.adding.set(typeId, progress);
+		this.changed(typeId);
+		if (!primary) {
+			this.options.host.accountAdded?.(accountAdapter(base, record));
+		}
+		try {
+			await this.signInAndRead(record.id, primary, progress);
+		} catch (error) {
+			if (!primary) {
+				await this.forgetAccount(record.id, true).catch(cleanup => this.options.install.log(`Could not clean up the account ${record.id}: ${messageOf(cleanup)}`, 'warn'));
+			}
+			if (progress.cancelled || this.adding.get(typeId) !== progress) {
+				return;
+			}
+			const message = messageOf(error);
+			this.adding.set(typeId, { ...progress, step: 'failed', message });
+			this.changed(typeId);
+			throw new Error(message, { cause: error });
+		}
+		if (progress.cancelled || this.adding.get(typeId) !== progress) {
+			if (!primary) {
+				await this.forgetAccount(record.id, true);
+			}
+			return;
+		}
+		await this.options.writeConfig(accountsKey(typeId), [...this.accounts(typeId).filter(item => item.id !== record.id), record]);
+		await this.options.state.update(`signedIn.${record.id}`, true);
+		this.adding.delete(typeId);
 		this.options.host.refreshAgent?.(record.id);
+		await this.options.host.publishModels?.(record.id);
+		this.changed(typeId);
+	}
+
+	/**
+	 * The proof an account needs: a finished sign-in and a usage read. The primary account
+	 * runs on the agent's own sign-in, which may already work; a read that shows its limits
+	 * proves that without asking the user to sign in again.
+	 */
+	private async signInAndRead(id: string, primary: boolean, progress: AddAccountProgress & { cancelled?: boolean }): Promise<void> {
+		const adapter = this.adapter(id);
+		const cancelled = (): boolean => progress.cancelled === true;
+		let provenBefore = false;
+		if (primary && adapter.usage) {
+			await this.refreshUsage(id, true);
+			provenBefore = this.options.usage.get(id).signedIn === true;
+		}
+		if (cancelled()) {
+			throw new Error('Cancelled.');
+		}
+		if (provenBefore) {
+			return;
+		}
+		const outcome = await this.options.host.signIn(id);
+		if (cancelled()) {
+			throw new Error('Cancelled.');
+		}
+		if (!outcome.ok) {
+			throw new Error(outcome.message ?? 'The sign-in was not finished.');
+		}
+		this.setStep(progress, 'usage');
+		if (!adapter.usage) {
+			return;
+		}
+		await this.refreshUsage(id, true);
+		if (cancelled()) {
+			throw new Error('Cancelled.');
+		}
+		const usage = this.options.usage.get(id);
+		if (usage.status !== 'ok') {
+			throw new Error(usage.error ? `The usage could not be read: ${usage.error}` : 'The usage could not be read, so the sign-in could not be confirmed.');
+		}
+	}
+
+	private setStep(progress: AddAccountProgress & { cancelled?: boolean }, step: AddAccountProgress['step']): void {
+		(progress as { step: AddAccountProgress['step'] }).step = step;
+		for (const [typeId, entry] of this.adding) {
+			if (entry === progress) {
+				this.changed(typeId);
+			}
+		}
+	}
+
+	async cancelAddAccount(typeId: string): Promise<void> {
+		const progress = this.adding.get(typeId);
+		if (!progress) {
+			return;
+		}
+		this.adding.delete(typeId);
+		this.changed(typeId);
+		if (progress.step === 'failed') {
+			return;
+		}
+		progress.cancelled = true;
+		await this.options.host.cancelSignIn?.(progress.accountId);
 	}
 
 	async removeAccount(accountIdToRemove: string): Promise<void> {
 		const adapter = this.adapter(accountIdToRemove);
-		if (!adapter.accountName) {
-			throw new Error(`${adapter.displayName} is not an extra account.`);
-		}
-		const id = adapter.id;
 		const typeId = typeIdOf(adapter);
+		if (!this.isAdded(adapter.id)) {
+			throw new Error(`${adapter.displayName} is not an account that was added.`);
+		}
+		await this.forgetAccount(adapter.id, adapter.id !== typeId);
+		await this.options.writeConfig(accountsKey(typeId), this.accounts(typeId).filter(record => record.id !== adapter.id));
+		this.options.host.refreshAgent?.(adapter.id);
+		await this.options.host.publishModels?.(adapter.id);
+		this.changed(typeId);
+	}
+
+	/**
+	 * Drops what the hub keeps for an account. An extra account's folder holds its sign-in and
+	 * goes too; the primary account's sign-in is the agent's own, which is never deleted.
+	 */
+	private async forgetAccount(id: string, extra: boolean): Promise<void> {
 		const { host, state } = this.options;
 		const root = path.resolve(this.options.install.storageDir);
 		const folder = path.resolve(root, id);
-		if (path.dirname(folder) !== root) {
+		if (extra && path.dirname(folder) !== root) {
 			throw new Error(`The account "${id}" does not have a valid id, so nothing was removed.`);
 		}
 		await host.closeSessions?.(id);
-		await host.accountRemoved?.(id);
-		// Windows keeps a program's files locked for a moment after it exits.
-		await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+		if (extra) {
+			await host.accountRemoved?.(id);
+			// Windows keeps a program's files locked for a moment after it exits.
+			await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+			await this.options.writeConfig(`agents.${id}`, undefined);
+		} else {
+			await host.restartAgent?.(id);
+		}
 		await this.options.secrets.delete(id);
 		for (const key of [`signedIn.${id}`, `server.models.${id}`, `acpHub.savedSessions.${id}`, `acpHub.forkNotice.${id}`]) {
 			await state.update(key, undefined);
 		}
 		await new ModelNames(state).forget(id);
-		await this.options.writeConfig(`agents.${id}`, undefined);
-		await this.options.writeConfig(accountsKey(typeId), this.accounts(typeId).filter(record => record.id !== id));
 	}
 
 	accountsEnabled(typeId: string): boolean {
@@ -361,4 +523,8 @@ export class ControlService implements ControlSurface {
 	private installEnvironment(adapter: AgentAdapter): InstallEnvironment {
 		return { ...this.options.install, settings: this.readSettings(adapter.id) };
 	}
+}
+
+function messageOf(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }

@@ -198,7 +198,7 @@ describe('ChatService', () => {
 		const chat = service('normal', { isEnabled: () => false });
 
 		await expect(chat.respond(request('chat-off'), () => undefined, new AbortController().signal))
-			.rejects.toThrow('enable it from the ACP Hub sidebar');
+			.rejects.toThrow('turn it on or add an account');
 
 		expect(created).not.toHaveBeenCalled();
 	});
@@ -207,7 +207,7 @@ describe('ChatService', () => {
 		const created = vi.spyOn(AgentClient.prototype, 'createSession');
 		const enabled = { value: false };
 		const chat = service('normal', { isEnabled: () => enabled.value });
-		await expect(chat.respond(request('chat-later'), () => undefined, new AbortController().signal)).rejects.toThrow(/disabled/);
+		await expect(chat.respond(request('chat-later'), () => undefined, new AbortController().signal)).rejects.toThrow(/turned off/);
 
 		enabled.value = true;
 		const events: StreamEvent[] = [];

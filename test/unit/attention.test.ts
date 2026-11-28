@@ -16,6 +16,7 @@ function agent(id: string, over: Partial<AgentCardState> = {}): AgentCardState {
 		signedIn: 'yes',
 		enabled: true,
 		visible: true,
+		added: true,
 		settings: [],
 		usage: { status: 'idle', windows: [] },
 		vendor: id,
@@ -117,10 +118,25 @@ describe('attentionOf', () => {
 	});
 });
 
+describe('an agent with no account', () => {
+	it('is named after a sign-in and before a rejected key, until an account is added or being added', () => {
+		const empty = agent('a', { added: false });
+		expect(attentionOf([agent('s', { signedIn: 'no' }), empty])?.kind).toBe('signIn');
+		expect(attentionOf([empty], [provider('p', { keyStatus: 'rejected' })])).toMatchObject({ kind: 'addAccount', targetId: 'a', text: 'Agent a has no account yet' });
+		expect(attentionOf([{ ...empty, adding: { name: 'Work', accountId: 'a', step: 'signIn' } }])).toBeUndefined();
+		expect(attentionOf([empty, agent('a-work', { accountOf: 'a' })])).toBeUndefined();
+		expect(attentionOf([{ ...empty, install: 'not-installed' }])).toBeUndefined();
+	});
+
+	it('is counted apart from the ready ones', () => {
+		expect(readyCountOf([agent('a', { added: false }), agent('b')])).toEqual({ ready: 1, total: 1, needsSignIn: 0, needsAccount: 1 });
+	});
+});
+
 describe('readyCountOf', () => {
 	it('counts ready and signed-out among installed, enabled, visible entries', () => {
 		const agents = [agent('a'), agent('b'), agent('c', { signedIn: 'no' })];
-		expect(readyCountOf(agents)).toEqual({ ready: 2, total: 3, needsSignIn: 1 });
+		expect(readyCountOf(agents)).toEqual({ ready: 2, total: 3, needsSignIn: 1, needsAccount: 0 });
 	});
 
 	it('leaves out entries that are disabled, hidden or not installed', () => {
@@ -130,10 +146,10 @@ describe('readyCountOf', () => {
 			agent('c', { visible: false }),
 			agent('d', { install: 'not-installed' }),
 		];
-		expect(readyCountOf(agents)).toEqual({ ready: 1, total: 1, needsSignIn: 0 });
+		expect(readyCountOf(agents)).toEqual({ ready: 1, total: 1, needsSignIn: 0, needsAccount: 0 });
 	});
 
 	it('does not count an entry with an error as ready', () => {
-		expect(readyCountOf([agent('a', { error: 'x' }), agent('b')])).toEqual({ ready: 1, total: 2, needsSignIn: 0 });
+		expect(readyCountOf([agent('a', { error: 'x' }), agent('b')])).toEqual({ ready: 1, total: 2, needsSignIn: 0, needsAccount: 0 });
 	});
 });

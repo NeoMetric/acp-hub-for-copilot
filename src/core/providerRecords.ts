@@ -94,7 +94,8 @@ export function readProviders(config: ConfigReader, warn: (message: string) => v
 		const adapter = adapterOf(record.type);
 		if (!adapter) {
 			warn(`The provider "${record.id}" has an unknown type and was ignored.`);
-		} else if (!ID_SHAPE.test(record.id) || record.id !== providerIdOf(adapter.idPrefix, record.label)) {
+		// The first account of a type holds the bare prefix whatever its name; any other is `<prefix>-<name>`.
+		} else if (!ID_SHAPE.test(record.id) || (record.id !== adapter.idPrefix && record.id !== providerIdOf(adapter.idPrefix, record.label))) {
 			warn(`The provider "${record.id}" does not have a valid id and was ignored.`);
 		} else if (seen.has(record.id)) {
 			warn(`The provider "${record.id}" is listed twice; the later entry was ignored.`);

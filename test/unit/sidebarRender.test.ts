@@ -21,6 +21,7 @@ function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
 		signedIn: 'yes',
 		enabled: true,
 		visible: true,
+		added: true,
 		settings: [],
 		usage: { status: 'unsupported', windows: [] },
 		...overrides,
@@ -208,16 +209,16 @@ describe('renderCards', () => {
 		expect(html).toContain('<progress aria-label="Installing agent">');
 	});
 
-	it('shows a signed-in account without a sign-in button', () => {
+	it('shows a signed-in account with Sign in again only in its menu', () => {
 		const html = renderCards([card({ signedIn: 'yes' })]);
 		expect(html).toContain('Signed in');
-		expect(html).not.toContain('data-action="signIn"');
+		expect(html).not.toContain('>Sign in</button>');
+		expect(html).toMatch(/role="menuitem" data-action="signIn" data-agent="one"[^>]*>Sign in again</);
 	});
 
 	it('shows an unknown account status without assuming the agent is signed out', () => {
 		const html = renderCards([card({ signedIn: 'unknown' })]);
 		expect(html).toContain('Account status unknown');
-		expect(html).toContain('Manage sign-in');
 		expect(html).not.toContain('>Sign in</button>');
 	});
 
@@ -404,30 +405,29 @@ describe('account cards', () => {
 		expect(html).not.toContain('data-action="uninstall"');
 	});
 
-	it('keeps the add and remove controls behind the gear', () => {
+	it('offers Add account in the footer and Remove account in each row, with only shared settings behind the gear', () => {
 		const closed = renderCards([base(), work()]);
+		expect(closed).toMatch(/<button class="btn" data-action="openAddAccount" data-agent="base"[^>]*>[^]*Add account<\/button>/);
 		expect(closed).not.toContain('data-action="addAccount"');
-		expect(closed).not.toContain('data-action="removeAccount"');
+		expect(closed).toMatch(/data-action="removeAccount" data-agent="base"/);
+		expect(closed).toMatch(/data-action="removeAccount" data-agent="base-work"/);
 
 		const html = renderCards([base(), work()], gear);
 		expect(html).toContain('Idle session timeout');
-		expect(html).toContain('Per account');
-		expect(html).toContain('data-agent="base" data-key="enabled"');
-		expect(html).toContain('data-agent="base-work" data-key="enabled"');
-		expect(html.match(/Remove account/g)).toHaveLength(1);
-		expect(html).toMatch(/data-action="removeAccount" data-agent="base-work"/);
-		expect(html).toMatch(/data-account-name="true" data-agent="base"/);
-		expect(html).toMatch(/<label for="new-account-name-base">Account name<\/label>/);
-		expect(html).toContain('id="new-account-name-base"');
-		expect(html).toMatch(/data-action="addAccount" data-agent="base"[^>]*>Add</);
+		expect(html).not.toContain('Per account');
 		expect(html).toContain('data-action="uninstall"');
 	});
 
+	it('hides Add account where the type cannot take one more', () => {
+		expect(renderCards([{ ...base(), canAddAccount: false }, work()])).not.toContain('data-action="openAddAccount"');
+	});
+
 	it('asks once more before removing an account', () => {
-		const html = renderCards([base(), work()], gear, [], { confirmRemove: new Set(['base-work']) });
+		const html = renderCards([base(), work()], new Set(), [], { confirmRemove: new Set(['base-work']) });
 		expect(html).toContain('data-action="confirmRemoveAccount" data-agent="base-work"');
-		expect(html).not.toContain('data-action="removeAccount"');
 		expect(html).toContain('Its sign-in and saved chats are deleted');
+		const primary = renderCards([base(), work()], new Set(), [], { confirmRemove: new Set(['base']) });
+		expect(primary).toContain('the agent\'s own sign-in stays on this computer');
 	});
 
 	it('shows an add or remove error once, above the rows, not in the Default row', () => {
@@ -438,9 +438,32 @@ describe('account cards', () => {
 		expect(rowError.indexOf('Sign-in failed')).toBeGreaterThan(rowError.indexOf('data-account="base-work"'));
 	});
 
-	it('keeps the typed account name across a redraw', () => {
-		const html = renderCards([base()], gear, [], { nameDrafts: new Map([['base', 'Wor']]) });
+	it('opens the add panel with a name field and the ids its models will get', () => {
+		const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'Wor']]) });
 		expect(html).toMatch(/data-account-name[^>]*value="Wor"/);
+		expect(html).toContain('base-wor/&lt;model&gt;');
+		expect(html).toMatch(/data-action="addAccount" data-agent="base"[^>]*>Sign in/);
+		expect(html).not.toContain('data-action="openAddAccount"');
+		const first = renderCards([{ ...base(), added: false }], new Set(), [], { addOpen: new Set(['base']) });
+		expect(first).toContain('>base/&lt;model&gt;');
+	});
+
+	it('shows the two checks while an account is being added, then why it was not', () => {
+		const signingIn = renderCards([{ ...base(), adding: { name: 'Work 2', accountId: 'base-work-2', step: 'signIn', signInUrl: { url: 'https://login.test/', message: 'Sign in' } } }]);
+		expect(signingIn).toContain('Adding Work 2');
+		expect(signingIn).toContain('Waiting for you to sign in...');
+		expect(signingIn).toContain('data-action="cancelAddAccount" data-agent="base"');
+		expect(signingIn).toContain('data-action="copySignInUrl" data-agent="base-work-2"');
+		expect(signingIn).not.toContain('data-account-name');
+
+		const reading = renderCards([{ ...base(), adding: { name: 'Work 2', accountId: 'base-work-2', step: 'usage' } }]);
+		expect(reading).toMatch(/class="done"[^]*Signed in[^]*Reading usage/);
+
+		const failed = renderCards([{ ...base(), adding: { name: 'Work 2', accountId: 'base-work-2', step: 'failed', message: 'The sign-in was not finished.' } }]);
+		expect(failed).toContain('The sign-in was not finished. No account was added.');
+		expect(failed).toMatch(/data-account-name[^>]*value="Work 2"/);
+		expect(failed).toMatch(/data-action="addAccount" data-agent="base"[^>]*>Try again/);
+		expect(failed).toContain('class="checks"><li class="fail">');
 	});
 
 	it('never lists an account in Add agent', () => {
@@ -449,10 +472,13 @@ describe('account cards', () => {
 		expect(html).not.toContain('base-work');
 	});
 
-	it('draws a card without account support as today', () => {
-		const html = renderCards([card()]);
+	it('says an installed agent has no account yet, and offers Add account as the thing that needs the user', () => {
+		const html = renderCards([card({ added: false })]);
+		expect(html).toContain('No account yet.');
+		expect(html).toMatch(/class="btn signal" data-action="openAddAccount" data-agent="one"/);
 		expect(html).not.toContain('setAccountsEnabled');
-		expect(html).not.toContain('account-row');
+		expect(html).not.toContain('data-account="one"');
+		expect(renderCards([card({ added: false, install: 'not-installed' })])).not.toContain('openAddAccount');
 	});
 
 	it('warns past ten accounts', () => {
@@ -501,7 +527,7 @@ describe('the account controls of the page', () => {
 
 	it('keeps the typed name until the account appears in the state', () => {
 		const { root, click, listeners, deliver } = mount();
-		click('toggleSettings', 'base');
+		click('openAddAccount', 'base');
 		listeners.get('input')?.({ target: { dataset: { accountName: 'true', agent: 'base' }, value: 'Work 2' } });
 		click('addAccount', 'base');
 		expect(root.innerHTML).toContain('value="Work 2"');
@@ -511,5 +537,17 @@ describe('the account controls of the page', () => {
 
 		deliver({ agents: [type, extra, card({ id: 'base-work-2', accountOf: 'base', accountName: 'Work 2', removable: false })] });
 		expect(root.innerHTML).not.toContain('value="Work 2"');
+		expect(root.innerHTML).not.toContain('data-account-name');
 	});
+
+	it('cancels an add that runs, and only closes one that has not started', () => {
+		const { sent, click, deliver } = mount();
+		click('openAddAccount', 'base');
+		click('closeAddAccount', 'base');
+		expect(sent).toEqual([]);
+		deliver({ agents: [{ ...type, adding: { name: 'Work 2', accountId: 'base-work-2', step: 'signIn' } }, extra] });
+		click('cancelAddAccount', 'base');
+		expect(sent).toEqual([{ type: 'cancelAddAccount', agentId: 'base' }]);
+	});
+
 });

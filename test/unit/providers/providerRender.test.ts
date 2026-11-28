@@ -31,36 +31,55 @@ describe('renderProviders', () => {
 		expect(html).toContain('data-action="selectProviderType" data-provider-type="type-two"');
 		expect(html).not.toContain('data-action="selectProviderType" data-provider-type="type-one"');
 	});
-	it('keeps connection editing and named-account creation inside the type settings', () => {
-		const html = renderProviders([provider(), provider({ id: 'one-home', label: 'home', displayName: 'Type One · home' })], TYPES, { openSettings: new Set(['type-one']), addDrafts: new Map([['type-one', 'Personal']]) });
-		expect(html).toContain('API Key providers');
+	it('keeps connection editing behind Settings and offers Add account in the footer', () => {
+		const closed = renderProviders([provider()], TYPES, {});
+		expect(closed).toMatch(/<button class="btn" data-action="openProviderAdd" data-provider-type="type-one"[^>]*>[^]*Add account<\/button>/);
+		expect(closed).not.toContain('data-provider-add="label"');
+
+		const html = renderProviders([provider(), provider({ id: 'one-home', label: 'home', displayName: 'Type One · home' })], TYPES, { openSettings: new Set(['type-one']), addOpen: new Set(['type-one']), addDrafts: new Map([['type-one', 'Personal']]) });
 		expect(html).toContain('data-action="addProvider"');
 		expect(html).toContain('data-provider-add="label" data-provider-type="type-one"');
-		expect(html).toContain('one-personal/&lt;model&gt;');
+		// No account holds the bare prefix yet, so the next one gets it.
+		expect(html).toContain('>one/&lt;model&gt;');
+		expect(html).not.toContain('data-action="openProviderAdd"');
 		expect(html.match(/<section class="panel" data-provider-card/g)).toHaveLength(1);
 		for (const needle of ['data-action="setProviderEnabled"', 'data-provider-field="baseUrl"', 'data-provider-field="headerName"', 'data-action="addHeaderRow"',
 			'data-action="showProviderKey"', 'data-action="refreshProviderTypeModels"', 'data-action="removeProvider"']) {
 			expect(html).toContain(needle);
 		}
 		expect(html).toContain('Key accepted · 3 models');
+		const named = renderProviders([provider({ id: 'one', label: 'Personal' })], TYPES, { addOpen: new Set(['type-one']), addDrafts: new Map([['type-one', 'Work']]) });
+		expect(named).toContain('one-work/&lt;model&gt;');
 	});
 
 	it('asks before removing, and offers the default base URL only when it was changed', () => {
 		const html = renderProviders([provider({ baseUrl: 'https://custom.test/v1' })], TYPES, { confirmRemove: new Set(['one-work']), openSettings: new Set(['type-one']) });
 		expect(html).toContain('data-action="confirmRemoveProvider"');
 		expect(html).toContain('data-action="cancelRemoveProvider"');
-		expect(html).not.toContain('data-action="removeProvider"');
 		expect(html).toContain('data-action="resetProviderBaseUrl"');
 		expect(renderProviders([provider()], TYPES, {})).not.toContain('resetProviderBaseUrl');
 	});
 
-	it('shows a key-only first-account form and warns before overwriting differing legacy settings', () => {
+	it('asks a first account for a name and a key, like any other, and warns before overwriting differing legacy settings', () => {
 		const html = renderProviders([], TYPES, { adding: new Set(['type-one']) });
+		expect(html).toContain('data-provider-add="label" data-provider-type="type-one"');
 		expect(html).toContain('data-provider-add="key" data-provider-type="type-one"');
-		expect(html).not.toContain('data-provider-add="label"');
 		expect(html).toContain('one/&lt;model&gt;');
 		const legacy = renderProviders([provider(), provider({ id: 'one-home', label: 'home', baseUrl: 'https://home.test/v1' })], TYPES, { openSettings: new Set(['type-one']) });
 		expect(legacy).toContain('Accounts currently use different connection settings.');
+	});
+
+	it('says a type with no account needs one, and shows the two checks of an add, then why it failed', () => {
+		const empty = renderProviders([], [{ ...TYPES[0], adding: undefined }], { adding: new Set(['type-one']) });
+		expect(empty).toContain('Add account');
+		const checking = renderProviders([provider()], [{ ...TYPES[0], adding: { name: 'Home', step: 'usage' } }], {});
+		expect(checking).toContain('Adding Home');
+		expect(checking).toMatch(/class="done"[^]*Key accepted[^]*Reading usage/);
+		expect(checking).not.toContain('data-provider-add="key"');
+		const failed = renderProviders([provider()], [{ ...TYPES[0], adding: { name: 'Home', step: 'failed', message: 'The provider rejected the key: 401' } }], {});
+		expect(failed).toContain('The provider rejected the key: 401 No account was added.');
+		expect(failed).toMatch(/data-provider-add="label"[^>]*value="Home"/);
+		expect(failed).toMatch(/data-action="addProvider"[^>]*>Try again/);
 	});
 
 	it('shows the add notice and the card error', () => {
@@ -115,7 +134,7 @@ describe('the Providers section in the page', () => {
 
 	it('sends the typed provider and forgets the key at once', () => {
 		const { root, sent, click, input } = mount(STATE);
-		click('toggleProviderSettings', { providerType: 'type-one' });
+		click('openProviderAdd', { providerType: 'type-one' });
 		expect(root.innerHTML).toContain('data-action="addProvider"');
 		input({ providerAdd: 'label', providerType: 'type-one' }, 'home');
 		input({ providerAdd: 'key', providerType: 'type-one' }, 'sk-abc');
@@ -126,21 +145,26 @@ describe('the Providers section in the page', () => {
 		expect(sent).toEqual([]);
 	});
 
-	it('selects an unconfigured type and saves its first key without a label', () => {
+	it('selects an unconfigured type and adds its first account by name and key', () => {
 		const { root, sent, click, input, deliver } = mount(STATE);
 		click('selectProviderType', { providerType: 'type-two' });
 		expect(root.innerHTML).toContain('data-provider-card="type-two"');
 		input({ providerAdd: 'key', providerType: 'type-two' }, 'first-key');
 		click('addProvider', { providerType: 'type-two' });
-		expect(sent).toContainEqual({ type: 'addProvider', providerType: 'type-two', label: '', key: 'first-key' });
-		deliver({ ...STATE, providers: [...STATE.providers!, provider({ id: 'two', type: 'type-two', typeName: 'Type Two', label: '', displayName: 'Type Two' })] });
+		expect(sent.some(action => action.type === 'addProvider')).toBe(false);
+		expect(root.innerHTML).toContain('Enter an account name and a key.');
+		input({ providerAdd: 'label', providerType: 'type-two' }, 'Personal');
+		input({ providerAdd: 'key', providerType: 'type-two' }, 'first-key');
+		click('addProvider', { providerType: 'type-two' });
+		expect(sent).toContainEqual({ type: 'addProvider', providerType: 'type-two', label: 'Personal', key: 'first-key' });
+		deliver({ ...STATE, providers: [...STATE.providers!, provider({ id: 'two', type: 'type-two', typeName: 'Type Two', label: 'Personal', displayName: 'Type Two · Personal' })] });
 		expect(root.innerHTML).not.toContain('data-provider-add="key" data-provider-type="type-two"');
 		expect(root.innerHTML).toContain('data-provider-account="two"');
 	});
 
 	it('keeps refused labels retryable and never accepts a matching label from another type as success', () => {
 		const { root, sent, click, input, deliver } = mount(STATE);
-		click('toggleProviderSettings', { providerType: 'type-one' });
+		click('openProviderAdd', { providerType: 'type-one' });
 		input({ providerAdd: 'label', providerType: 'type-one' }, 'home');
 		input({ providerAdd: 'key', providerType: 'type-one' }, 'sk-bad');
 		click('addProvider', { providerType: 'type-one' });
@@ -154,7 +178,7 @@ describe('the Providers section in the page', () => {
 
 	it('keeps a duplicate account label after refusal instead of treating the existing account as the new one', () => {
 		const { root, click, input, deliver } = mount(STATE);
-		click('toggleProviderSettings', { providerType: 'type-one' });
+		click('openProviderAdd', { providerType: 'type-one' });
 		input({ providerAdd: 'label', providerType: 'type-one' }, 'work');
 		input({ providerAdd: 'key', providerType: 'type-one' }, 'sk-unused');
 		click('addProvider', { providerType: 'type-one' });

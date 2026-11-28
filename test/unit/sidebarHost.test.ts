@@ -19,6 +19,7 @@ function stateOf(card: Partial<AgentCardState> = {}): ControlState {
 			signedIn: 'yes',
 			enabled: true,
 			visible: true,
+			added: true,
 			settings: [],
 			usage: { status: 'idle', windows: [] },
 			...card,

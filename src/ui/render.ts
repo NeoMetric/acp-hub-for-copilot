@@ -4,7 +4,6 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { UsageWindow } from '../core/adapter';
-import { providerIdOf } from '../core/provider';
 import { formatTokens } from './chart';
 import { escapeHtml } from './html';
 import { readyCountOf, type AttentionItem } from './attention';
@@ -164,20 +163,10 @@ function accountDisabled(agent: AgentCardState): string {
 }
 
 function renderSignIn(agent: AgentCardState): string {
-	if (agent.signedIn === 'yes') {
+	if (agent.signedIn !== 'no') {
 		return '';
 	}
-	const id = escapeHtml(agent.id);
-	if (agent.signedIn === 'unknown') {
-		return `<button class="btn" data-action="signIn" data-agent="${id}"${accountDisabled(agent)}>Manage sign-in</button>`;
-	}
-	return `<button class="btn signal" data-action="signIn" data-agent="${id}"${accountDisabled(agent)}>Sign in</button>`;
-}
-
-/** The buttons of an entry's account: its sign-in and the usage refresh. */
-function renderEntryActions(agent: AgentCardState): string {
-	const refresh = agent.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${escapeHtml(agent.id)}"`, 'Refresh usage');
-	return `<div class="foot"><span class="acts">${renderSignIn(agent)}</span><span class="acts rel">${refresh}</span></div>`;
+	return `<button class="btn signal" data-action="signIn" data-agent="${escapeHtml(agent.id)}"${accountDisabled(agent)}>Sign in</button>`;
 }
 
 function renderUninstall(agent: AgentCardState): string {
@@ -187,59 +176,40 @@ function renderUninstall(agent: AgentCardState): string {
 	return `<div class="end"><button class="btn uninstall" data-action="uninstall" data-agent="${escapeHtml(agent.id)}"${agent.busy ? ' disabled' : ''}>Uninstall agent</button></div>`;
 }
 
-function renderSettingsPanel(agent: AgentCardState): string {
-	const settings = agent.settings.map(setting => renderSetting(agent.id, setting)).join('');
-	return `<div class="drawer">${settings}${renderUninstall(agent)}</div>`;
+/** The page an agent asks the user to open to sign in, with a way to copy it and, when it ends in a code, a field for that code. */
+function renderSignInSteps(agentId: string, prompt: { url: string; message: string; codeEntry?: boolean }): string {
+	const id = escapeHtml(agentId);
+	return `<div class="steps"><p class="caption">${escapeHtml(prompt.message)}</p>`
+		+ `<p class="caption">Browser did not open? Paste this URL into any browser:</p>`
+		+ `<div class="sign-in-url mono">${escapeHtml(prompt.url)}</div>`
+		+ `<div class="row"><button class="btn sm" data-action="copySignInUrl" data-agent="${id}">${icon('copy')}Copy URL</button>`
+		+ `<button class="btn sm" data-action="openSignInUrl" data-agent="${id}">Open in browser${icon('external')}</button></div>`
+		+ (prompt.codeEntry
+			? `<div class="row"><input class="field" type="text" aria-label="Sign-in code" placeholder="Paste the code here" data-code-input="true" data-agent="${id}" autocomplete="off" spellcheck="false">`
+			+ `<button class="btn primary" data-action="submitSignInCode" data-agent="${id}">Submit code</button></div>`
+			: '')
+		+ `</div>`;
 }
 
 /** What an operation on an entry shows under it: its busy text, the sign-in page it waits for, and its error. */
 function renderStatus(agent: AgentCardState, showError = true): string {
-	const id = escapeHtml(agent.id);
 	const busy = agent.busy ? `<p class="caption">${escapeHtml(agent.busy)}</p>` : '';
 	const error = showError && agent.error ? `<div class="error">${escapeHtml(agent.error)}</div>` : '';
-	const signInUrl = agent.signInUrl
-		? `<div class="steps"><p class="caption">${escapeHtml(agent.signInUrl.message)}</p>`
-			+ `<p class="caption">Browser did not open? Paste this URL into any browser:</p>`
-			+ `<div class="sign-in-url mono">${escapeHtml(agent.signInUrl.url)}</div>`
-			+ `<div class="row"><button class="btn sm" data-action="copySignInUrl" data-agent="${id}">${icon('copy')}Copy URL</button>`
-			+ `<button class="btn sm" data-action="openSignInUrl" data-agent="${id}">Open in browser${icon('external')}</button></div>`
-			+ (agent.signInUrl.codeEntry
-				? `<div class="row"><input class="field" type="text" aria-label="Sign-in code" placeholder="Paste the code here" data-code-input="true" data-agent="${id}" autocomplete="off" spellcheck="false">`
-				+ `<button class="btn primary" data-action="submitSignInCode" data-agent="${id}">Submit code</button></div>`
-				: '')
-			+ `</div>`
-		: '';
-	return busy + signInUrl + error;
+	return busy + (agent.signInUrl ? renderSignInSteps(agent.id, agent.signInUrl) : '') + error;
 }
 
 function renderSettingsButton(agent: AgentCardState, settingsOpen: boolean): string {
 	return `<button class="btn" data-action="toggleSettings" data-agent="${escapeHtml(agent.id)}" aria-label="Settings for ${escapeHtml(agent.displayName)}" aria-expanded="${settingsOpen}">${icon('settings')}Settings</button>`;
 }
 
-function renderCard(agent: AgentCardState, settingsOpen: boolean): string {
-	const id = escapeHtml(agent.id);
-	const checked = agent.enabled ? ' checked' : '';
-
-	return `<section class="panel" data-agent="${id}" tabindex="-1">`
-		+ `<div class="panel-head"><h2 class="name">${escapeHtml(agent.displayName)}</h2>`
-		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${id}"${checked}></label></div>`
-		+ renderAccountLine(agent)
-		+ renderInstallProgress(agent)
-		+ renderStatus(agent)
-		+ renderUsage(agent)
-		+ `<div class="foot"><span class="acts">${renderInstallButton(agent)}${renderSignIn(agent)}</span>`
-		+ `<span class="acts rel">${agent.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${id}"`, 'Refresh usage')}`
-		+ `${renderSettingsButton(agent, settingsOpen)}</span></div>`
-		+ (settingsOpen ? renderSettingsPanel(agent) : '')
-		+ `</section>`;
-}
-
 /** The page-local state of the account controls, which a redraw must not lose. */
 export interface AccountUi {
-	/** Account ids whose Remove account button was pressed once and now asks for confirmation. */
+	/** Account ids whose Remove account was chosen once and now asks for confirmation. */
 	readonly confirmRemove?: ReadonlySet<string>;
-	/** The name typed in each agent's add-account field, by type id. */
+	/** The name typed in each type's add panel, by type id. */
 	readonly nameDrafts?: ReadonlyMap<string, string>;
+	/** The types whose add panel the user opened. */
+	readonly addOpen?: ReadonlySet<string>;
 }
 
 /** More extra accounts than this earns the note about the processes each one runs. */
@@ -249,58 +219,115 @@ function entryName(entry: AgentCardState): string {
 	return entry.accountName ?? 'Default';
 }
 
-function renderAccountSettingsPanel(type: AgentCardState, accounts: AgentCardState[], ui: AccountUi): string {
-	const id = escapeHtml(type.id);
-	const disabled = type.busy ? ' disabled' : '';
-	const shared = type.settings.filter(setting => !setting.perAccount).map(setting => renderSetting(type.id, setting)).join('');
-	const perAccount = [type, ...accounts].map(entry => {
-		const settings = entry.settings.filter(setting => setting.perAccount).map(setting => renderSetting(entry.id, setting)).join('');
-		const entryId = escapeHtml(entry.id);
-		let remove = '';
-		if (entry.accountName !== undefined) {
-			remove = ui.confirmRemove?.has(entry.id)
-				? `<p class="caption">Remove ${escapeHtml(entry.accountName)} ? Its sign-in and saved chats are deleted.</p>`
-					+ `<div class="row"><button class="btn" data-action="confirmRemoveAccount" data-agent="${entryId}"${disabled}>Yes, remove</button>`
-					+ `<button class="btn" data-action="cancelRemoveAccount" data-agent="${entryId}">Keep</button></div>`
-				: `<div class="row"><button class="btn" data-action="removeAccount" data-agent="${entryId}"${disabled}>Remove account</button></div>`;
-		}
-		return `<div class="acct-settings"><div class="account-name">${escapeHtml(entryName(entry))}</div>${settings}${remove}</div>`;
-	}).join('');
-	const draft = ui.nameDrafts?.get(type.id) ?? '';
-	const nameInputId = `new-account-name-${id}`;
-	const add = `<div class="fld"><label for="${nameInputId}">Account name</label>`
-		+ `<div class="row"><input class="field" id="${nameInputId}" type="text" data-account-name="true" data-agent="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(draft)}">`
-		+ `<button class="btn" data-action="addAccount" data-agent="${id}"${disabled}>Add</button></div></div>`;
-	const crowded = accounts.length > ACCOUNT_NOTE_THRESHOLD
-		? '<p class="caption">Each account runs its own processes, so many accounts use more memory.</p>'
-		: '';
-	return `<div class="drawer">${shared}<h3 class="per-account">Per account</h3>${perAccount}${add}${crowded}${renderUninstall(type)}</div>`;
+/** The id an account gets from the name typed for it: the bare type id for the first one, `<type>-<name>` after it. */
+export function accountIdPreview(typeId: string, hasPrimary: boolean, name: string): string {
+	if (!hasPrimary) {
+		return typeId;
+	}
+	const slug = name.trim().toLowerCase().replace(/[ -]+/g, '-');
+	return `${typeId}-${slug || '<name>'}`;
 }
 
-/** One card for an agent that has accounts: a row for Default and one for each extra account. */
-function renderAccountCard(type: AgentCardState, accounts: AgentCardState[], settingsOpen: boolean, ui: AccountUi): string {
+type CheckState = 'done' | 'now' | 'wait' | 'fail';
+
+/** The two proofs an account needs, as a short checklist. */
+function renderChecks(items: ReadonlyArray<readonly [CheckState, string]>): string {
+	return `<ol class="checks">${items.map(([state, text]) => `<li class="${state}"><span class="mark ${state}">${state === 'done' ? icon('check') : state === 'fail' ? icon('close') : ''}</span>${escapeHtml(text)}</li>`).join('')}</ol>`;
+}
+
+/** One account of an agent: its switch, sign-in state, usage, and the menu that signs it in again or removes it. */
+function renderAccountRow(entry: AgentCardState, ui: AccountUi): string {
+	const id = escapeHtml(entry.id);
+	const name = entryName(entry);
+	const disabled = accountDisabled(entry);
+	const refresh = entry.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${id}"`, 'Refresh usage');
+	const menu = renderMore(name, [
+		`<button role="menuitem" data-action="signIn" data-agent="${id}"${disabled}>Sign in again</button>`,
+		`<button role="menuitem" data-action="removeAccount" data-agent="${id}"${entry.busy ? ' disabled' : ''}>Remove account</button>`,
+	]);
+	const confirm = ui.confirmRemove?.has(entry.id)
+		? `<p class="caption">Remove ${escapeHtml(name)}? ${entry.accountOf !== undefined ? 'Its sign-in and saved chats are deleted.' : 'Its saved chats are deleted; the agent\'s own sign-in stays on this computer.'}</p>`
+			+ `<div class="row"><button class="btn" data-action="confirmRemoveAccount" data-agent="${id}"${entry.busy ? ' disabled' : ''}>Yes, remove</button>`
+			+ `<button class="btn" data-action="cancelRemoveAccount" data-agent="${id}">Keep</button></div>`
+		: '';
+	return `<div class="acct" data-account="${id}" tabindex="-1">`
+		+ `<div class="acct-head"><span class="name">${escapeHtml(name)}</span>`
+		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${id}"${entry.enabled ? ' checked' : ''}></label></div>`
+		+ renderAccountLine(entry)
+		// The type entry's error comes from adding or removing an account, so the card shows it.
+		+ renderStatus(entry, entry.accountOf !== undefined)
+		+ renderUsage(entry)
+		+ confirm
+		+ `<div class="foot"><span class="acts">${renderSignIn(entry)}</span><span class="acts rel">${refresh}${menu}</span></div>`
+		+ `</div>`;
+}
+
+/** Adding an account: the name and the sign-in, then the two proofs while they run, or why it ended without one. */
+function renderAddAccountPanel(type: AgentCardState, ui: AccountUi): string {
 	const id = escapeHtml(type.id);
-	const rows = [type, ...accounts].map(entry => {
-		const entryId = escapeHtml(entry.id);
-		return `<div class="acct" data-account="${entryId}" tabindex="-1">`
-			+ `<div class="acct-head"><span class="name">${escapeHtml(entryName(entry))}</span>`
-			+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${entryId}"${entry.enabled ? ' checked' : ''}></label></div>`
-			+ renderAccountLine(entry)
-			+ renderStatus(entry, entry.accountOf !== undefined)
-			+ renderUsage(entry)
-			+ renderEntryActions(entry)
+	const adding = type.adding;
+	if (adding && adding.step !== 'failed') {
+		const signedIn = adding.step === 'usage';
+		return `<div class="add-acct" data-add-account="${id}">`
+			+ `<div class="add-head"><h3>Adding ${escapeHtml(adding.name)}</h3><button class="btn sm" data-action="cancelAddAccount" data-agent="${id}">Cancel</button></div>`
+			+ renderChecks([
+				[signedIn ? 'done' : 'now', signedIn ? 'Signed in' : 'Waiting for you to sign in...'],
+				[signedIn ? 'now' : 'wait', signedIn ? 'Reading usage...' : 'Read usage'],
+			])
+			+ (adding.signInUrl ? renderSignInSteps(adding.accountId, adding.signInUrl) : '')
 			+ `</div>`;
-	}).join('');
-	// The type entry's error comes from adding or removing an account, so it belongs to the card, not to the Default row.
-	const cardError = type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '';
+	}
+	const failed = adding?.step === 'failed';
+	const draft = ui.nameDrafts?.get(type.id) ?? adding?.name ?? '';
+	const inputId = `new-account-name-${id}`;
+	return `<div class="add-acct" data-add-account="${id}">`
+		+ `<div class="add-head"><h3>${failed ? `Adding ${escapeHtml(adding!.name)}` : 'Add account'}</h3>`
+		+ `<button class="btn icon sm" data-action="${failed ? 'cancelAddAccount' : 'closeAddAccount'}" data-agent="${id}" aria-label="Stop adding an account">${icon('close')}</button></div>`
+		+ (failed ? renderChecks([['fail', 'Not added']]) + `<p class="caption">${escapeHtml(adding!.message ?? 'The account was not added.')} No account was added.</p>` : '')
+		+ `<div class="fld"><label for="${inputId}">Account name</label>`
+		+ `<input class="field" id="${inputId}" type="text" data-account-name="true" data-agent="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(draft)}"></div>`
+		+ `<p class="caption preview">Its models appear as <span class="mono" data-account-preview="${id}">${escapeHtml(accountIdPreview(type.id, type.added, draft))}/&lt;model&gt;</span></p>`
+		+ `<div class="row"><button class="btn primary" data-action="addAccount" data-agent="${id}"${accountDisabled(type)}>${failed ? 'Try again' : 'Sign in'}${icon('external')}</button></div>`
+		+ `<p class="caption">The account is added once you finish signing in and its usage loads.</p>`
+		+ `</div>`;
+}
+
+function renderAgentSettings(type: AgentCardState, extras: number): string {
+	const shared = type.settings.filter(setting => !setting.perAccount).map(setting => renderSetting(type.id, setting)).join('');
+	const crowded = extras > ACCOUNT_NOTE_THRESHOLD
+		? '<p class="caption">Each account runs its own processes, so many accounts use more memory.</p>'
+		: '';
+	return `<div class="drawer">${shared}${crowded}${renderUninstall(type)}</div>`;
+}
+
+/**
+ * One card per agent type with a row for each account that was added, the first one
+ * included. A card with none says so, and its Add account is the thing that needs the user.
+ */
+function renderAgentCard(type: AgentCardState, extras: AgentCardState[], settingsOpen: boolean, ui: AccountUi): string {
+	const id = escapeHtml(type.id);
+	const rows = [...(type.added ? [type] : []), ...extras.filter(entry => entry.added)];
+	const installed = type.install === 'installed';
+	const panelOpen = installed && (type.adding !== undefined || ui.addOpen?.has(type.id) === true);
+	const toggle = rows.length > 0
+		? `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setAccountsEnabled" data-agent="${id}"${type.accountsEnabled !== false ? ' checked' : ''}></label>`
+		: '';
+	const empty = installed && rows.length === 0 && !panelOpen
+		? `<div class="no-acct"><p>No account yet.</p><p class="caption">Sign in to use your ${escapeHtml(type.displayName)} plan here.</p></div>`
+		: '';
+	const add = installed && !panelOpen && type.canAddAccount !== false
+		? `<button class="btn${rows.length === 0 ? ' signal' : ''}" data-action="openAddAccount" data-agent="${id}"${type.busy ? ' disabled' : ''}>${icon('plus')}Add account</button>`
+		: '';
 	return `<section class="panel" data-agent="${id}" tabindex="-1">`
-		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>`
-		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setAccountsEnabled" data-agent="${id}"${type.accountsEnabled ? ' checked' : ''}></label></div>`
+		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>${toggle}</div>`
 		+ renderInstallProgress(type)
-		+ cardError
-		+ rows
-		+ `<div class="foot"><span class="acts">${renderInstallButton(type)}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
-		+ (settingsOpen ? renderAccountSettingsPanel(type, accounts, ui) : '')
+		+ (type.install === 'not-installed' ? '<p class="plan">Not installed</p>' : '')
+		+ (type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '')
+		+ empty
+		+ rows.map(row => renderAccountRow(row, ui)).join('')
+		+ (panelOpen ? renderAddAccountPanel(type, ui) : '')
+		+ `<div class="foot card-foot"><span class="acts">${renderInstallButton(type)}${add}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
+		+ (settingsOpen ? renderAgentSettings(type, extras.length) : '')
 		+ `</section>`;
 }
 
@@ -363,7 +390,9 @@ export function renderAttention(item: AttentionItem | undefined, busy = false): 
 	const id = escapeHtml(item.targetId);
 	const button = item.kind === 'signIn'
 		? `<button class="btn signal" data-action="signIn" data-agent="${id}"${busy ? ' disabled' : ''}>Sign in</button>`
-		: `<button class="btn signal" data-action="showCard" data-target="${id}">Show</button>`;
+		: item.kind === 'addAccount'
+			? `<button class="btn signal" data-action="openAddAccount" data-agent="${id}">Add account</button>`
+			: `<button class="btn signal" data-action="showCard" data-target="${id}">Show</button>`;
 	return `<div class="attention"><span class="dot signal"></span><span><b>${escapeHtml(item.text)}</b></span>${button}</div>`;
 }
 
@@ -573,6 +602,8 @@ export interface ProviderUi {
 	readonly keyEntry?: ReadonlySet<string>;
 	/** Types selected from Add API Key provider, before their first key is saved. */
 	readonly adding?: ReadonlySet<string>;
+	/** Types whose add panel the user opened. */
+	readonly addOpen?: ReadonlySet<string>;
 	readonly addDrafts?: ReadonlyMap<string, string>;
 	readonly openSettings?: ReadonlySet<string>;
 	readonly pendingAdds?: ReadonlyMap<string, string>;
@@ -597,21 +628,45 @@ function renderProviderHelp(type: ProviderTypeView): string {
 		: '';
 }
 
-function renderProviderAdd(type: ProviderTypeView, ui: ProviderUi, additional: boolean): string {
+/** The id an account of the type gets: the bare prefix while no account holds it, `<prefix>-<name>` after. */
+export function providerIdPreview(idPrefix: string, bareTaken: boolean, name: string): string {
+	if (!bareTaken) {
+		return idPrefix;
+	}
+	const slug = name.trim().toLowerCase().replace(/[ -]+/g, '-');
+	return `${idPrefix}-${slug || '<name>'}`;
+}
+
+/** Adding an account of a provider type: the name and the key, then the two proofs while they run, or why it ended without one. */
+function renderProviderAdd(type: ProviderTypeView, ui: ProviderUi, bareTaken: boolean): string {
 	const id = escapeHtml(type.type);
-	const label = ui.addDrafts?.get(type.type) ?? '';
+	const adding = type.adding;
+	if (adding && adding.step !== 'failed') {
+		const accepted = adding.step === 'usage';
+		return `<div class="add-acct" data-provider-add-panel="${id}">`
+			+ `<div class="add-head"><h3>Adding ${escapeHtml(adding.name)}</h3></div>`
+			+ renderChecks([
+				[accepted ? 'done' : 'now', accepted ? 'Key accepted' : 'Checking the key...'],
+				[accepted ? 'now' : 'wait', accepted ? 'Reading usage...' : 'Read usage'],
+			])
+			+ `</div>`;
+	}
+	const failed = adding?.step === 'failed';
+	const name = ui.addDrafts?.get(type.type) ?? adding?.name ?? '';
 	const disabled = ui.pendingAdds?.has(type.type) ? ' disabled' : '';
 	const placeholder = type.keyPrefix ? ` placeholder="${escapeHtml(type.keyPrefix)}..."` : '';
-	const name = additional
-		? `<div class="fld"><label for="provider-add-label-${id}">Account label</label><input class="field" id="provider-add-label-${id}" type="text" data-provider-add="label" data-provider-type="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(label)}"${disabled}></div>`
-		: '';
 	const preview = type.idPrefix
-		? `<p class="caption preview">Its models appear as <span class="mono" data-provider-preview="${id}">${escapeHtml(providerIdOf(type.idPrefix, label))}/&lt;model&gt;</span></p>` : '';
-	return name
+		? `<p class="caption preview">Its models appear as <span class="mono" data-provider-preview="${id}">${escapeHtml(providerIdPreview(type.idPrefix, bareTaken, name))}/&lt;model&gt;</span></p>` : '';
+	return `<div class="add-acct" data-provider-add-panel="${id}">`
+		+ `<div class="add-head"><h3>${failed ? `Adding ${escapeHtml(adding!.name)}` : 'Add account'}</h3>`
+		+ `<button class="btn icon sm" data-action="cancelProviderAdd" data-provider-type="${id}" aria-label="Stop adding an account">${icon('close')}</button></div>`
+		+ (failed ? renderChecks([['fail', 'Not added']]) + `<p class="caption">${escapeHtml(adding!.message ?? 'The account was not added.')} No account was added.</p>` : '')
+		+ `<div class="fld"><label for="provider-add-label-${id}">Account name</label><input class="field" id="provider-add-label-${id}" type="text" data-provider-add="label" data-provider-type="${id}" maxlength="20" autocomplete="off" spellcheck="false" value="${escapeHtml(name)}"${disabled}></div>`
+		+ preview
 		+ `<div class="fld"><label for="provider-add-key-${id}">API key</label><input class="field" id="provider-add-key-${id}" type="password" data-provider-add="key" data-provider-type="${id}" autocomplete="off" spellcheck="false"${placeholder}${disabled}></div>`
-		+ `<div class="row"><button class="btn primary" data-action="addProvider" data-provider-type="${id}"${disabled}>${additional ? `${icon('plus')}Add` : 'Save'}</button>`
-		+ (!additional ? `<button class="btn" data-action="cancelProviderAdd" data-provider-type="${id}"${disabled}>Cancel</button>` : '')
-		+ renderProviderHelp(type) + `</div>` + preview;
+		+ `<div class="row"><button class="btn primary" data-action="addProvider" data-provider-type="${id}"${disabled}>${failed ? 'Try again' : 'Add account'}</button>${renderProviderHelp(type)}</div>`
+		+ `<p class="caption">The account is added once the key is accepted and its usage loads.</p>`
+		+ `</div>`;
 }
 
 function renderProviderHeaders(provider: ProviderCardState, ui: ProviderUi): string {
@@ -650,21 +705,11 @@ function renderProviderKey(provider: ProviderCardState, ui: ProviderUi, type: Pr
 		: '';
 }
 
-function renderProviderAccountSettings(provider: ProviderCardState, ui: ProviderUi): string {
+/** One account of a provider type: its switch, key status, usage, and the menu that replaces its key or removes it. */
+function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type: ProviderTypeView): string {
 	const id = escapeHtml(provider.id);
 	const disabled = provider.busy ? ' disabled' : '';
-	const remove = ui.confirmRemove?.has(provider.id)
-		? `<p class="caption">Remove ${escapeHtml(provider.displayName)}? Its key is deleted.</p>`
-			+ `<div class="row"><button class="btn" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
-			+ `<button class="btn" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
-		: `<button class="btn" data-action="removeProvider" data-provider="${id}"${disabled}>Remove account</button>`;
-	return `<div class="acct-settings"><div class="account-name">${escapeHtml(provider.label || 'Default')}</div>`
-		+ `<div class="row"><button class="btn sm" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace key</button>${remove}</div></div>`;
-}
-
-function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type: ProviderTypeView, named: boolean): string {
-	const id = escapeHtml(provider.id);
-	const disabled = provider.busy ? ' disabled' : '';
+	const name = provider.label || 'Default';
 	const { usage } = provider;
 	const hasMeters = usage.status !== 'unsupported';
 	const meters = !hasMeters && usage.windows.length === 0 && !usage.cacheMisses ? '' : usage.windows.map(renderWindow).join('')
@@ -674,39 +719,59 @@ function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type
 		+ (usage.error ? `<div class="error">${escapeHtml(usage.error)}</div>` : '');
 	const refreshUsage = hasMeters ? renderRefresh('refreshProviderUsage', `data-provider="${id}"`, 'Refresh usage') : '';
 	const keyText = provider.hasKey ? KEY_STATUS_TEXT[provider.keyStatus] : 'API key needed';
-	return `<div${named ? ' class="acct"' : ''} data-provider-account="${id}" tabindex="-1">`
-		+ (named ? `<div class="acct-head"><span class="name">${escapeHtml(provider.label || 'Default')}</span>`
-			+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}></label></div>` : '')
-		+ `<p class="plan${provider.hasKey ? '' : ' needs'}">${escapeHtml(keyText)}${provider.hasKey ? ` · ${provider.modelCount} models` : ''}</p>`
+	const confirm = ui.confirmRemove?.has(provider.id)
+		? `<p class="caption">Remove ${escapeHtml(name)}? Its key and saved model list are deleted.</p>`
+			+ `<div class="row"><button class="btn" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
+			+ `<button class="btn" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
+		: '';
+	return `<div class="acct" data-provider-account="${id}" tabindex="-1">`
+		+ `<div class="acct-head"><span class="name">${escapeHtml(name)}</span>`
+		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}></label></div>`
+		+ `<p class="plan${provider.hasKey && provider.keyStatus !== 'rejected' ? '' : ' needs'}">${escapeHtml(keyText)}${provider.hasKey ? ` · ${provider.modelCount} models` : ''}</p>`
 		+ renderProviderKey(provider, ui, type)
 		+ (provider.busy ? `<p class="caption">${escapeHtml(provider.busy)}</p>` : '')
 		+ (provider.error ? `<div class="error">${escapeHtml(provider.error)}</div>` : '')
 		+ meters
-		+ `<div class="foot"><span class="acts"></span><span class="acts">${refreshUsage}`
-		+ renderMore(provider.displayName, [`<button role="menuitem" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace API key</button>`]) + `</span></div></div>`;
+		+ confirm
+		+ `<div class="foot"><span class="acts"></span><span class="acts rel">${refreshUsage}`
+		+ renderMore(name, [
+			`<button role="menuitem" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace API key</button>`,
+			`<button role="menuitem" data-action="removeProvider" data-provider="${id}"${disabled}>Remove account</button>`,
+		]) + `</span></div></div>`;
 }
 
+/**
+ * One card per provider type with a row for each account. A card with none says so, and its
+ * Add account is the thing that needs the user.
+ */
 function renderProviderGroup(type: ProviderTypeView, accounts: ProviderCardState[], ui: ProviderUi): string {
 	const id = escapeHtml(type.type);
 	const first = accounts[0];
 	const open = ui.openSettings?.has(type.type) === true;
 	const busy = accounts.some(account => account.busy) ? ' disabled' : '';
 	const enabled = accounts.some(account => account.enabled);
+	const panelOpen = type.adding !== undefined || ui.addOpen?.has(type.type) === true || (accounts.length === 0 && ui.adding?.has(type.type) === true);
+	const bareTaken = type.idPrefix !== undefined && accounts.some(account => account.id === type.idPrefix);
 	const settings = first && open
 		? `<div class="drawer"><h3>Shared</h3><p class="caption">Saving the URL or headers applies to all accounts.</p>`
 			+ (accounts.some(account => account.baseUrl !== first.baseUrl || JSON.stringify(Object.entries(account.headers).sort()) !== JSON.stringify(Object.entries(first.headers).sort()))
 				? '<p class="caption">Accounts currently use different connection settings. The fields show the first account; saving replaces that setting for all accounts.</p>' : '')
-			+ renderProviderConnection(first, ui)
-			+ `<h3 class="per-account">Per account</h3>`
-			+ accounts.map(account => renderProviderAccountSettings(account, ui)).join('')
-			+ `<h3 class="per-account">Add account</h3>` + renderProviderAdd(type, ui, true) + `</div>` : '';
+			+ renderProviderConnection(first, ui) + `</div>` : '';
+	const empty = accounts.length === 0 && !panelOpen
+		? `<div class="no-acct"><p>No account yet.</p><p class="caption">Add a key to use ${escapeHtml(type.displayName)} models here.</p></div>`
+		: '';
+	const add = panelOpen ? '' : `<button class="btn${accounts.length === 0 ? ' signal' : ''}" data-action="openProviderAdd" data-provider-type="${id}"${busy}>${icon('plus')}Add account</button>`;
+	const refresh = first ? `<button class="btn" data-action="refreshProviderTypeModels" data-provider-type="${id}"${busy}>${icon('refresh')}Refresh models</button>` : '';
+	const settingsButton = first
+		? `<button class="btn" data-action="toggleProviderSettings" data-provider-type="${id}" aria-label="Settings for ${escapeHtml(type.displayName)}" aria-expanded="${open}">${icon('settings')}Settings</button>`
+		: '';
 	return `<section class="panel" data-provider-card="${escapeHtml(first?.id ?? type.type)}" tabindex="-1">`
 		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>`
 		+ (first ? `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderTypeEnabled" data-provider-type="${id}"${enabled ? ' checked' : ''}${busy}></label>` : '') + `</div>`
-		+ (first ? accounts.map(account => renderProviderAccount(account, ui, type, accounts.length > 1 || Boolean(account.label))).join('')
-			: `<p class="plan needs">API key needed</p>` + renderProviderAdd(type, ui, false))
-		+ (first ? `<div class="foot card-foot"><span class="acts"><button class="btn" data-action="refreshProviderTypeModels" data-provider-type="${id}"${busy}>${icon('refresh')}Refresh models</button></span>`
-			+ `<span class="acts"><button class="btn" data-action="toggleProviderSettings" data-provider-type="${id}" aria-label="Settings for ${escapeHtml(type.displayName)}" aria-expanded="${open}">${icon('settings')}Settings</button></span></div>` : '')
+		+ empty
+		+ accounts.map(account => renderProviderAccount(account, ui, type)).join('')
+		+ (panelOpen ? renderProviderAdd(type, ui, bareTaken) : '')
+		+ `<div class="foot card-foot"><span class="acts">${add}${refresh}</span><span class="acts">${settingsButton}</span></div>`
 		+ settings + `</section>`;
 }
 
@@ -718,10 +783,11 @@ export function renderProviders(providers: ProviderCardState[], types: ProviderT
 			groups.set(provider.type, { type: provider.type, displayName: provider.typeName, defaultBaseUrl: provider.defaultBaseUrl });
 		}
 	}
-	const available = types.filter(type => !providers.some(provider => provider.type === type.type) && !ui.adding?.has(type.type));
+	const shown = (type: ProviderTypeView): boolean => providers.some(provider => provider.type === type.type) || ui.adding?.has(type.type) === true || type.adding !== undefined;
+	const available = types.filter(type => !shown(type));
 	const choices = available.map(type => `<button role="menuitem" data-action="selectProviderType" data-provider-type="${escapeHtml(type.type)}">${escapeHtml(type.displayName)}</button>`).join('');
 	const add = choices ? `<details class="menu-anchor"><summary class="btn">${icon('plus')}Add API Key provider</summary><div class="menu" role="menu">${choices}</div></details>` : '';
-	const cards = [...groups.values()].filter(type => providers.some(provider => provider.type === type.type) || ui.adding?.has(type.type))
+	const cards = [...groups.values()].filter(shown)
 		.map(type => renderProviderGroup(type, providers.filter(provider => provider.type === type.type), ui)).join('');
 	const ready = providers.filter(provider => provider.enabled && provider.hasKey && provider.keyStatus !== 'rejected').length;
 	const needsKey = providers.filter(provider => provider.enabled && (!provider.hasKey || provider.keyStatus === 'rejected')).length + (ui.adding?.size ?? 0);
@@ -746,16 +812,15 @@ export function renderGlobalSettings(settings: SettingView[], open: boolean): st
 export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], accountUi: AccountUi = {}): string {
 	// An extra account is a row inside its type's card, never a card or an entry of Add agent.
 	const types = agents.filter(agent => agent.accountOf === undefined);
-	const cards = types.filter(agent => agent.visible).map(agent => agent.accountsEnabled !== undefined
-		? renderAccountCard(agent, agents.filter(item => item.accountOf === agent.id), openSettings.has(agent.id), accountUi)
-		: renderCard(agent, openSettings.has(agent.id))).join('');
+	const cards = types.filter(agent => agent.visible)
+		.map(agent => renderAgentCard(agent, agents.filter(item => item.accountOf === agent.id), openSettings.has(agent.id), accountUi)).join('');
 	const available = types.filter(agent => !agent.visible);
 	const choices = available.map(agent => `<button role="menuitem" data-action="addAgent" data-agent="${escapeHtml(agent.id)}">${escapeHtml(agent.displayName)}</button>`).join('');
 	const addAgent = available.length
 		? `<details class="menu-anchor add-agent"><summary class="btn">${icon('plus')}Add ACP agent</summary><div class="menu" role="menu">${choices}</div></details>`
 		: '';
-	const { ready, needsSignIn } = readyCountOf(agents);
-	const subtitle = `${ready} ready${needsSignIn > 0 ? ` · ${needsSignIn} needs sign-in` : ''}`;
+	const { ready, needsSignIn, needsAccount } = readyCountOf(agents);
+	const subtitle = `${ready} ready${needsSignIn > 0 ? ` · ${needsSignIn} needs sign-in` : ''}${needsAccount > 0 ? ` · ${needsAccount} without an account` : ''}`;
 	const globalButton = globalSettings.length ? `<button class="btn" data-action="toggleSettings" data-agent="${GLOBAL_SETTINGS_ID}" aria-expanded="${openSettings.has(GLOBAL_SETTINGS_ID)}">${icon('settings')}Settings for all ACP agents</button>` : '';
 	return `<div class="page-head"><div><h1>ACP agents</h1><p class="subtitle">${subtitle}</p></div><span class="acts">${globalButton}${addAgent}</span></div>`
 		+ renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID))

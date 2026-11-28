@@ -9,11 +9,11 @@ import { canUninstall } from '../core/installers';
 import type { UsageState } from '../engine/chat/usage';
 import type { ControlSurface } from '../engine/control/ControlService';
 import type { ProviderControl, ProviderOutcome } from '../engine/providers/control';
-import type { AgentCardState, ControlAction, ControlState, ModelsSurface, ProviderCardState, ServerSurface, SettingValue, SettingView, UsageHistorySurface, UsageView } from './messages';
+import type { AddingAccountView, AgentCardState, ControlAction, ControlState, ModelsSurface, ProviderCardState, ProviderTypeView, ServerSurface, SettingValue, SettingView, UsageHistorySurface, UsageView } from './messages';
 
-type ProviderAction = Extract<ControlAction, { type: 'addProvider' | 'removeProvider' | 'setProviderEnabled' | 'replaceProviderKey' | 'setProviderBaseUrl' | 'setProviderHeaders' | 'refreshProviderModels' | 'refreshProviderUsage' }>;
+type ProviderAction = Extract<ControlAction, { type: 'addProvider' | 'dismissProviderAdd' | 'removeProvider' | 'setProviderEnabled' | 'replaceProviderKey' | 'setProviderBaseUrl' | 'setProviderHeaders' | 'refreshProviderModels' | 'refreshProviderUsage' }>;
 
-const PROVIDER_ACTIONS: ReadonlySet<string> = new Set(['addProvider', 'removeProvider', 'setProviderEnabled', 'replaceProviderKey', 'setProviderBaseUrl', 'setProviderHeaders', 'refreshProviderModels', 'refreshProviderUsage']);
+const PROVIDER_ACTIONS: ReadonlySet<string> = new Set(['addProvider', 'dismissProviderAdd', 'removeProvider', 'setProviderEnabled', 'replaceProviderKey', 'setProviderBaseUrl', 'setProviderHeaders', 'refreshProviderModels', 'refreshProviderUsage']);
 
 function isProviderAction(action: ControlAction): action is ProviderAction {
 	return PROVIDER_ACTIONS.has(action.type);
@@ -24,6 +24,7 @@ function providerActionValid(action: Record<string, unknown>): boolean {
 	const strings = (...names: string[]) => names.every(name => typeof action[name] === 'string');
 	switch (action.type) {
 		case 'addProvider': return strings('providerType', 'label', 'key');
+		case 'dismissProviderAdd': return strings('providerType');
 		case 'replaceProviderKey': return strings('providerId', 'key');
 		case 'setProviderBaseUrl': return strings('providerId', 'baseUrl');
 		case 'setProviderEnabled': return strings('providerId') && typeof action.enabled === 'boolean';
@@ -214,7 +215,21 @@ export class ControlPage {
 
 		switch (action.type) {
 			case 'addAccount':
-				await this.runBusy(adapter, undefined, () => this.control.addAccount(adapter.id, action.name));
+				this.errors.delete(adapter.id);
+				await this.publish();
+				try {
+					await this.control.addAccount(adapter.id, action.name);
+				} catch (error) {
+					// A flow that started shows its failure in its own panel; a name refused up front lands on the card.
+					if (this.control.addProgress(adapter.id)?.step !== 'failed') {
+						this.errors.set(adapter.id, errorText(error));
+					}
+				}
+				await this.publish();
+				return;
+			case 'cancelAddAccount':
+				await this.control.cancelAddAccount(adapter.id);
+				await this.publish();
 				return;
 			case 'removeAccount': {
 				// A refusal lands on the card of the account's type, which is the card on screen.
@@ -288,6 +303,10 @@ export class ControlPage {
 		await this.ensureVisibleAgents();
 		const agents: AgentCardState[] = [];
 		for (const adapter of this.control.agents()) {
+			// An extra account that is still being added shows as the add panel of its type, not as a row.
+			if (adapter.accountName && !this.control.isAdded(adapter.id)) {
+				continue;
+			}
 			agents.push(await this.buildCard(adapter));
 		}
 		const globalSettings: SettingView[] = GLOBAL_SETTINGS.map(({ default: fallback, ...spec }) => ({
@@ -300,8 +319,16 @@ export class ControlPage {
 			...(this.models ? { models: await this.models.view(), notice: this.notice, refreshing: this.refreshing } : {}),
 			...(this.usage ? { usage: await this.usage.view() } : {}),
 			...(this.server ? { server: this.server.view() } : {}),
-			...(this.providers ? { providers: await this.providerCards(this.providers), providerTypes: this.providers.types(), providerNotice: this.providerNotice } : {}),
+			...(this.providers ? { providers: await this.providerCards(this.providers), providerTypes: this.providerTypes(this.providers), providerNotice: this.providerNotice } : {}),
 		};
+	}
+
+	/** The types the page can add, each with the add that runs or failed for it. */
+	private providerTypes(providers: ProviderControl): ProviderTypeView[] {
+		return providers.types().map(type => {
+			const adding = providers.addProgress(type.type);
+			return adding ? { ...type, adding: { ...adding } } : type;
+		});
 	}
 
 	private async providerCards(providers: ProviderControl): Promise<ProviderCardState[]> {
@@ -334,10 +361,18 @@ export class ControlPage {
 			case 'addProvider':
 				this.providerNotice = undefined;
 				try {
-					this.providerNotice = (await providers.add(action.providerType, action.label, action.key)).message;
+					const outcome = await providers.add(action.providerType, action.label, action.key);
+					// A flow that started shows its failure in its own panel; a warning or a name refused up front is the notice.
+					if (outcome.ok || providers.addProgress(action.providerType)?.step !== 'failed') {
+						this.providerNotice = outcome.message;
+					}
 				} catch (error) {
 					this.providerNotice = errorText(error);
 				}
+				await this.publish();
+				return;
+			case 'dismissProviderAdd':
+				providers.dismissAdd(action.providerType);
 				await this.publish();
 				return;
 			case 'removeProvider':
@@ -496,12 +531,24 @@ export class ControlPage {
 				...(PER_ACCOUNT_SETTINGS.has(spec.key) ? { perAccount: true } : {}),
 			}));
 
+		const primaryName = isAccount ? undefined : this.control.accounts(adapter.id).find(record => record.id === adapter.id)?.name;
+		const progress = isAccount ? undefined : this.control.addProgress(adapter.id);
+		const adding: AddingAccountView | undefined = progress && {
+			name: progress.name,
+			accountId: progress.accountId,
+			step: progress.step,
+			...(progress.message ? { message: progress.message } : {}),
+			...(progress.step === 'signIn' && this.signInUrls.get(progress.accountId) ? { signInUrl: this.signInUrls.get(progress.accountId) } : {}),
+		};
+
 		return {
 			id: adapter.id,
 			displayName: adapter.displayName,
 			vendor: adapter.vendor,
-			...(isAccount ? { accountOf: typeId, accountName: adapter.accountName } : {}),
-			...(!isAccount && this.control.supportsAccounts(adapter.id) ? { accountsEnabled: this.control.accountsEnabled(adapter.id) } : {}),
+			...(isAccount ? { accountOf: typeId, accountName: adapter.accountName } : primaryName !== undefined ? { accountName: primaryName } : {}),
+			added: this.control.isAdded(adapter.id),
+			...(!isAccount ? { accountsEnabled: this.control.accountsEnabled(adapter.id), canAddAccount: this.control.canAddAccount(adapter.id) } : {}),
+			...(adding ? { adding } : {}),
 			install: this.installing.has(typeId) ? 'installing' : installState,
 			removable: !isAccount && canUninstall(adapter),
 			signedIn: signedIn === undefined ? 'unknown' : signedIn ? 'yes' : 'no',

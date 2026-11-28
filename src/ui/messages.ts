@@ -55,10 +55,26 @@ export interface AgentCardState {
 	vendor: string;
 	/** Set on an extra account's entry: the id of its agent type. */
 	accountOf?: string;
-	/** Set on an extra account's entry: the name the user gave it. */
+	/** The name the user gave the account; on a type entry, the name of its primary account once added. */
 	accountName?: string;
-	/** Set only on a type entry that supports accounts; its presence means "draw as an account card". */
+	/** Whether the entry is an account that was added; a type entry without one draws no row. */
+	added: boolean;
+	/** Set only on a type entry: the card switch of every account of the type. */
 	accountsEnabled?: boolean;
+	/** Set only on a type entry: whether the type can take one more account here. */
+	canAddAccount?: boolean;
+	/** Set only on a type entry while an account of it is being added, or after that failed. */
+	adding?: AddingAccountView;
+}
+
+/** An account being added, as the card shows it. */
+export interface AddingAccountView {
+	name: string;
+	/** The id the account gets, which also names its sign-in page. */
+	accountId: string;
+	step: 'signIn' | 'usage' | 'failed';
+	message?: string;
+	signInUrl?: { url: string; message: string; codeEntry?: boolean };
 }
 
 /** One key-based provider as the page draws it. The key itself never travels; `hasKey` says one is saved. */
@@ -93,6 +109,8 @@ export interface ProviderTypeView {
 	defaultBaseUrl: string;
 	keyPrefix?: string;
 	keyHelpUrl?: string;
+	/** Set while an account of the type is being added, or after that failed. */
+	adding?: { name: string; step: 'key' | 'usage' | 'failed'; message?: string };
 }
 
 /** The names the Models page edits: each agent's provider and its models, with the name the agent itself gives them. */
@@ -212,6 +230,8 @@ export type FromWebview =
 	| { type: 'setEnabled'; agentId: string; enabled: boolean }
 	/** `agentId` is the type id. */
 	| { type: 'addAccount'; agentId: string; name: string }
+	/** `agentId` is the type id. */
+	| { type: 'cancelAddAccount'; agentId: string }
 	| { type: 'removeAccount'; agentId: string }
 	| { type: 'setAccountsEnabled'; agentId: string; enabled: boolean }
 	| { type: 'setSetting'; agentId: string; key: string; value: SettingValue }
@@ -219,6 +239,8 @@ export type FromWebview =
 	| { type: 'setModelName'; agentId: string; model: string; name: string }
 	| { type: 'refreshModels' }
 	| { type: 'addProvider'; providerType: string; label: string; key: string }
+	/** Forgets the failure the last add of the type left. */
+	| { type: 'dismissProviderAdd'; providerType: string }
 	| { type: 'removeProvider' | 'refreshProviderModels' | 'refreshProviderUsage'; providerId: string }
 	| { type: 'setProviderEnabled'; providerId: string; enabled: boolean }
 	| { type: 'replaceProviderKey'; providerId: string; key: string }

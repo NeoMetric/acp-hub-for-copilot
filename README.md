@@ -24,7 +24,7 @@ You need **Node.js**, a checkout of this repository, and access to at least one 
 1. `npm ci`, then `npm run compile`.
 2. `npm run server`. It prints a link like `http://127.0.0.1:<port>/?token=<token>`.
 3. Open the link once; a cookie keeps the control page signed in afterwards.
-4. Install an agent and sign in from its card. Agents sign in with your plan's account only; to pay per token with a key, add an API Key provider instead. For Claude, **Sign in** opens a page that ends in a code; paste it into the card.
+4. Install an agent, then choose **Add account** on its card and sign in. Agents sign in with your plan's account only; to pay per token with a key, add an API Key provider instead. For Claude, **Sign in** opens a page that ends in a code; paste it into the card.
 5. Point a client at the server (below).
 
 ## Using it from a client
@@ -68,21 +68,23 @@ The optional extension needs **VS Code 1.105+** and **GitHub Copilot Chat**. It 
 
 ## Accounts
 
-Claude and Codex can have more than one account (Windows only for now); Antigravity cannot.
+Agents and API Key providers are both used through accounts, and every account, the first one included, is added the same way.
 
-- **Add** a named account under **+ Add account** in the card's ⚙; your existing one shows as **Default**.
-- **Each account** has its own switch, sign-in and usage bars. The card's **Enabled** switch turns all of them off.
-- **Ids.** Account `Work` on Claude is the agent `claude-work`, with models `claude-work/<model>` and the picker group `Claude Agent · Work`.
+- **Add account** on a card asks for a name, then the credential: a sign-in for an agent, a key for a provider. The account appears only once the credential is accepted and its usage has been read. A closed sign-in, a rejected key or a failed read adds nothing, and the panel says why so you can try again.
+- **More than one account** per agent works for Claude and Codex, on Windows only for now; Antigravity has one.
+- **Each account** is a row with its own switch and usage bars. Its ⋯ menu has **Sign in again** (agents), **Replace API key** (providers) and **Remove account**. The card's **Enabled** switch turns all of them off.
+- **Ids.** The first account of a type keeps the short id, so its models are `claude/<model>`. Later ones carry their name: account `Work` on Claude is `claude-work`, with models `claude-work/<model>` and the picker group `Claude Agent · Work`.
+- **Upgrading.** An agent you were signed in to becomes its first account, named **Default**. An agent you never signed in to waits for **Add account**.
+- **Remove account** deletes what the hub keeps for it. For an extra agent account that is its sign-in, chats and folder; removing an agent's first account leaves the agent's own login on this computer.
 - **Reload** the VS Code window after adding or removing an account.
-- **Remove account** deletes its login, chats and folder.
 
 ## API Key providers
 
 A key-based provider is a plain HTTP model API that you reach with an API key. It sits beside your agents. OpenCode Go and OpenRouter are supported.
 
-- **Add API Key provider** in the control page opens a menu of types not yet configured. Pick one and save its first key; no label is needed. A key the provider rejects is not saved.
-- **One card per type.** Add another key under **Settings > Add account**, with a label (1 to 20 letters, digits, spaces or hyphens). Each account has its own key, switch and usage; the card's switch changes all its accounts.
-- **Ids.** The first account uses the bare prefix, such as `opencode/<model>`. A named account uses a hyphen, such as `opencode-work/<model>`. Existing labelled providers keep their names, IDs, keys and model references; no Default account is invented for them.
+- **Add API Key provider** in the control page opens a menu of types not yet configured; pick one to get its card.
+- **Add account** on the card takes a name (1 to 20 letters, digits, spaces or hyphens) and a key. The key must be accepted and, where the provider reports usage, the usage read; a provider that cannot be reached saves nothing. Each account has its own key, switch and usage; the card's switch changes all its accounts.
+- **Ids.** The first account uses the bare prefix, such as `opencode/<model>`. Later ones use a hyphen, such as `opencode-work/<model>`. Existing providers keep their names, IDs, keys and model references; an unnamed one shows as **Default**.
 - **Connection settings** are in the card's **Settings**. Saving a base URL or headers applies that setting to all accounts of the type. Existing differences are kept until you save; new accounts inherit the first account's connection settings.
 - **Remove account** deletes that account, its key and its saved model list.
 - **Known limitation.** The VS Code picker does not send thinking back. A reasoning model that needs `reasoning_content` on tool-call turns may refuse the request.

@@ -6,10 +6,9 @@
 /// <reference lib="dom" />
 
 import { attentionOf } from './attention';
-import { providerIdOf } from '../core/provider';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { renderAttention, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { accountIdPreview, providerIdPreview, renderAttention, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -47,6 +46,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	const nameDrafts = new Map<string, string>();
 	/** The name last sent with addAccount, by type id, until an account of that name shows up. */
 	const pendingAdds = new Map<string, string>();
+	/** The agent types whose add panel is open. */
+	const addOpen = new Set<string>();
 
 	/** The key-based providers and the types that can be added; the Providers section is drawn only when the host has them. */
 	let providers: ProviderCardState[] | undefined;
@@ -54,6 +55,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	let providerNotice: string | undefined;
 	let localProviderNotice: string | undefined;
 	const addingProviders = new Set<string>();
+	/** The provider types whose add panel is open. */
+	const providerAddOpen = new Set<string>();
 	const providerSettings = new Set<string>();
 	const providerLabels = new Map<string, string>();
 	const providerAddKeys = new Map<string, string>();
@@ -95,27 +98,40 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	function restoreNameDrafts(): void {
 		for (const input of Array.from(root.querySelectorAll?.('input[data-account-name]') ?? []) as HTMLInputElement[]) {
-			if (input.dataset?.accountName !== undefined) {
-				input.value = nameDrafts.get(input.dataset.agent ?? '') ?? '';
+			// Without a draft the field keeps what the card drew, such as the name of a failed attempt.
+			const draft = nameDrafts.get(input.dataset?.agent ?? '');
+			if (input.dataset?.accountName !== undefined && draft !== undefined) {
+				input.value = draft;
 			}
 		}
 	}
 
 	function addAccount(agentId: string): void {
-		const name = nameDrafts.get(agentId) ?? '';
+		const type = agents.find(agent => agent.id === agentId);
+		const name = (nameDrafts.get(agentId) ?? type?.adding?.name ?? '').trim();
 		// The draft stays until the state shows the account, so a refused name is not lost.
-		pendingAdds.set(agentId, name.trim().toLowerCase());
+		pendingAdds.set(agentId, name.toLowerCase());
 		transport.send({ type: 'addAccount', agentId, name });
 		draw();
 	}
 
+	function closeAddAccount(agentId: string): void {
+		addOpen.delete(agentId);
+		nameDrafts.delete(agentId);
+		pendingAdds.delete(agentId);
+	}
+
+	function focusField(selector: string): void {
+		(root.querySelector?.(selector) as HTMLInputElement | null | undefined)?.focus();
+	}
+
 	function renderAgents(): string {
 		if (!providers) {
-			return renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts });
+			return renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen });
 		}
-		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts });
+		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen });
 		return cards + renderProviders(providers, providerTypes, {
-			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, adding: addingProviders,
+			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, adding: addingProviders, addOpen: providerAddOpen,
 			addDrafts: providerLabels, openSettings: providerSettings, pendingAdds: pendingProviderAdds,
 			urlDrafts, headerDrafts, notice: localProviderNotice ?? providerNotice,
 		});
@@ -145,11 +161,11 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (pendingProviderAdds.has(providerType)) {
 			return;
 		}
-		const additional = providers?.some(provider => provider.type === providerType) === true;
-		const label = additional ? (providerLabels.get(providerType) ?? '').trim() : '';
+		const failedName = providerTypes.find(type => type.type === providerType)?.adding?.name;
+		const label = (providerLabels.get(providerType) ?? failedName ?? '').trim();
 		const key = (providerAddKeys.get(providerType) ?? '').trim();
-		if (!key || (additional && !label)) {
-			localProviderNotice = additional ? 'Enter an account label and a key.' : 'Enter an API key.';
+		if (!key || !label) {
+			localProviderNotice = 'Enter an account name and a key.';
 			draw();
 			return;
 		}
@@ -376,16 +392,25 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		const action = target.dataset.action;
 		const agentId = target.dataset.agent ?? '';
 		const providerType = target.dataset.providerType ?? '';
-		if (action === 'selectProviderType' || action === 'cancelProviderAdd') {
+		if (action === 'selectProviderType' || action === 'openProviderAdd' || action === 'cancelProviderAdd') {
 			if (action === 'selectProviderType') {
 				addingProviders.add(providerType);
+			} else if (action === 'openProviderAdd') {
+				providerAddOpen.add(providerType);
 			} else {
 				addingProviders.delete(providerType);
+				providerAddOpen.delete(providerType);
 				providerAddKeys.delete(providerType);
 				providerLabels.delete(providerType);
+				if (providerTypes.find(type => type.type === providerType)?.adding?.step === 'failed') {
+					transport.send({ type: 'dismissProviderAdd', providerType });
+				}
 			}
 			localProviderNotice = undefined;
 			draw();
+			if (action !== 'cancelProviderAdd') {
+				focusField(`input[data-provider-add="label"][data-provider-type="${providerType}"]`);
+			}
 			return;
 		}
 		if (action === 'toggleProviderSettings') {
@@ -471,6 +496,21 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			addAccount(agentId);
 			return;
 		}
+		if (action === 'openAddAccount') {
+			view = 'agents';
+			addOpen.add(agentId);
+			draw();
+			focusField(`input[data-account-name][data-agent="${agentId}"]`);
+			return;
+		}
+		if (action === 'closeAddAccount' || action === 'cancelAddAccount') {
+			closeAddAccount(agentId);
+			if (action === 'cancelAddAccount') {
+				transport.send({ type: 'cancelAddAccount', agentId });
+			}
+			draw();
+			return;
+		}
 		if (action === 'removeAccount' || action === 'cancelRemoveAccount') {
 			if (action === 'removeAccount') {
 				confirmRemove.add(agentId);
@@ -508,7 +548,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			const type = providerTypes.find(type => type.type === providerType);
 			const preview = root.querySelector?.(`[data-provider-preview="${providerType}"]`);
 			if (preview && type?.idPrefix) {
-				preview.textContent = `${providerIdOf(type.idPrefix, target.value)}/<model>`;
+				const bareTaken = providers?.some(provider => provider.id === type.idPrefix) === true;
+				preview.textContent = `${providerIdPreview(type.idPrefix, bareTaken, target.value)}/<model>`;
 			}
 		} else if (target.dataset?.providerAdd === 'key') {
 			providerAddKeys.set(providerType, target.value);
@@ -526,7 +567,13 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			codeDrafts.set(target.dataset.agent, target.value);
 		}
 		if (target.dataset?.accountName !== undefined && target.dataset.agent) {
-			nameDrafts.set(target.dataset.agent, target.value);
+			const typeId = target.dataset.agent;
+			nameDrafts.set(typeId, target.value);
+			const type = agents.find(agent => agent.id === typeId);
+			const preview = root.querySelector?.(`[data-account-preview="${typeId}"]`);
+			if (preview && type) {
+				preview.textContent = `${accountIdPreview(type.id, type.added, target.value)}/<model>`;
+			}
 		}
 		if (target.dataset?.serverPort !== undefined) {
 			draftPort = target.value;
@@ -633,9 +680,11 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	transport.onState(state => {
 		agents = state.agents;
 		for (const [typeId, name] of pendingAdds) {
-			if (agents.some(agent => agent.accountOf === typeId && agent.accountName?.trim().toLowerCase() === name)) {
-				pendingAdds.delete(typeId);
-				nameDrafts.delete(typeId);
+			const type = agents.find(agent => agent.id === typeId);
+			const added = agents.some(agent => (agent.id === typeId || agent.accountOf === typeId) && agent.added && agent.accountName?.trim().toLowerCase() === name);
+			// A refused or failed attempt keeps the panel and its name, so the next try is one click.
+			if (added && !type?.adding) {
+				closeAddAccount(typeId);
 			}
 		}
 		const previousProviderIds = new Set(providers?.map(provider => provider.id));
@@ -647,8 +696,9 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			if (providers?.some(provider => !previousProviderIds.has(provider.id) && provider.type === type && provider.label.trim().toLowerCase() === label)) {
 				pendingProviderAdds.delete(type);
 				addingProviders.delete(type);
+				providerAddOpen.delete(type);
 				providerLabels.delete(type);
-			} else if (providerNotice) {
+			} else if (providerNotice || providerTypes.find(item => item.type === type)?.adding?.step === 'failed') {
 				pendingProviderAdds.delete(type);
 			}
 		}

@@ -19,6 +19,7 @@ function agent(id: string, over: Partial<AgentCardState> = {}): AgentCardState {
 		signedIn: 'yes',
 		enabled: true,
 		visible: true,
+		added: true,
 		settings: [],
 		usage: { status: 'idle', windows: [] },
 		vendor: id,
