@@ -22,6 +22,9 @@ function newRoot(): string {
 }
 
 function appliedOf(root: string): unknown {
+	if (!fs.existsSync(path.join(root, 'state.json'))) {
+		return undefined;
+	}
 	const document = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')) as { values: Record<string, unknown> };
 	return document.values['migrations.server'];
 }
@@ -69,12 +72,13 @@ describe('migrateServerFiles', () => {
 		expect(report.failed?.id).toBe('2026-11-29-broken');
 	});
 
-	it('runs the registry migrations by default, of which there are none yet', async () => {
+	it('records nothing when the migration list is empty', async () => {
 		const root = newRoot();
 
-		const report = await migrateServerFiles({ root, log: quiet, adapters: [] });
+		const report = await migrateServerFiles({ root, log: quiet, adapters: [], migrations: [] });
 
 		expect(report.applied).toEqual([]);
 		expect(report.failed).toBeUndefined();
+		expect(appliedOf(root)).toBeUndefined();
 	});
 });
