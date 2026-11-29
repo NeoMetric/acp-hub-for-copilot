@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { createHeadlessComposition } from '../composition/headless';
+import { createHeadlessComposition, migrateServerFiles } from '../composition/headless';
 import type { CancellationToken } from '../engine/acp/emitter';
 import type { ToolBridge } from '../engine/chat/types';
 import { McpBridge, type McpToolResult } from '../engine/mcp/bridge';
@@ -87,6 +87,11 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
 	const migrated = await migrateStore({ root, log: stderrLog });
 	if (migrated.failed) {
 		stderrLog(`The store was not fully migrated; starting with what was done: ${migrated.failed.id}`, 'warn');
+	}
+	// Server migrations may move files an agent reads, so they run before any agent can start.
+	const serverMigrated = await migrateServerFiles({ root, log: stderrLog });
+	if (serverMigrated.failed) {
+		stderrLog(`The server files were not fully migrated; starting with what was done: ${serverMigrated.failed.id}`, 'warn');
 	}
 	const config = loadConfig(root, stderrLog);
 	const port = portOf(env.ACP_HUB_PORT, serverPortOf(config));

@@ -113,9 +113,18 @@ export function runStoreMigrations(options: {
 
 /** Opens the store at `root` and runs its migrations; the server awaits this before it builds anything that reads accounts. */
 export function migrateStore(options: { readonly root: string; readonly log: Log }): Promise<MigrationReport> {
+	return runStoreMigrations({ ...openStoreFiles(options), log: options.log });
+}
+
+/** Opens the config and the state of the store at `root`, making the folder when it is not there yet. */
+export function openStoreFiles(options: { readonly root: string; readonly log: Log }): {
+	readonly root: string;
+	readonly config: StoreMigrationContext['config'];
+	readonly state: StateStore;
+} {
 	const root = path.resolve(options.root);
 	fs.mkdirSync(root, { recursive: true });
-	return runStoreMigrations({ root, config: loadConfig(root, options.log), state: createFileStore(root).state, log: options.log });
+	return { root, config: loadConfig(root, options.log), state: createFileStore(root).state };
 }
 
 /** The engine's host, for a process with no window and no workbench. */

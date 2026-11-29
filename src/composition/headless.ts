@@ -32,7 +32,46 @@ import { withScope } from '../core/logging';
 import type { HostPort, Log } from '../engine/ports/host';
 import { agentsRoot } from '../engine/store/paths';
 import { defaultWorkspaceOf } from '../hosts/http/config';
-import { createHeadlessHost, stderrLog, type HeadlessHost } from '../hosts/http/host';
+import { createHeadlessHost, openStoreFiles, stderrLog, type HeadlessHost } from '../hosts/http/host';
+import * as os from 'node:os';
+import { SERVER_MIGRATIONS } from '../../migrations/server';
+import type { ServerMigrationContext } from '../../migrations/server/context';
+import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
+import { killStrayAgents } from '../core/processes';
+
+/**
+ * Runs the server migrations over the files under the store root. The server
+ * awaits this before it builds the composition, so no agent starts, and nothing
+ * reads an account, until the files are in their current shape.
+ */
+export function migrateServerFiles(options: {
+	readonly root: string;
+	readonly log?: Log;
+	readonly adapters?: readonly AgentAdapter[];
+	readonly platform?: NodeJS.Platform;
+	readonly migrations?: readonly Migration<ServerMigrationContext>[];
+}): Promise<MigrationReport> {
+	const log = options.log ?? stderrLog;
+	const { root, config, state } = openStoreFiles({ root: options.root, log });
+	return runMigrations<ServerMigrationContext>({
+		scope: 'server',
+		migrations: options.migrations ?? SERVER_MIGRATIONS,
+		context: {
+			root,
+			config,
+			state,
+			log,
+			agentTypes: (options.adapters ?? ADAPTERS).filter(adapter => !isExtraAccount(adapter)).map(typeIdOf),
+			env: process.env,
+			homedir: os.homedir(),
+			platform: options.platform ?? process.platform,
+			stopLeftovers: killStrayAgents,
+		},
+		state,
+		lockDir: root,
+		log,
+	});
+}
 
 /** What the headless gateway needs to exist. */
 export interface HeadlessCompositionOptions {
