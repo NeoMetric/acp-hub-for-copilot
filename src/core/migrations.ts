@@ -58,18 +58,22 @@ function lockIsStale(lockPath: string): boolean {
 	}
 }
 
-async function acquireLock(lockPath: string): Promise<void> {
+/** Takes the lock and returns the exact content written, so release can tell the file is still ours. */
+async function acquireLock(lockPath: string): Promise<string> {
 	for (;;) {
 		try {
 			const fd = fs.openSync(lockPath, 'wx');
+			const content = JSON.stringify({ pid: process.pid, at: Date.now() });
 			try {
-				fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+				fs.writeSync(fd, content);
 			} finally {
 				fs.closeSync(fd);
 			}
-			return;
+			return content;
 		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+			// Windows reports EPERM, not EEXIST, while another process is deleting the lock.
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== 'EEXIST' && code !== 'EPERM') {
 				throw error;
 			}
 		}
@@ -78,6 +82,16 @@ async function acquireLock(lockPath: string): Promise<void> {
 			continue;
 		}
 		await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+	}
+}
+
+function releaseLock(lockPath: string, content: string): void {
+	try {
+		if (fs.readFileSync(lockPath, 'utf8') === content) {
+			fs.rmSync(lockPath, { force: true });
+		}
+	} catch {
+		// Already gone or unreadable: nothing of ours to remove.
 	}
 }
 
@@ -104,7 +118,7 @@ export async function runMigrations<C>(options: {
 	const { scope, migrations, context, state, lockDir, log } = options;
 	fs.mkdirSync(lockDir, { recursive: true });
 	const lockPath = path.join(lockDir, LOCK_FILE);
-	await acquireLock(lockPath);
+	const owned = await acquireLock(lockPath);
 	try {
 		const done = recorded(state, scope);
 		const applied: string[] = [];
@@ -119,13 +133,19 @@ export async function runMigrations<C>(options: {
 				log(`Migration ${migration.id} failed: ${reason}`, 'error');
 				return { applied, failed: { id: migration.id, error } };
 			}
+			try {
+				await state.update(appliedKey(scope), [...done, migration.id]);
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				log(`Migration ${migration.id} ran but could not be recorded: ${reason}`, 'error');
+				return { applied, failed: { id: migration.id, error } };
+			}
 			done.push(migration.id);
-			await state.update(appliedKey(scope), [...done]);
 			applied.push(migration.id);
 			log(`Migration ${migration.id}: ${migration.description}`, 'info');
 		}
 		return { applied };
 	} finally {
-		fs.rmSync(lockPath, { force: true });
+		releaseLock(lockPath, owned);
 	}
 }

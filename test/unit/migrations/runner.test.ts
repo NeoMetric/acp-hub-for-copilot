@@ -111,6 +111,52 @@ describe('runMigrations', () => {
 		expect(messages.some((m) => m.startsWith('error:') && m.includes('b'))).toBe(true);
 	});
 
+	it('reports a failure to record instead of throwing, and stops', async () => {
+		const map = new Map<string, unknown>();
+		const store = stateOver(map);
+		const failing: StateStore = {
+			...store,
+			update: async (key, value) => {
+				if ((value as string[]).includes('b')) {
+					throw new Error('disk full');
+				}
+				await store.update(key, value);
+			},
+		};
+		const ran: string[] = [];
+		const report = await runMigrations({
+			scope: 's',
+			migrations: [migration('a', ran), migration('b', ran), migration('c', ran)],
+			context: null,
+			state: failing,
+			lockDir: dir,
+			log,
+		});
+		expect(ran).toEqual(['a', 'b']);
+		expect(report.applied).toEqual(['a']);
+		expect(report.failed?.id).toBe('b');
+		expect(map.get('migrations.s')).toEqual(['a']);
+		expect(fs.existsSync(path.join(dir, '.migrations.lock'))).toBe(false);
+	});
+
+	it('leaves a lock that another owner now holds', async () => {
+		const lockPath = path.join(dir, '.migrations.lock');
+		const theirs = JSON.stringify({ pid: process.pid + 1, at: Date.now() });
+		await runMigrations({
+			scope: 's',
+			migrations: [
+				migration('a', [], async () => {
+					fs.writeFileSync(lockPath, theirs);
+				}),
+			],
+			context: null,
+			state: stateOver(new Map()),
+			lockDir: dir,
+			log,
+		});
+		expect(fs.readFileSync(lockPath, 'utf8')).toBe(theirs);
+	});
+
 	it('a second runner waits for the lock and applies nothing', async () => {
 		const shared = new Map<string, unknown>();
 		const ran: string[] = [];
