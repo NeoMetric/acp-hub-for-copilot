@@ -143,7 +143,7 @@ describe('syncModels', () => {
 
 	it('keeps the entries it did not write', async () => {
 		const { deps, providersFile } = await setup([wireOf('sonnet', 'Fast one')]);
-		fs.writeFileSync(providersFile, JSON.stringify({ providers: [{ name: 'github' }, { name: 'acp-hub' }], models: [{ id: 'keep', provider: 'github' }, { id: 'drop', provider: 'acp-hub' }] }));
+		fs.writeFileSync(providersFile, JSON.stringify({ providers: [{ name: 'github' }], models: [{ id: 'keep', provider: 'github' }] }));
 
 		await syncModels(deps);
 

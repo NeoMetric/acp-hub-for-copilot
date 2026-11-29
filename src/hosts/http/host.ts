@@ -6,10 +6,13 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { STORE_MIGRATIONS } from '../../../migrations/store';
+import type { StoreMigrationContext } from '../../../migrations/store/context';
+import { runMigrations, type MigrationReport } from '../../core/migrations';
 import { textOf } from '../../engine/chat/messages';
 import type { ChatMessage, ChatRequest } from '../../engine/model/chat';
 import { DEFAULT_CHAT_OWNER, type ChatIdentity, type HostPort, type Log } from '../../engine/ports/host';
-import type { ConfigReader } from '../../engine/ports/state';
+import type { ConfigReader, StateStore } from '../../engine/ports/state';
 import { createFileStore } from '../../engine/store/fileStore';
 import { defaultWorkspaceOf, loadConfig } from './config';
 import type { AcpRequestExtras } from './wire';
@@ -85,6 +88,43 @@ export interface HeadlessHostOptions {
 export interface HeadlessHost extends HostPort {
 	/** Writes one `acpHub.<key>` value into `config.json`. */
 	writeSetting(key: string, value: unknown): Promise<void>;
+}
+
+/**
+ * Runs the store migrations over a config and a state. The server and the
+ * extension both call this once the store is opened and before anything reads it.
+ */
+export function runStoreMigrations(options: {
+	readonly root: string;
+	readonly config: StoreMigrationContext['config'];
+	readonly state: StateStore;
+	readonly log: Log;
+}): Promise<MigrationReport> {
+	const { root, config, state, log } = options;
+	return runMigrations({
+		scope: 'store',
+		migrations: STORE_MIGRATIONS,
+		context: { config, state, log },
+		state,
+		lockDir: root,
+		log,
+	});
+}
+
+/** Opens the store at `root` and runs its migrations; the server awaits this before it builds anything that reads accounts. */
+export function migrateStore(options: { readonly root: string; readonly log: Log }): Promise<MigrationReport> {
+	return runStoreMigrations({ ...openStoreFiles(options), log: options.log });
+}
+
+/** Opens the config and the state of the store at `root`, making the folder when it is not there yet. */
+export function openStoreFiles(options: { readonly root: string; readonly log: Log }): {
+	readonly root: string;
+	readonly config: StoreMigrationContext['config'];
+	readonly state: StateStore;
+} {
+	const root = path.resolve(options.root);
+	fs.mkdirSync(root, { recursive: true });
+	return { root, config: loadConfig(root, options.log), state: createFileStore(root).state };
 }
 
 /** The engine's host, for a process with no window and no workbench. */

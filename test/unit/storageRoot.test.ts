@@ -141,7 +141,7 @@ afterEach(async () => {
 
 describe('the agent storage root', () => {
 	it('installs an agent at <root>/agents/<id> in the extension and in the headless composition alike', async () => {
-		activate({
+		await activate({
 			subscriptions: [],
 			globalStorageUri: { fsPath: path.join(root, 'vscode-storage') },
 			extensionUri: { fsPath: extensionDir },
@@ -149,7 +149,6 @@ describe('the agent storage root', () => {
 			globalState: { get: () => undefined, update: async () => undefined, keys: () => [] },
 		} as never);
 
-		const expected = (id: string): string => path.join(root, 'agents', id);
 		// The window shares one store with the server, and roots a chat in the agents folder when it has no folder of its own.
 		expect(mocks.linkRoots).toEqual([root]);
 		expect(mocks.windowFolders.length).toBeGreaterThan(0);
@@ -162,7 +161,7 @@ describe('the agent storage root', () => {
 		for (const adapter of composition.adapters) {
 			const service = mocks.services.get(adapter.id);
 			expect(service, adapter.id).toBeDefined();
-			expect((await service!.resolveLaunch())?.storageDir, adapter.id).toBe(expected(adapter.id));
+			expect((await service!.resolveLaunch())?.storageDir, adapter.id).toBe(path.join(root, 'accounts', adapter.id));
 		}
 		await composition.close();
 

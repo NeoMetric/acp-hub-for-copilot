@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as path from 'node:path';
+import { claudeAdapter } from '../../src/adapters/claude';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
 import { signIn, terminalMethodsFrom, validateApiKey } from '../../src/core/auth';
 
@@ -90,6 +92,16 @@ describe('signIn with a terminal', () => {
 			shellArgs: ['/x/entry.js', ...LOGIN, '--x'],
 			env: { ELECTRON_RUN_AS_NODE: '1' },
 		}));
+	});
+
+	it('signs the default Claude account in to a folder under its own storage', async () => {
+		const runTerminal = vi.fn().mockResolvedValue(undefined);
+		const claudeCtx = { entryPath: '/x/entry.js', storageDir: path.join('C:/hub', 'accounts', 'claude') } as LaunchContext;
+		const method = claudeAdapter.auth[0];
+
+		await signIn(claudeAdapter, { kind: 'terminal', method }, { ctx: claudeCtx, runTerminal });
+
+		expect(runTerminal.mock.calls[0][0].env.CLAUDE_CONFIG_DIR).toBe(path.join(claudeCtx.storageDir, 'claude-config'));
 	});
 
 	it('rejects a method that does not match the allowed command', async () => {

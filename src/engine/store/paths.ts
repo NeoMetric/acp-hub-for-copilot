@@ -28,6 +28,16 @@ export function agentsRoot(root: string): string {
 	return path.join(path.resolve(root), 'agents');
 }
 
+/** The folder every account keeps its own data in, one folder per account key. */
+export function accountsRoot(root: string): string {
+	return path.join(path.resolve(root), 'accounts');
+}
+
+/** The folder one account keeps its data in. */
+export function accountFolder(root: string, key: string): string {
+	return path.join(accountsRoot(root), key);
+}
+
 /**
  * The folder the token usage of finished turns is kept in, below the store
  * root. A server writes it, and the page reads it; it settles nowhere else.

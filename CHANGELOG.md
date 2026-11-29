@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Every account has its own folder.** Each account runs from `accounts/<key>/` in the store, with its own sign-in (`claude-config` for Claude, `codex-home` for Codex), workspace, logs and chats. The hub no longer uses `~/.claude` (the update reads it once, read-only, to copy your saved chats), so it cannot sign you out of, or be signed out by, other Claude apps.
+- **Sign in to Claude once after updating.** The default Claude account is signed out one time and the control page says why. Your chats are kept: saved Claude sessions are copied into the account's folder. Codex and Google keep their sign-ins; they move with the account.
+- **Upgrade code lives in `migrations/`.** One-time upgrades are small dated migrations, run once and recorded in state, with the rules in `migrations/README.md`.
+- API version 4. The extension requires a server that reports 4, so update both together.
 - **Account names.** An account has a fixed key, an optional name (blank is the type's default) and a model-id prefix. A name is 0 to 20 letters, digits, spaces or hyphens. The default account uses the bare prefix (`claude/<model>`, `opencode/<model>`); a named one uses `<base>-<name>`.
 - **Rename an account.** Its models take the new id and the old id keeps working until you remove it on the control page. A name cannot take an id another account still answers to, and renaming back restores the old id. The picker group changes with the name, so VS Code forgets the models picked in it: pick them again after the reload.
 - **Accounts are stored under new settings.** Agent accounts move to `acpHub.agentAccounts.<type>` and API Key providers to `acpHub.providerAccounts`. The old `acpHub.accounts.<type>` and `acpHub.providers` are kept as they were and no longer written.

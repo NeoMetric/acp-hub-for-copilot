@@ -16,7 +16,7 @@ export const SERVER_NAME = 'acp-hub';
  * The version of this contract. A server that does not name a version is older
  * than this one and cannot be talked to.
  */
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 
 /** `POST /shutdown`: asks a server that was given a way to stop to close, agents and all. */
 export const SHUTDOWN_ROUTE = '/shutdown';

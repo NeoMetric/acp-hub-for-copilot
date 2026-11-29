@@ -104,8 +104,8 @@ afterEach(async () => {
 	fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
-function activateOnce(extensionMode = 2): void {
-	activate({
+function activateOnce(extensionMode = 2): Promise<void> {
+	return activate({
 		extensionMode,
 		subscriptions: [],
 		globalStorageUri: { fsPath: path.join(root, 'global-storage') },
@@ -130,7 +130,7 @@ describe('provider groups in the manifest', () => {
 		.contributes.languageModelChatProviders.map((entry: { vendor: string }) => entry.vendor);
 
 	it('keeps the group of a provider that is switched off, without asking for a reload', async () => {
-		activateOnce(1);
+		await activateOnce(1);
 		draw(provider());
 		await new Promise(resolve => setTimeout(resolve, 10));
 		expect(mocks.info).toHaveLength(1);
@@ -142,7 +142,7 @@ describe('provider groups in the manifest', () => {
 	});
 
 	it('keeps the group of a provider without a key, and still drops one that is gone', async () => {
-		activateOnce(1);
+		await activateOnce(1);
 		draw(provider({ hasKey: false }));
 		await new Promise(resolve => setTimeout(resolve, 10));
 		expect(vendors()).toContain('OpenCode Go · Work');

@@ -50,7 +50,7 @@ describe('provider directory and catalog', () => {
 	beforeEach(async () => {
 		root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-catalog-'));
 		store = createFileStore(root);
-		config = { providers: [{ id: ID, type: 'opencode-go', label: 'work' }] };
+		config = { providerAccounts: [{ id: ID, type: 'opencode-go', label: 'work', prefix: ID, aliases: [] }] };
 		listModels = async () => MODELS;
 		calls = [];
 		logs = [];
@@ -108,14 +108,14 @@ describe('provider directory and catalog', () => {
 	});
 
 	it('gives no call context without a key, and skips headers that fail validation', async () => {
-		config = { providers: [{ id: ID, type: 'opencode-go', label: 'work', headers: { 'X-Org': 'a' } }] };
+		config = { providerAccounts: [{ id: ID, type: 'opencode-go', label: 'work', prefix: ID, aliases: [], headers: { 'X-Org': 'a' } }] };
 		const { directory } = build();
 		expect((await directory.callOf(ID))?.headers).toEqual({ 'X-Org': 'a' });
 		expect((await directory.callOf(ID))?.baseUrl).toBe('https://example.test/v1');
 		await store.secrets.delete(ID);
 		expect(await directory.callOf(ID)).toBeUndefined();
 
-		config = { providers: [{ id: ID, type: 'opencode-go', label: 'work', headers: { Host: 'x' } }] };
+		config = { providerAccounts: [{ id: ID, type: 'opencode-go', label: 'work', prefix: ID, aliases: [], headers: { Host: 'x' } }] };
 		await store.secrets.set(ID, 'k');
 		expect((await build().directory.callOf(ID))?.headers).toEqual({});
 	});

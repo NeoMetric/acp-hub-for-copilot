@@ -4,15 +4,19 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { SERVER_MIGRATIONS } from '../../migrations/server';
+import type { ServerMigrationContext } from '../../migrations/server/context';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountDisplayName, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, migratePrimaryAccounts, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
+import { accountAdapter, accountDisplayName, accountEnvironment, accountsSupported, extraAccounts, isExtraAccount, isServing, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
 import type { PrefixOwner } from '../core/accountNames';
-import { copyProvidersForward } from '../core/providerRecords';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
 import { findInstalled } from '../core/installers';
+import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
+import { killStrayAgents } from '../core/processes';
 import { readAgentSettings } from '../core/settings';
 import { ChatService } from '../engine/chat/ChatService';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
@@ -31,9 +35,43 @@ import type { ChatRequest } from '../engine/model/chat';
 import { ControlService, type ControlSurface } from '../engine/control/ControlService';
 import { withScope } from '../core/logging';
 import type { HostPort, Log } from '../engine/ports/host';
-import { agentsRoot } from '../engine/store/paths';
+import { accountFolder, accountsRoot, agentsRoot } from '../engine/store/paths';
 import { defaultWorkspaceOf } from '../hosts/http/config';
-import { createHeadlessHost, stderrLog, type HeadlessHost } from '../hosts/http/host';
+import { createHeadlessHost, openStoreFiles, stderrLog, type HeadlessHost } from '../hosts/http/host';
+
+/**
+ * Runs the server migrations over the files under the store root. The server
+ * awaits this before it builds the composition, so no agent starts, and nothing
+ * reads an account, until the files are in their current shape.
+ */
+export function migrateServerFiles(options: {
+	readonly root: string;
+	readonly log?: Log;
+	readonly adapters?: readonly AgentAdapter[];
+	readonly platform?: NodeJS.Platform;
+	readonly migrations?: readonly Migration<ServerMigrationContext>[];
+}): Promise<MigrationReport> {
+	const log = options.log ?? stderrLog;
+	const { root, config, state } = openStoreFiles({ root: options.root, log });
+	return runMigrations<ServerMigrationContext>({
+		scope: 'server',
+		migrations: options.migrations ?? SERVER_MIGRATIONS,
+		context: {
+			root,
+			config,
+			state,
+			log,
+			agentTypes: (options.adapters ?? ADAPTERS).filter(adapter => !isExtraAccount(adapter)).map(typeIdOf),
+			env: process.env,
+			homedir: os.homedir(),
+			platform: options.platform ?? process.platform,
+			stopLeftovers: killStrayAgents,
+		},
+		state,
+		lockDir: root,
+		log,
+	});
+}
 
 /** What the headless gateway needs to exist. */
 export interface HeadlessCompositionOptions {
@@ -123,28 +161,13 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 	const log = options.log ?? stderrLog;
 	const extensionDir = options.extensionDir ?? process.cwd();
 	const platform = options.platform ?? process.platform;
-	// One array, changed in place, so everything holding it sees accounts come and go.
+	// The caller migrates the store first (see `migrateStore`), so every read below sees the current shape.
 	const host = createHeadlessHost({ root, log, owner: options.owner });
+	// One array, changed in place, so everything holding it sees accounts come and go.
 	const bases = options.adapters ?? ADAPTERS;
 	const adapters: AgentAdapter[] = bases.map(base => namedAdapter(base, () => readAccounts(host.settings, typeIdOf(base)).find(record => record.id === base.id)));
 	/** Writes started while the gateway is built; closing waits for them, so none lands in a folder being removed. */
 	const startup: Promise<void>[] = [];
-	startup.push(copyAccountsForward({
-		typeIds: adapters.map(adapter => adapter.id),
-		config: host.settings,
-		write: (key, value) => host.writeSetting(key, value),
-		warn: message => log(message, 'warn'),
-	}).then(() => migratePrimaryAccounts({
-		adapters,
-		config: host.settings,
-		state: host.state,
-		write: (key, value) => host.writeSetting(key, value),
-	})).catch(error => log(`Could not keep the signed-in agents as accounts: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
-	startup.push(copyProvidersForward({
-		config: host.settings,
-		write: (key, value) => host.writeSetting(key, value),
-		warn: message => log(message, 'warn'),
-	}).catch(error => log(`Could not copy the provider accounts to their new setting: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 	for (const base of bases) {
 		const warn = (message: string): void => withScope(log, base.id)(message, 'warn');
 		const extras = extraAccounts(readAccounts(host.settings, base.id, warn), base.id);
@@ -255,7 +278,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}
 		return {
 			...installed,
-			storageDir: path.join(agentsDir, adapter.id),
+			storageDir: accountFolder(root, adapter.id),
 			settings,
 			workspaceFolder: workspaceFolder(),
 		};
@@ -274,7 +297,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			isEnabled: () => isServing(adapter, host.settings),
 			client: { onSignInUrl: prompt => control.reportSignInUrl(adapter.id, prompt) },
 			transcriptOptions,
-			dumpRequest: (request, settings) => dumpRequest(path.join(agentsDir, adapter.id, 'requests'), request, settings, withScope(log, adapter.id)),
+			dumpRequest: (request, settings) => dumpRequest(path.join(accountFolder(root, adapter.id), 'requests'), request, settings, withScope(log, adapter.id)),
 			refineWindow: (model, size) => { windowsOf(adapter.id).set(model, size); },
 			finished: turn => {
 				usage.recordTurn(adapter.id, adapter.reportsCache === false ? undefined : turn.usage, turn.background);
@@ -337,6 +360,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		settings: host.settings,
 		usage,
 		install,
+		accountsDir: accountsRoot(root),
 		platform,
 		owners: prefixOwners,
 		reservedBases,
@@ -367,7 +391,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				}
 				const terminal = adapter.auth.find(method => method.kind === 'oauth-browser' && method.terminalCommand);
 				if (terminal?.kind === 'oauth-browser' && terminal.terminalCommand) {
-					const accountEnv = isExtraAccount(adapter) && adapter.accounts ? adapter.accounts.environment(launch.storageDir) : {};
+					const accountEnv = accountEnvironment(adapter, launch.storageDir);
 					// A server has no terminal to open, so it runs the login program itself: the page shows the
 					// address the program prints and hands back the code that address ends in.
 					logins.get(adapter.id)?.cancel();
@@ -399,7 +423,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 					// The program could not start or printed no address, so the page hands over the command to run by hand.
 					let command = ['node', `"${launch.entryPath}"`, ...terminal.terminalCommand].join(' ');
 					let where = 'one';
-					if (isExtraAccount(adapter) && adapter.accounts) {
+					if (Object.keys(accountEnv).length > 0) {
 						// The account keeps its own sign-in in a folder the variables name, so the command sets them first.
 						command = Object.entries(accountEnv)
 							.map(([name, value]) => `$env:${name}='${value.replace(/'/g, "''")}'; `)

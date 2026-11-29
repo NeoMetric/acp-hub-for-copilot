@@ -81,9 +81,9 @@ export interface LaunchSpec {
 
 /** What an agent needs to run as more than one account. */
 export interface AccountSupport {
-	/** The variables that give an extra account its own sign-in state; `storageDir` is the account's own folder. */
+	/** The variables that give every account its own sign-in state; `storageDir` is the account's own folder. */
 	environment(storageDir: string): Record<string, string>;
-	/** Credential variables of the surrounding environment that an extra account must not inherit. */
+	/** Credential variables of the surrounding environment that no account may inherit. */
 	inheritedCredentials: readonly string[];
 }
 

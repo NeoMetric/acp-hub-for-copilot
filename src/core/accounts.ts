@@ -1,5 +1,5 @@
 import type { AgentAdapter, LaunchContext, LaunchSpec } from './adapter';
-import { isValidPrefix, legacyAccount } from './accountNames';
+import { isValidPrefix } from './accountNames';
 import type { ConfigReader } from './settings';
 import { settingKey } from './settings';
 
@@ -27,11 +27,6 @@ const ID_SHAPE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /** The key the records of a type are stored under, without the `acpHub.` prefix. */
 export function accountsKey(typeId: string): string {
 	return `agentAccounts.${typeId}`;
-}
-
-/** The key the records were stored under before they had prefixes. Only read, never written. */
-export function legacyAccountsKey(typeId: string): string {
-	return `accounts.${typeId}`;
 }
 
 /** The id of the adapter whose folder holds the program: the type id for an account copy. */
@@ -78,9 +73,28 @@ export function typeDisplayNameOf(adapter: AgentAdapter): string {
 /** The adapter of an agent's own sign-in, named by its stored record each time it is read. */
 export function namedAdapter(base: AgentAdapter, record: () => AccountRecord | undefined): AgentAdapter {
 	const original = originals.get(base) ?? base;
-	const named = Object.defineProperties({ ...original }, Object.getOwnPropertyDescriptors(nameLive(original, record)));
+	const named = Object.defineProperties({
+		...original,
+		launch: (ctx: LaunchContext): LaunchSpec => withAccountEnvironment(original, ctx),
+	}, Object.getOwnPropertyDescriptors(nameLive(original, record)));
 	originals.set(named, original);
 	return named;
+}
+
+/** The variables that give an account its own sign-in state; `storageDir` is the account's own folder. */
+export function accountEnvironment(adapter: AgentAdapter, storageDir: string): Record<string, string> {
+	return adapter.accounts?.environment(storageDir) ?? {};
+}
+
+/** Launches the adapter with the account's sign-in folder set and the credentials it must not inherit removed. */
+function withAccountEnvironment(original: AgentAdapter, ctx: LaunchContext): LaunchSpec {
+	const spec = original.launch(ctx);
+	const support = original.accounts;
+	if (!support) {
+		return spec;
+	}
+	const unsetEnv = [...(spec.unsetEnv ?? []), ...support.inheritedCredentials.filter(name => !(name in spec.env))];
+	return { ...spec, env: { ...spec.env, ...accountEnvironment(original, ctx.storageDir) }, unsetEnv };
 }
 
 /** A copy of the adapter that runs as one more account of the same agent, named by its stored record each time it is read. */
@@ -90,15 +104,7 @@ export function accountAdapter(base: AgentAdapter, key: string, record: () => Ac
 		...original,
 		id: key,
 		installId: typeIdOf(original),
-		launch(ctx: LaunchContext): LaunchSpec {
-			const spec = original.launch(ctx);
-			const support = original.accounts;
-			if (!support) {
-				return spec;
-			}
-			const unsetEnv = [...(spec.unsetEnv ?? []), ...support.inheritedCredentials.filter(name => !(name in spec.env))];
-			return { ...spec, env: { ...spec.env, ...support.environment(ctx.storageDir) }, unsetEnv };
-		},
+		launch: (ctx: LaunchContext): LaunchSpec => withAccountEnvironment(original, ctx),
 	}, Object.getOwnPropertyDescriptors(nameLive(original, record)));
 	originals.set(account, original);
 	return account;
@@ -106,10 +112,8 @@ export function accountAdapter(base: AgentAdapter, key: string, record: () => Ac
 
 /** The stored records of a type; an entry that cannot be used is dropped and reported. */
 export function readAccounts(config: ConfigReader, typeId: string, warn: (message: string) => void = () => { }): AccountRecord[] {
-	const current = config.get<unknown>(accountsKey(typeId));
-	const legacy = current === undefined;
-	const key = legacy ? legacyAccountsKey(typeId) : accountsKey(typeId);
-	const stored = legacy ? config.get<unknown>(key) : current;
+	const key = accountsKey(typeId);
+	const stored = config.get<unknown>(key);
 	if (!Array.isArray(stored)) {
 		return [];
 	}
@@ -130,7 +134,7 @@ export function readAccounts(config: ConfigReader, typeId: string, warn: (messag
 			warn(`The account "${record.id}" is listed twice; the later entry was ignored.`);
 			continue;
 		}
-		const account = legacy ? legacyAccount({ id: record.id, name: record.name }, typeId) : currentAccount({ ...record, id: record.id, name: record.name }, warn);
+		const account = currentAccount({ ...record, id: record.id, name: record.name }, warn);
 		if (!account) {
 			continue;
 		}
@@ -161,22 +165,6 @@ function currentAccount(record: Partial<AccountRecord> & { id: string; name: str
 	return { id: record.id, name: record.name, prefix: record.prefix, aliases };
 }
 
-/**
- * Copies the records of a type from the old key to the new one, where the new one is not set
- * yet. The old key is left as it is. What it writes is what {@link readAccounts} returns before it.
- */
-export async function copyAccountsForward(options: {
-	readonly typeIds: readonly string[];
-	readonly config: ConfigReader;
-	write(key: string, value: AccountRecord[]): Promise<void>;
-	warn?: (message: string) => void;
-}): Promise<void> {
-	for (const typeId of options.typeIds) {
-		if (options.config.get<unknown>(accountsKey(typeId)) === undefined && Array.isArray(options.config.get<unknown>(legacyAccountsKey(typeId)))) {
-			await options.write(accountsKey(typeId), readAccounts(options.config, typeId, options.warn));
-		}
-	}
-}
 /** The extra accounts of a type: every record but the primary one. */
 export function extraAccounts(records: readonly AccountRecord[], typeId: string): AccountRecord[] {
 	return records.filter(record => record.id !== typeId);
@@ -197,41 +185,4 @@ export function isServing(adapter: AgentAdapter, config: ConfigReader): boolean 
 		return false;
 	}
 	return config.get<boolean>(settingKey(typeIdOf(adapter), ACCOUNTS_ENABLED_KEY)) !== false;
-}
-
-/** The state key that records the one pass of {@link migratePrimaryAccounts}. */
-export const PRIMARY_ACCOUNTS_MIGRATED = 'accounts.primaryMigrated';
-
-/** The name an agent's own sign-in gets when it becomes an account on upgrade. */
-export const MIGRATED_ACCOUNT_NAME = '';
-
-/**
- * Before accounts were explicit, every installed agent served on its own sign-in. Once, a
- * type whose sign-in the store remembers as working gets a primary record, so an upgrade
- * keeps the agents that worked. A type nobody signed in to is left for Add account. The writes
- * start before this returns, so a store that applies them in memory first sees them at once.
- */
-export function migratePrimaryAccounts(options: {
-	readonly adapters: readonly AgentAdapter[];
-	readonly config: ConfigReader;
-	readonly state: { get<T>(key: string): T | undefined; update(key: string, value: unknown): Promise<void> };
-	write(key: string, value: AccountRecord[]): Promise<void>;
-}): Promise<void> {
-	const { adapters, config, state } = options;
-	if (state.get<boolean>(PRIMARY_ACCOUNTS_MIGRATED) === true) {
-		return Promise.resolve();
-	}
-	const writes: Promise<void>[] = [];
-	for (const adapter of adapters) {
-		if (isExtraAccount(adapter)) {
-			continue;
-		}
-		const records = readAccounts(config, adapter.id);
-		if (records.some(record => record.id === adapter.id) || state.get<boolean>(`signedIn.${adapter.id}`) !== true) {
-			continue;
-		}
-		writes.push(options.write(accountsKey(adapter.id), [{ id: adapter.id, name: MIGRATED_ACCOUNT_NAME, prefix: adapter.id, aliases: [] }, ...records]));
-	}
-	writes.push(state.update(PRIMARY_ACCOUNTS_MIGRATED, true));
-	return Promise.all(writes).then(() => undefined);
 }

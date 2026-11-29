@@ -1,5 +1,4 @@
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import type { AcpTokenUsage } from '../core/protocol';
 import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../core/adapter';
@@ -63,7 +62,7 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 		claudeCodeOptions.model = input.model;
 	}
 	if (input.ephemeral) {
-		// Otherwise every session, even a `/usage` read, leaves a transcript under ~/.claude/projects.
+		// Otherwise every session, even a `/usage` read, leaves a transcript under `projects/` in the account's config folder (its CLAUDE_CONFIG_DIR).
 		claudeCodeOptions.persistSession = false;
 	} else if (booleanSetting(input.settings ?? {}, 'showThinking', true)) {
 		// Recent models leave the thinking text out of the stream unless asked, so the chat would show none.
@@ -146,7 +145,10 @@ function modelCallUsage(method: string, params: unknown, seen: Set<string>): { s
 
 /** The login program stays open after it succeeds, so a rewritten credentials file is what says it is done. */
 function signInCompleted(startedAt: number, env?: Record<string, string>): boolean {
-	const directory = env?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+	const directory = env?.CLAUDE_CONFIG_DIR;
+	if (!directory) {
+		return false;
+	}
 	try {
 		return fs.statSync(path.join(directory, '.credentials.json')).mtimeMs >= startedAt;
 	} catch {

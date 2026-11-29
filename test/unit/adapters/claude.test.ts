@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { accountAdapter } from '../../../src/core/accounts';
+import { accountAdapter, namedAdapter } from '../../../src/core/accounts';
 import { describe, expect, it } from 'vitest';
 import { claudeAdapter, modelCallUsageOf } from '../../../src/adapters/claude';
 import { claudeUsage } from '../../../src/adapters/claudeUsage';
@@ -43,8 +43,27 @@ describe('claudeAdapter', () => {
 		expect(account.launch(ctx).env.CLAUDE_CONFIG_DIR).toBe(path.join('C:/hub/agents/claude-work', 'claude-config'));
 	});
 
-	it('leaves the default account on its own config', () => {
+	it('leaves the base adapter without a config folder; the account wrappers set it', () => {
 		expect(claudeAdapter.launch(launchContext()).env.CLAUDE_CONFIG_DIR).toBeUndefined();
+	});
+
+	it('points the default account at its own config folder', () => {
+		const named = namedAdapter(claudeAdapter, () => undefined);
+		const ctx = { ...launchContext(), storageDir: 'C:/hub/accounts/claude' };
+		expect(named.launch(ctx).env.CLAUDE_CONFIG_DIR).toBe(path.join('C:/hub/accounts/claude', 'claude-config'));
+	});
+
+	it('never reads a sign-in from the surrounding environment or ~/.claude', () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acphub-claude-'));
+		const saved = process.env.CLAUDE_CONFIG_DIR;
+		try {
+			fs.writeFileSync(path.join(dir, '.credentials.json'), '{}');
+			process.env.CLAUDE_CONFIG_DIR = dir;
+			expect(claudeAdapter.signInCompleted!(0)).toBe(false);
+		} finally {
+			if (saved === undefined) { delete process.env.CLAUDE_CONFIG_DIR; } else { process.env.CLAUDE_CONFIG_DIR = saved; }
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it('drops inherited Anthropic credentials for an extra account', () => {

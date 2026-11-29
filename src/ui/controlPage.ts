@@ -529,6 +529,7 @@ export class ControlPage {
 	private async buildCard(adapter: AgentAdapter): Promise<AgentCardState> {
 		const installState = await this.control.installState(adapter.id);
 		const signedIn = await this.control.isSignedIn(adapter.id);
+		const signInNotice = this.control.signInNotice(adapter.id);
 		const usage = this.control.usage(adapter.id);
 		const settings = this.control.readSettings(adapter.id);
 
@@ -573,6 +574,7 @@ export class ControlPage {
 			install: this.installing.has(typeId) ? 'installing' : installState,
 			removable: !isAccount && canUninstall(adapter),
 			signedIn: signedIn === undefined ? 'unknown' : signedIn ? 'yes' : 'no',
+			...(signInNotice ? { signInNotice } : {}),
 			enabled: this.control.isEnabled(adapter.id),
 			visible: this.visibleAgents!.has(typeId),
 			settings: settingViews,

@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	type PrefixOwner,
 	aliasesAfterRename,
-	isLegacyDefaultName,
 	isValidPrefix,
-	legacyAccount,
-	legacyProvider,
 	nameProblem,
 	nameShapeProblem,
 	newAccountKey,
@@ -63,15 +60,10 @@ describe('prefixFor and shape', () => {
 	});
 });
 
-describe('newAccountKey and legacy names', () => {
+describe('newAccountKey', () => {
 	it('skips taken keys', () => {
 		expect(newAccountKey('claude', new Set(['claude-aaaaaa']), seq('aaaaaa', 'bbbbbb'))).toBe('claude-bbbbbb');
 		expect(newAccountKey('claude', new Set())).toMatch(/^claude-[a-z0-9]{6}$/);
-	});
-
-	it('recognises the legacy default name', () => {
-		expect(isLegacyDefaultName(' DEFAULT ')).toBe(true);
-		expect(isLegacyDefaultName('Defaults')).toBe(false);
 	});
 });
 
@@ -168,18 +160,5 @@ describe('aliasesAfterRename', () => {
 
 	it('adds nothing when the prefix is unchanged', () => {
 		expect(aliasesAfterRename({ prefix: 'claude-work', aliases: [] }, 'claude-work')).toEqual([]);
-	});
-});
-
-describe('legacy conversion', () => {
-	it('blanks the name only for the default account', () => {
-		expect(legacyAccount({ id: 'claude', name: 'Default' }, 'claude')).toEqual({ id: 'claude', name: '', prefix: 'claude', aliases: [] });
-		expect(legacyAccount({ id: 'claude-default', name: 'Default' }, 'claude').name).toBe('Default');
-		expect(legacyAccount({ id: 'claude', name: 'Personal' }, 'claude').name).toBe('Personal');
-	});
-
-	it('converts providers and keeps other fields', () => {
-		const out = legacyProvider({ id: 'opencode', type: 'opencode-go', label: 'Default', baseUrl: 'u' }, 'opencode');
-		expect(out).toMatchObject({ label: '', prefix: 'opencode', aliases: [], baseUrl: 'u' });
 	});
 });

@@ -6,12 +6,14 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { VSCODE_MIGRATIONS } from '../migrations/vscode';
+import { runMigrations } from './core/migrations';
 import { scopedLog } from './core/logging';
 import { resolveNode } from './core/nodeRuntime';
 import { REGISTRY } from './core/registry';
-import { migrateSettingsOnce } from './core/settingsMigration';
 import { loadConfig } from './hosts/http/config';
-import { migrateInstallsOnce, migrateState, openSharedStore } from './core/sharedStore';
+import { runStoreMigrations } from './hosts/http/host';
+import { openSharedStore } from './core/sharedStore';
 import { stateStoreOf } from './core/stateStore';
 import { recordStoragePath } from './core/storageCleanup';
 import { vendorOf } from './core/vendors';
@@ -46,7 +48,7 @@ let link: ServerLink | undefined;
  * settings and their sign-in live in the server; nothing here knows which
  * agent is which beyond the registry's ids and display names.
  */
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const output = vscode.window.createOutputChannel('ACP Hub', { log: true });
 	const log = scopedLog(output);
 	// The server's own lines live in a channel of their own, so the window's channel shows only what the window did.
@@ -63,26 +65,34 @@ export function activate(context: vscode.ExtensionContext): void {
 	// One store for both gateways, so a chat saved in VS Code resumes in the server, and back.
 	const shared = openSharedStore({ root, fallbackRoot: globalStorageDir, log });
 	log(`The shared store is in ${shared.root}.`, 'debug');
-	const legacyState = stateStoreOf(context.globalState);
-	if (legacyState) {
-		void migrateState(legacyState, shared.store.state).catch(error => log(`Could not copy the extension's saved state into the shared store: ${messageOf(error)}`, 'warn'));
+	// The scopes run in order, each awaited, before the first read of the accounts or the providers below.
+	const vscodeMigrated = await runMigrations({
+		scope: 'vscode',
+		migrations: VSCODE_MIGRATIONS,
+		context: {
+			config,
+			state: shared.store.state,
+			log,
+			globalStorageDir,
+			agentsRoot: agentsDir,
+			agentIds: REGISTRY.agents.map(agent => agent.id),
+			legacyState: stateStoreOf(context.globalState),
+			// What the user saved in their own settings; the previous version read the agents' settings from there.
+			savedSetting: section => settings.inspect(section)?.globalValue,
+			agentSettingKeys: Object.fromEntries(REGISTRY.agents.map(agent => [agent.id, [...REGISTRY.commonSettings, ...agent.settings].map(spec => spec.key)])),
+			copilotProvidersFile: copilotProvidersFile(),
+		},
+		state: shared.store.state,
+		lockDir: shared.root,
+		log,
+	});
+	if (vscodeMigrated.failed) {
+		log(`The extension's storage was not fully migrated; continuing with what was done. ${vscodeMigrated.failed.id} failed (${messageOf(vscodeMigrated.failed.error)}); it will be retried on the next start.`, 'warn');
 	}
-	// An agent the previous version installed under the extension's own folder moves into the shared root once, so an upgrade does not make it look missing.
-	void migrateInstallsOnce({
-		sourceRoot: globalStorageDir,
-		agentsRoot: agentsDir,
-		agentIds: REGISTRY.agents.map(agent => agent.id),
-		state: shared.store.state,
-		log,
-	}).catch(error => log(`Could not move the agent installs into ${agentsDir}: ${messageOf(error)}`, 'warn'));
-	// The previous version read the agents' settings from the user's own settings; the server reads them from config.json, so what the user saved moves there once.
-	void migrateSettingsOnce({
-		saved: section => settings.inspect(section)?.globalValue,
-		config,
-		agents: REGISTRY.agents.map(agent => ({ id: agent.id, settingKeys: [...REGISTRY.commonSettings, ...agent.settings].map(spec => spec.key) })),
-		state: shared.store.state,
-		log,
-	}).catch(error => log(`Could not carry the previous settings into the shared store: ${messageOf(error)}`, 'warn'));
+	const migrated = await runStoreMigrations({ root: shared.root, config, state: shared.store.state, log });
+	if (migrated.failed) {
+		log(`The store was not fully migrated; continuing with what was done. ${migrated.failed.id} failed (${messageOf(migrated.failed.error)}); it will be retried on the next start.`, 'warn');
+	}
 	// The uninstall hook deletes the agents with the extension.
 	recordStoragePath(extensionDir, agentsDir);
 

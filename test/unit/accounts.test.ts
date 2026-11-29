@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
-import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountVendor, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, namedAdapter, migratePrimaryAccounts, readAccounts } from '../../src/core/accounts';
+import { accountAdapter, accountVendor, accountsSupported, extraAccounts, isExtraAccount, isServing, namedAdapter, readAccounts } from '../../src/core/accounts';
 
 function adapter(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
 	return {
@@ -35,6 +35,13 @@ describe('accounts', () => {
 		const spec = copy.launch(ctx);
 		expect(spec.env.CFG).toBe('S/cfg');
 		expect(spec.unsetEnv).toEqual(['KEY']);
+	});
+
+	it('gives the primary account its own environment and drops inherited credentials too', () => {
+		const base = adapter('claude', { accounts: { environment: dir => ({ X_DIR: `${dir}/x` }), inheritedCredentials: ['K'] } });
+		const spec = namedAdapter(base, () => undefined).launch(ctx);
+		expect(spec.env.X_DIR).toBe('S/x');
+		expect(spec.unsetEnv).toContain('K');
 	});
 
 	it('reads the name live, so a rename shows at once and a blank name gives the base names', () => {
@@ -99,85 +106,6 @@ describe('accounts', () => {
 		const base = adapter('claude');
 		expect(isServing(base, config({}))).toBe(false);
 		expect(isServing(accountAdapter(base, 'claude-work', () => ({ id: 'claude-work', name: 'Work', prefix: 'claude-work', aliases: [] })), config({ 'agentAccounts.claude': [rec('claude', 'Personal')] }))).toBe(false);
-	});
-
-	it('keeps an agent that was signed in as its first account, once', async () => {
-		const values: Record<string, unknown> = { 'agentAccounts.codex': [rec('codex-work', 'Default')] };
-		const state = new Map<string, unknown>([['signedIn.claude', true], ['signedIn.codex', true], ['signedIn.google', false]]);
-		const store = { get: <T>(key: string) => state.get(key) as T | undefined, update: async (key: string, value: unknown) => { state.set(key, value); } };
-		const options = {
-			adapters: [adapter('claude'), adapter('codex'), adapter('google')],
-			config: config(values),
-			state: store,
-			write: async (key: string, value: unknown) => { values[key] = value; },
-		};
-
-		await migratePrimaryAccounts(options);
-
-		expect(values['agentAccounts.claude']).toEqual([rec('claude', '')]);
-		expect(values['agentAccounts.codex']).toEqual([rec('codex', ''), rec('codex-work', 'Default')]);
-		expect(values['agentAccounts.google']).toBeUndefined();
-		expect(values['accounts.claude']).toBeUndefined();
-		expect(state.get(PRIMARY_ACCOUNTS_MIGRATED)).toBe(true);
-
-		delete values['agentAccounts.claude'];
-		await migratePrimaryAccounts(options);
-		expect(values['agentAccounts.claude']).toBeUndefined();
-	});
-
-	describe('legacy records', () => {
-		const fixtures: Record<string, { stored: unknown[]; expected: unknown[]; warnings?: RegExp }> = {
-			B: {
-				stored: [{ id: 'claude', name: 'Default' }, { id: 'claude-work', name: 'Work' }],
-				expected: [rec('claude', ''), rec('claude-work', 'Work')],
-			},
-			C: { stored: [{ id: 'claude', name: 'Personal' }], expected: [rec('claude', 'Personal')] },
-			D: { stored: [{ id: 'claude-default', name: 'Default' }], expected: [rec('claude-default', 'Default')] },
-			E: { stored: [{ id: 5, name: 'Bad' }, { id: 'claude-work', name: 'Work' }], expected: [rec('claude-work', 'Work')], warnings: /is not an account/ },
-		};
-
-		for (const [label, fixture] of Object.entries(fixtures)) {
-			it(`reads and copies forward fixture ${label} identically, leaving the old key alone`, async () => {
-				const values: Record<string, unknown> = { 'accounts.claude': fixture.stored };
-				const warnings: string[] = [];
-				const written: string[] = [];
-				const before = readAccounts(config(values), 'claude');
-				await copyAccountsForward({
-					typeIds: ['claude'],
-					config: config(values),
-					write: async (key, value) => { written.push(key); values[key] = value; },
-					warn: message => warnings.push(message),
-				});
-				expect(written).toEqual(['agentAccounts.claude']);
-				expect(values['agentAccounts.claude']).toEqual(fixture.expected);
-				expect(before).toEqual(fixture.expected);
-				expect(readAccounts(config(values), 'claude')).toEqual(fixture.expected);
-				expect(values['accounts.claude']).toBe(fixture.stored);
-				if (fixture.warnings) {
-					expect(warnings.some(message => fixture.warnings!.test(message))).toBe(true);
-				}
-			});
-		}
-
-		it('writes nothing for a type whose new key exists, and reads the new key', async () => {
-			const values: Record<string, unknown> = { 'accounts.claude': [{ id: 'claude-work', name: 'Work' }], 'agentAccounts.claude': [rec('claude', 'Mine')] };
-			const written: string[] = [];
-			await copyAccountsForward({ typeIds: ['claude', 'codex'], config: config(values), write: async key => { written.push(key); } });
-			expect(written).toEqual([]);
-			expect(readAccounts(config(values), 'claude')).toEqual([rec('claude', 'Mine')]);
-		});
-
-		it('adds the primary record after copy-forward when the agent was signed in', async () => {
-			const values: Record<string, unknown> = {};
-			const state = new Map<string, unknown>([['signedIn.claude', true]]);
-			await migratePrimaryAccounts({
-				adapters: [adapter('claude')],
-				config: config(values),
-				state: { get: <T>(key: string) => state.get(key) as T | undefined, update: async (key, value) => { state.set(key, value); } },
-				write: async (key, value) => { values[key] = value; },
-			});
-			expect(values['agentAccounts.claude']).toEqual([rec('claude', '')]);
-		});
 	});
 
 	describe('current records', () => {

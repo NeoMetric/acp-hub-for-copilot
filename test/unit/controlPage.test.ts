@@ -30,6 +30,7 @@ function fake(overrides: Partial<ControlSurface> = {}) {
 		install: vi.fn(async (id: string) => { installed.set(id, 'installed'); }),
 		uninstall: vi.fn(async (id: string) => { installed.set(id, 'not-installed'); return true; }),
 		isSignedIn: async () => undefined,
+		signInNotice: () => undefined,
 		signIn: async () => ({ ok: true }),
 		submitSignInCode: () => false,
 		readSettings: () => ({}),
@@ -409,6 +410,13 @@ describe('ControlPage', () => {
 		finish();
 		await first;
 		expect(states).toHaveLength(1);
+	});
+
+	it('puts the stored sign-in notice on the card', async () => {
+		const { page, card } = setup({ signInNotice: id => id === 'a' ? 'Sign in once more.' : undefined });
+		await page.handle({ type: 'ready' });
+		expect(card('a').signInNotice).toBe('Sign in once more.');
+		expect(card('b').signInNotice).toBeUndefined();
 	});
 
 	it('writes a changed setting through', async () => {

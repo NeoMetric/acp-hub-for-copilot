@@ -1,4 +1,4 @@
-import { isExtraAccount } from './accounts';
+import { accountEnvironment } from './accounts';
 import type { AgentAdapter, AuthMethodSpec, LaunchContext } from './adapter';
 
 export interface TerminalOptions {
@@ -123,8 +123,8 @@ export async function signInWithTerminal(
 	}
 
 	const startedAt = Date.now();
-	// An extra account signs in to its own folder; the default account keeps the agent's own.
-	const env = { ELECTRON_RUN_AS_NODE: '1', ...(isExtraAccount(adapter) && adapter.accounts ? adapter.accounts.environment(ctx.storageDir) : {}) };
+	// Every account signs in to its own folder.
+	const env = { ELECTRON_RUN_AS_NODE: '1', ...accountEnvironment(adapter, ctx.storageDir) };
 	await deps.runTerminal({
 		name: `${adapter.displayName} Sign In (${method.label})`,
 		shellPath: process.execPath,
