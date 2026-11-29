@@ -77,6 +77,7 @@ export function bodyOf(
 		...(effort === undefined ? {} : { reasoning_effort: effort }),
 		acp: {
 			sessionKey: sessionKey(messages, options),
+			account: agentId,
 			chatId: chatIdOf(messages, options),
 			label: chatLabelOf(messages),
 			cwd: resolveCwd(folders, windowFolder),
@@ -110,6 +111,7 @@ export function providerBodyOf(
 		...(tools.length > 0 ? { tools: tools.map(toolOf) } : {}),
 		...(effort === undefined ? {} : { reasoning_effort: effort }),
 		acp: {
+			account: providerId,
 			chatId: chatIdOf(messages, options),
 			sessionKey: sessionKey(messages, options),
 			cwd: resolveCwd(workspaceFoldersOf(messages), windowFolder),

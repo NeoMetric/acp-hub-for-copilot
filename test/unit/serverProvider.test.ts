@@ -220,6 +220,17 @@ describe('ServerProvider models', () => {
 		expect(state.keys()).toEqual([]);
 	});
 
+	it('lists the models of its account under the prefix the account has now', async () => {
+		const renamed = { ...modelWire('claude-work', 'opus'), acp: { ...modelWire('claude', 'opus').acp!, account: 'claude' } };
+		const other = { ...modelWire('claude-k1', 'haiku'), acp: { ...modelWire('claude', 'haiku').acp!, account: 'claude-k1' } };
+		const baseUrl = await serverWith([renamed, other, modelWire('claude', 'sonnet')]);
+		const provider = providerOf({ link: new FakeLink(() => ready(baseUrl)) });
+
+		const models = await provider.provideLanguageModelChatInformation(modelsOptions, token());
+
+		expect(models.map(model => model.id)).toEqual(['opus', 'opus::agent', 'sonnet', 'sonnet::agent']);
+	});
+
 	it('keeps the models the server saved when the server is unavailable, and never writes them', async () => {
 		const state = new MemoryState();
 		await state.update(modelsStateKey('claude'), [savedEntry('claude', 'sonnet')]);

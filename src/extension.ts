@@ -130,7 +130,43 @@ export function activate(context: vscode.ExtensionContext): void {
 	// The last state the sidebar drew; a provider offers nothing for an entry that state switched off or dropped.
 	let drawn: ControlState | undefined;
 
-	const registerProvider = (agentId: string, vendor: string, body?: ServerProviderDeps['body']): void => {
+	// One registration per vendor, whichever agent id holds it; a rename moves an agent id to another vendor.
+	interface Registered {
+		agentId: string;
+		displayName: string;
+		provider: ServerProvider;
+		registration: vscode.Disposable;
+	}
+	const registrations = new Map<string, Registered>();
+	// Groups the manifest keeps without a registration: a provider that is switched off, or one the workbench refused.
+	const heldGroups = new Map<string, string>();
+
+	const release = (vendor: string): void => {
+		const entry = registrations.get(vendor);
+		if (!entry) {
+			return;
+		}
+		registrations.delete(vendor);
+		entry.registration.dispose();
+		entry.provider.dispose();
+		if (providers.get(entry.agentId) === entry.provider) {
+			providers.delete(entry.agentId);
+		}
+	};
+
+	const registerProvider = (agentId: string, vendor: string, displayName: string, body?: ServerProviderDeps['body']): void => {
+		const current = registrations.get(vendor);
+		if (current?.agentId === agentId) {
+			current.displayName = displayName;
+			return;
+		}
+		// The workbench allows one registration per vendor, so the old holder of the vendor and the old vendor of the agent go first.
+		release(vendor);
+		for (const [other, entry] of [...registrations]) {
+			if (entry.agentId === agentId) {
+				release(other);
+			}
+		}
 		const provider = new ServerProvider({
 			agentId,
 			vendor,
@@ -151,60 +187,43 @@ export function activate(context: vscode.ExtensionContext): void {
 			provider.dispose();
 			throw error;
 		}
+		registrations.set(vendor, { agentId, displayName, provider, registration });
 		providers.set(agentId, provider);
-		context.subscriptions.push(registration, provider);
 		// The Agents window only lists what the workbench resolved, so the models are asked for once.
 		void provider.publishModels();
 	};
+	context.subscriptions.push({ dispose: () => { for (const vendor of [...registrations.keys()]) { release(vendor); } } });
 
-	for (const agent of REGISTRY.agents) {
-		registerProvider(agent.id, vendorOf(agent.id));
-	}
-
-	// An account is an agent of its own to the picker, so it gets a provider under its own group.
-	const accountVendors = new Map<string, { vendor: string; displayName: string }>();
-	const registerAccount = (id: string, vendor: string, displayName: string): void => {
-		accountVendors.set(id, { vendor, displayName });
-		if (providers.has(id)) {
-			return;
-		}
+	/** A registration the workbench refuses is logged and its group kept in the manifest; it is not thrown. */
+	const tryRegister = (agentId: string, vendor: string, displayName: string, body?: ServerProviderDeps['body']): void => {
 		try {
-			registerProvider(id, vendor);
+			registerProvider(agentId, vendor, displayName, body);
 		} catch (error) {
-			log(`Could not register the model provider of the account ${id}: ${messageOf(error)}`, 'warn');
+			heldGroups.set(vendor, displayName);
+			log(`Could not register the model provider ${agentId}: ${messageOf(error)}`, 'warn');
 		}
 	};
-	if (process.platform === 'win32') {
-		for (const agent of REGISTRY.agents) {
-			for (const record of extraAccounts(readAccounts(config, agent.id, message => log(message, 'warn')), agent.id)) {
-				registerAccount(record.id, accountVendor(vendorOf(agent.id), record.name), accountDisplayName(agent.displayName, record.name));
+
+	// Before the server answers, each agent type registers as its stored sign-in record says; a type with no record keeps its own group.
+	for (const agent of REGISTRY.agents) {
+		const records = readAccounts(config, agent.id, message => log(message, 'warn'));
+		const own = records.find(record => record.id === agent.id);
+		registerProvider(agent.id, accountVendor(vendorOf(agent.id), own?.name ?? ''), accountDisplayName(agent.displayName, own?.name ?? ''));
+		if (process.platform === 'win32') {
+			for (const record of extraAccounts(records, agent.id)) {
+				tryRegister(record.id, accountVendor(vendorOf(agent.id), record.name), accountDisplayName(agent.displayName, record.name));
 			}
 		}
 	}
 
-	// A key-based provider is a group of its own too, registered once it is on and has a key.
-	const providerVendors = new Map<string, { vendor: string; displayName: string }>();
-	const registerKeyProvider = (id: string, vendor: string, displayName: string): void => {
-		providerVendors.set(id, { vendor, displayName });
-		if (providers.has(id)) {
-			return;
-		}
-		try {
-			registerProvider(id, vendor, providerBodyOf);
-		} catch (error) {
-			log(`Could not register the model provider ${id}: ${messageOf(error)}`, 'warn');
-		}
-	};
-
 	// Seeded from config.json like the accounts, so a window that starts before the server answers keeps their groups in the manifest.
 	for (const { id, vendor } of storedProviders(config)) {
 		if (config.get<boolean>(settingKey(id, 'enabled')) === false) {
-			providerVendors.set(id, { vendor, displayName: vendor });
+			heldGroups.set(vendor, vendor);
 		} else {
-			registerKeyProvider(id, vendor, vendor);
+			tryRegister(id, vendor, vendor, providerBodyOf);
 		}
 	}
-
 	// The manifest names the picker groups, so an installed extension lists one per account; a development host never writes its own source.
 	const manifestFile = path.join(extensionDir, 'package.json');
 	const baseVendors = new Set(REGISTRY.agents.map(agent => vendorOf(agent.id)));
@@ -217,7 +236,10 @@ export function activate(context: vscode.ExtensionContext): void {
 			return;
 		}
 		try {
-			const vendors = [...accountVendors.values(), ...providerVendors.values()];
+			const vendors = [
+				...[...registrations].filter(([vendor]) => !baseVendors.has(vendor)).map(([vendor, entry]) => ({ vendor, displayName: entry.displayName })),
+				...[...heldGroups].filter(([vendor]) => !baseVendors.has(vendor) && !registrations.has(vendor)).map(([vendor, displayName]) => ({ vendor, displayName })),
+			];
 			const changed = syncAccountVendors({ packageJson: manifestFile, vendors, baseVendors });
 			const missing = vendors.map(entry => entry.vendor).filter(vendor => !loadedVendors.has(vendor)).sort().join('\n');
 			if (changed || (missing !== '' && missing !== promptedMissing)) {
@@ -265,19 +287,27 @@ export function activate(context: vscode.ExtensionContext): void {
 		if (state.linkError !== undefined || state.agents.length === 0) {
 			return;
 		}
-		// The server's entries are the truth about accounts: a new one gets its provider, a gone one is no longer offered.
-		accountVendors.clear();
-		for (const entry of state.agents.filter(agent => agent.accountOf !== undefined)) {
-			registerAccount(entry.id, entry.vendor, entry.displayName);
+		// The server's entries are the truth about which agent id serves which group: a gone or moved group is released, a new one registered.
+		const wanted = new Map<string, { agentId: string; displayName: string; body?: ServerProviderDeps['body'] }>();
+		heldGroups.clear();
+		for (const entry of state.agents.filter(agent => agent.added)) {
+			wanted.set(entry.vendor, { agentId: entry.id, displayName: entry.displayName });
 		}
-		providerVendors.clear();
 		for (const entry of state.providers ?? []) {
 			// The group stays in the manifest whatever the switch says, so turning a provider off asks for no reload.
 			if (providerOffered(entry)) {
-				registerKeyProvider(entry.id, entry.vendor, entry.displayName);
+				wanted.set(entry.vendor, { agentId: entry.id, displayName: entry.displayName, body: providerBodyOf });
 			} else {
-				providerVendors.set(entry.id, { vendor: entry.vendor, displayName: entry.displayName });
+				heldGroups.set(entry.vendor, entry.displayName);
 			}
+		}
+		for (const [vendor, entry] of [...registrations]) {
+			if (wanted.get(vendor)?.agentId !== entry.agentId) {
+				release(vendor);
+			}
+		}
+		for (const [vendor, entry] of wanted) {
+			tryRegister(entry.agentId, vendor, entry.displayName, entry.body);
 		}
 		syncManifest();
 		for (const agentId of changedAgents(drawn, state)) {
@@ -326,10 +356,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			try {
 				const outcome = await syncModels({
 					endpoint: state.endpoint,
-					agents: [
-						...REGISTRY.agents.map(agent => ({ id: agent.id, displayName: agent.displayName, vendor: vendorOf(agent.id) })),
-						...[...accountVendors, ...providerVendors].map(([id, account]) => ({ id, displayName: account.displayName, vendor: account.vendor })),
-					],
+					agents: [...registrations].map(([vendor, entry]) => ({ id: entry.agentId, displayName: entry.displayName, vendor })),
 					names: new ModelNames(shared.store.state),
 					state: shared.store.state,
 					packageJson: path.join(extensionDir, 'package.json'),

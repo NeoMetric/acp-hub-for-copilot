@@ -18,9 +18,9 @@ import type { ModelInfoWire, ModelWire } from '../http/wire';
 const EFFORT_GROUP = 'navigation';
 
 /** The value the agent itself knows a model by, without the agent the wire names. */
-export function bareModelValueOf(agentId: string, wireId: string): string {
-	const prefix = `${agentId}/`;
-	return wireId.startsWith(prefix) ? wireId.slice(prefix.length) : wireId;
+export function bareModelValueOf(prefix: string, wireId: string): string {
+	const head = `${prefix}/`;
+	return wireId.startsWith(head) ? wireId.slice(head.length) : wireId;
 }
 
 /** The wire model of a saved entry, or `undefined` when the entry is not in a shape the picker can show. */
@@ -47,12 +47,13 @@ export function modelWireOfSaved(agentId: string, saved: unknown): ModelWire | u
  * Copilot CLI agent (which filters out models that do not name its session type).
  * A `target` of `'agent'` builds that copy alone.
  */
-export function modelInformationOf(agentId: string, model: ModelWire, target?: 'agent'): vscode.LanguageModelChatInformation[] {
+export function modelInformationOf(model: ModelWire, target?: 'agent'): vscode.LanguageModelChatInformation[] {
 	const info = model.acp;
 	if (!info) {
 		return [];
 	}
-	const value = bareModelValueOf(agentId, model.id);
+	// The prefix is the account's own name for itself, which is not the key once the account is renamed.
+	const value = bareModelValueOf(model.owned_by, model.id);
 	if (target === 'agent') {
 		return [variantOf(info, `${value}${AGENT_MODEL_ID_SUFFIX}`, COPILOT_CLI_SESSION_TYPE)];
 	}

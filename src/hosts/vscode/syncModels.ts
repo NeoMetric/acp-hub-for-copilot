@@ -54,7 +54,7 @@ export async function syncModels(deps: SyncModelsDeps): Promise<SyncOutcome> {
 	const wires = await listModels(deps.endpoint);
 	const providers: CliProvider[] = [];
 	for (const agent of deps.agents) {
-		const models = wires.filter(wire => wire.owned_by === agent.id && wire.acp !== undefined);
+		const models = wires.filter(wire => (wire.acp?.account ?? wire.owned_by) === agent.id && wire.acp !== undefined);
 		if (models.length > 0) {
 			providers.push({
 				name: deps.names.providerName(agent.id, agent.displayName),

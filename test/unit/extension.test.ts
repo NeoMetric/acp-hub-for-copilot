@@ -51,6 +51,8 @@ const mocks = vi.hoisted(() => ({
 	/** The dependencies each provider was built with, in registry order. */
 	providers: [] as ProviderDeps[],
 	providersDisposed: [] as string[],
+	/** The vendors whose registration was disposed, in order. */
+	disposedVendors: [] as string[],
 	/** The agents whose models the window asked the workbench to list again, in order. */
 	refreshed: [] as string[],
 	published: 0,
@@ -94,7 +96,7 @@ vi.mock('vscode', () => {
 					throw new Error('registration refused');
 				}
 				mocks.registered.push({ vendor, provider });
-				return disposable();
+				return { dispose() { mocks.disposedVendors.push(vendor); } };
 			},
 			selectChatModels: async () => [],
 		},
@@ -229,6 +231,7 @@ beforeEach(() => {
 	mocks.registered.length = 0;
 	mocks.providers.length = 0;
 	mocks.providersDisposed.length = 0;
+	mocks.disposedVendors.length = 0;
 	mocks.refreshed.length = 0;
 	mocks.published = 0;
 	mocks.linkDeps.length = 0;
@@ -441,8 +444,8 @@ describe('the extension is a client of the server', () => {
 		const draw = (): void => {
 			for (const listener of mocks.relayListeners) {
 				listener({ agents: [
-					{ id: 'claude', displayName: 'Claude Agent', vendor: 'Claude Agent', install: 'installed', enabled: true, accountsEnabled: true },
-					{ id: 'claude-work', displayName: 'Claude Agent · Work', vendor: 'Claude Agent · Work', install: 'installed', enabled: true, accountOf: 'claude', accountName: 'Work' },
+					{ id: 'claude', displayName: 'Claude Agent', vendor: 'Claude Agent', install: 'installed', enabled: true, added: true, accountsEnabled: true },
+					{ id: 'claude-work', displayName: 'Claude Agent · Work', vendor: 'Claude Agent · Work', install: 'installed', enabled: true, added: true, accountOf: 'claude', accountName: 'Work' },
 				] });
 			}
 		};
@@ -453,6 +456,91 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.registered.filter(entry => entry.vendor === 'Claude Agent · Work')).toHaveLength(1);
 		const deps = mocks.providers.find(entry => entry.agentId === 'claude-work');
 		expect(deps?.isOffered?.()).toBe(true);
+	});
+
+	describe('following the server\'s account names', () => {
+		const card = (fields: Record<string, unknown>) => ({ install: 'installed', enabled: true, added: true, accountsEnabled: true, displayName: 'Claude Agent', ...fields });
+		const draw = (state: unknown): void => {
+			for (const listener of mocks.relayListeners) {
+				listener(state);
+			}
+		};
+		const manifestVendors = (): string[] => JSON.parse(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')).contributes.languageModelChatProviders.map((entry: { vendor: string }) => entry.vendor);
+		/** The vendors that hold a registration now: every registration made, less the ones disposed. */
+		const live = (): string[] => [...new Set(mocks.registered.map(entry => entry.vendor))]
+			.filter(vendor => mocks.registered.filter(entry => entry.vendor === vendor).length > mocks.disposedVendors.filter(disposed => disposed === vendor).length);
+
+		it('moves a renamed primary to its new group, and syncs that group into the manifest', async () => {
+			prepareExtensionFolder();
+			activateOnce(1);
+			await new Promise(resolve => setTimeout(resolve, 10));
+
+			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent · Work', displayName: 'Claude Agent · Work', accountName: 'Work' })] });
+			await new Promise(resolve => setTimeout(resolve, 10));
+
+			expect(mocks.disposedVendors).toContain('Claude Agent');
+			expect(mocks.providersDisposed).toContain('claude');
+			expect(mocks.registered.filter(entry => entry.vendor === 'Claude Agent · Work')).toHaveLength(1);
+			expect(mocks.providers.filter(deps => deps.agentId === 'claude').map(deps => deps.vendor)).toEqual(['Claude Agent', 'Claude Agent · Work']);
+			expect(live()).not.toContain('Claude Agent');
+			expect(manifestVendors()).toContain('Claude Agent · Work');
+		});
+
+		it('registers an extra that is the default in the base group', () => {
+			onWindows();
+			activateOnce();
+
+			draw({ agents: [
+				card({ id: 'claude', vendor: 'Claude Agent · Main', displayName: 'Claude Agent · Main', accountName: 'Main' }),
+				card({ id: 'claude-k1', vendor: 'Claude Agent', accountOf: 'claude', accountName: '' }),
+			] });
+
+			expect(live()).toContain('Claude Agent');
+			expect(mocks.providers.filter(deps => deps.vendor === 'Claude Agent').map(deps => deps.agentId)).toEqual(['claude', 'claude-k1']);
+			expect(mocks.providersDisposed).toContain('claude');
+		});
+
+		it('re-registers a renamed primary off Windows too', () => {
+			Object.defineProperty(process, 'platform', { ...realPlatform, value: 'linux' });
+			activateOnce();
+
+			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent · Work', displayName: 'Claude Agent · Work', accountName: 'Work' })] });
+
+			expect(live()).toContain('Claude Agent · Work');
+			expect(live()).not.toContain('Claude Agent');
+		});
+
+		it('leaves a base group unregistered when no account is added under it', () => {
+			activateOnce();
+
+			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent', added: true }), card({ id: 'codex', vendor: 'Codex Agent', displayName: 'Codex Agent', added: false })] });
+
+			expect(live()).toEqual(['Claude Agent']);
+		});
+
+		it('drops a registration whose group now belongs to another account', () => {
+			onWindows();
+			activateOnce();
+
+			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent' })] });
+			draw({ agents: [
+				card({ id: 'claude', vendor: 'Claude Agent · Main', displayName: 'Claude Agent · Main' }),
+				card({ id: 'claude-k1', vendor: 'Claude Agent', accountOf: 'claude' }),
+			] });
+
+			expect(mocks.providers.filter(deps => deps.vendor === 'Claude Agent').map(deps => deps.agentId)).toEqual(['claude', 'claude-k1']);
+			expect(live()).toEqual(expect.arrayContaining(['Claude Agent', 'Claude Agent · Main']));
+			expect(mocks.registered.filter(entry => entry.vendor === 'Claude Agent').length - mocks.disposedVendors.filter(vendor => vendor === 'Claude Agent').length).toBe(1);
+		});
+
+		it('registers the primary under its stored name before the server answers', () => {
+			fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { agentAccounts: { claude: [{ id: 'claude', name: 'Work', prefix: 'claude-work', aliases: [] }] } } }));
+
+			activateOnce();
+
+			expect(mocks.registered.map(entry => entry.vendor)).toEqual(['Claude Agent · Work', 'Codex Agent', 'Google Agent']);
+			expect(mocks.providers[0].agentId).toBe('claude');
+		});
 	});
 
 	it('keeps the account groups and saved models while the server is away', async () => {
@@ -486,8 +574,8 @@ describe('the extension is a client of the server', () => {
 		await new Promise(resolve => setTimeout(resolve, 10));
 		const prompts = mocks.info.length;
 		const state = { agents: [
-			{ id: 'claude', displayName: 'Claude Agent', vendor: 'Claude Agent', install: 'installed', enabled: true, accountsEnabled: true },
-			{ id: 'claude-work', displayName: 'Claude Agent · Work', vendor: 'Claude Agent · Work', install: 'installed', enabled: true, accountOf: 'claude', accountName: 'Work' },
+			{ id: 'claude', displayName: 'Claude Agent', vendor: 'Claude Agent', install: 'installed', enabled: true, added: true, accountsEnabled: true },
+			{ id: 'claude-work', displayName: 'Claude Agent · Work', vendor: 'Claude Agent · Work', install: 'installed', enabled: true, added: true, accountOf: 'claude', accountName: 'Work' },
 		] };
 
 		for (let round = 0; round < 2; round++) {
@@ -701,6 +789,8 @@ describe('the extension is a client of the server', () => {
 		const card = (overrides: Record<string, unknown> = {}) => ({
 			id: 'claude',
 			displayName: 'Claude Agent',
+			vendor: `${String(overrides.id ?? 'claude')[0].toUpperCase()}${String(overrides.id ?? 'claude').slice(1)} Agent`,
+			added: true,
 			install: 'installed',
 			removable: true,
 			signedIn: 'yes',

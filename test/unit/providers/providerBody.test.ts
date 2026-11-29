@@ -33,8 +33,8 @@ describe('providerBodyOf', () => {
 		expect(body.stream_options).toEqual({ include_usage: true });
 		expect(body.messages[0]).toEqual({ role: 'system', content: expect.stringContaining('You are Copilot') });
 		expect(body.messages[0].content).toContain('<environment_info>');
-		expect(Object.keys(body.acp).sort()).toEqual(['chatId', 'cwd', 'sessionKey']);
-		expect(body.acp).toEqual({ chatId: expect.any(String), sessionKey: expect.any(String), cwd: expect.any(String) });
+		expect(Object.keys(body.acp).sort()).toEqual(['account', 'chatId', 'cwd', 'sessionKey']);
+		expect(body.acp).toEqual({ account: 'opencode-work', chatId: expect.any(String), sessionKey: expect.any(String), cwd: expect.any(String) });
 		expect(JSON.stringify(body)).not.toMatch(/MCP server|"hub"/);
 	});
 
@@ -43,6 +43,13 @@ describe('providerBodyOf', () => {
 		const body = providerBodyOf(MODEL, 'p-x', [user(text)], optionsOf(), 'C:/w') as Body;
 
 		expect(body.messages[0]).toEqual({ role: 'user', content: [{ type: 'text', text }] });
+	});
+
+	it('names the account by its key', () => {
+		const body = providerBodyOf(MODEL, 'opencode-k1', [user('hi')], optionsOf(), 'C:/w') as Body;
+
+		expect(body.acp.account).toBe('opencode-k1');
+		expect(body.model).toBe('opencode-k1/deepseek-v4');
 	});
 
 	it('maps tools, calls and results as the agent body does', () => {
@@ -59,6 +66,7 @@ describe('providerBodyOf', () => {
 		const body = bodyOf(MODEL, 'claude', [user('hi')], optionsOf(), 'C:/w', PROMPT) as Body;
 
 		expect(body.model).toBe('claude/deepseek-v4');
+		expect(body.acp.account).toBe('claude');
 		expect(body.acp).toHaveProperty('label');
 		expect(body.acp).toHaveProperty('workspaceFolders');
 	});

@@ -57,7 +57,7 @@ const proposed = (model: vscode.LanguageModelChatInformation) => model as unknow
 
 describe('modelInformationOf', () => {
 	it('each model yields a plain and an ::agent entry', () => {
-		const models = modelInformationOf('claude', wireOf());
+		const models = modelInformationOf(wireOf());
 
 		expect(models.map(model => model.id)).toEqual([choice.value, `${choice.value}${AGENT_MODEL_ID_SUFFIX}`]);
 		expect(proposed(models[0]).targetChatSessionType).toBeUndefined();
@@ -67,7 +67,7 @@ describe('modelInformationOf', () => {
 
 	it('the effort schema matches the one AcpProvider published', () => {
 		const efforts = ['low', 'high'];
-		const models = modelInformationOf('claude', wireOf(choice, efforts));
+		const models = modelInformationOf(wireOf(choice, efforts));
 
 		expect(models[0]).toEqual(toModelInformation(policy, choice, choice.value, efforts));
 		expect(proposed(models[0]).configurationSchema?.properties?.[EFFORT_PROPERTY]).toEqual({
@@ -83,15 +83,21 @@ describe('modelInformationOf', () => {
 	});
 
 	it('a model with no efforts has no configurationSchema', () => {
-		const models = modelInformationOf('claude', wireOf(choice, []));
+		const models = modelInformationOf(wireOf(choice, []));
 
 		expect(proposed(models[0]).configurationSchema).toBeUndefined();
 		expect(proposed(models[1]).configurationSchema).toBeUndefined();
 	});
 
 	it('keeps the id bare, without the agent prefix the wire carries', () => {
-		const models = modelInformationOf('claude', wireOf());
+		const models = modelInformationOf(wireOf());
 
 		expect(models.some(model => model.id.includes('claude/'))).toBe(false);
+	});
+
+	it('strips the prefix the model is published under, which a renamed account no longer shares with its key', () => {
+		const wire = { ...wireOf(), id: `claude-work/${choice.value}`, owned_by: 'claude-work' };
+
+		expect(modelInformationOf(wire).map(model => model.id)).toEqual([choice.value, `${choice.value}${AGENT_MODEL_ID_SUFFIX}`]);
 	});
 });

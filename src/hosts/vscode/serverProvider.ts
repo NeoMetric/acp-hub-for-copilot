@@ -196,8 +196,8 @@ export class ServerProvider implements vscode.LanguageModelChatProvider<vscode.L
 		try {
 			const wires = await listModels(state.endpoint);
 			const models = wires
-				.filter(model => model.owned_by === this.deps.agentId)
-				.flatMap(model => modelInformationOf(this.deps.agentId, model));
+				.filter(model => (model.acp?.account ?? model.owned_by) === this.deps.agentId)
+				.flatMap(model => modelInformationOf(model));
 			if (models.length === 0) {
 				// A cold server or an agent that is not installed: an empty answer must not empty the picker.
 				this.deps.log(`The server listed no ${this.deps.agentId} models; offering the ${saved.length} saved one(s) instead.`, 'warn');
@@ -241,7 +241,7 @@ export class ServerProvider implements vscode.LanguageModelChatProvider<vscode.L
 		}
 		return saved.flatMap(entry => {
 			const wire = modelWireOfSaved(this.deps.agentId, entry);
-			return wire ? modelInformationOf(this.deps.agentId, wire) : [];
+			return wire ? modelInformationOf(wire) : [];
 		});
 	}
 
