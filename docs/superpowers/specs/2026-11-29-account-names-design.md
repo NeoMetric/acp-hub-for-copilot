@@ -109,7 +109,7 @@ The records move to **new config keys**. The old keys (`acpHub.accounts.<typeId>
 - A name is 0 to 20 characters of letters, digits, spaces and hyphens. These are today's rules, except that a blank name is now allowed.
 - At most one account per type has a blank name: that account is the default. A blank name is refused while another account of the type has one, with a message such as "OpenCode Go already has a default account (…)".
 - A non-blank name must be unique within its type (ignoring case, as today).
-- The resulting prefix must not equal another account's current prefix, or another agent type's id or provider type's base. It may equal a key, because keys are routed only through the `account` field (see [Routing](#routing)). It may also equal an alias, but only through the explicit claim described below.
+- The resulting prefix must not equal another account's current prefix, or another agent type's id or provider type's base. It may equal a key, because keys are routed only through the `account` field (see [Routing](#routing)). It may not equal another account's alias, either. The refusal names the account that still answers to that prefix, so the user can remove the old prefix there first.
 - **Removing or renaming the default** leaves the type without one. Nothing else changes.
 - **A named account becomes the default only when the user clears its name.** For example, an account named `Personal` or `Test` has its name cleared. If the type has no nameless account, it becomes the default (`claude/`, group `Claude`, shown as `Default` on the dashboard). If one already exists, clearing is refused.
 
@@ -119,7 +119,9 @@ The records move to **new config keys**. The old keys (`acpHub.accounts.<typeId>
 - An alias keeps routing to its account until one of these happens:
   - **The user removes it.** The account's details list its old prefixes, each with a remove action.
   - **The account is removed.**
-  - **The user explicitly gives another account a name whose prefix is that alias.** The dashboard first says that `claude-personal/` still reaches *Work* and will reach the new account instead. On confirmation the alias is dropped from *Work*. This counts as the user's own act, so it does not break the anti-goal.
+  - **The account renames back** to the name that alias came from. The alias becomes its prefix again.
+
+  An alias is never handed to another account: using it for another account first takes the user's own removal. *(Plan-time simplification of an earlier confirm-and-claim flow.)*
 - A request that arrives through an alias works, and the server logs it once per alias per run at `info`, for example "`claude-personal/opus` reached the account now named Work through its old prefix".
 
 ### Routing
@@ -163,7 +165,8 @@ An unknown prefix is the same error as today.
   - Because names are unique within a type, vendors stay unique.
   - The client maps each vendor to the account's key, so the default account is registered under the static base vendor whatever its key.
 - **A rename changes the group.** The client re-registers the account under the new vendor and uses the existing "Reload the window to update the account groups" prompt. VS Code remembers picked models per group, so a renamed account's picked models start fresh. This is an accepted consequence, the price of the name showing correctly everywhere, including the Agents window, which labels a group from its vendor.
-- **Sending requests.** The client sends the current prefix in `model` and the key in the neutral `account` field, so a request can never land on another account while a rename or a reload is in flight.
+- **Sending requests.** The client puts the key in the neutral `acp.account` field and keeps `<key>/<model>` in `model`. The server routes by `account` and ignores the prefix, so a request can never land on another account while a rename or a reload is in flight.
+- **Reading models.** The client picks out an account's models by `acp.account`, and takes each model's bare value by stripping `<owned_by>/`. `owned_by` is the current prefix.
 - **Before the server answers.** The client's own reading of `config.json` (`storedProviders`, the account loop in `extension.ts`) uses the stored `prefix` and `name`, and falls back the same way the server does.
 
 ### Migration
@@ -205,7 +208,7 @@ Bump `API_VERSION`, so that an un-reloaded old window does not drive a new serve
 - **Migration fixtures:** real `config.json` shapes from each released line: pre-accounts, the first accounts release, multi-account with extras, and providers with a bare-id `Default` first account plus `<prefix>-<name>` extras. Also cover malformed entries.
   - For each fixture, assert that the model ids, folder paths, secret ids, setting keys and state keys are identical before and after, and that only a bare-prefix `Default` name is cleared.
   - Assert that the old keys are byte-for-byte untouched, that a second run changes nothing, that an interrupted run (some new keys written) finishes correctly, and that the reader fallback (new key absent) returns the same records as the migration writes.
-- **Rename:** the default renamed to a name; a name cleared to make a default; a blank name refused while a default exists; collisions with prefixes, keys and type ids; an alias claimed by explicit confirmation; an alias removed; routing through an alias; routing by `account` taking precedence over the prefix.
+- **Rename:** the default renamed to a name; a name cleared to make a default; a blank name refused while a default exists; collisions with prefixes, aliases and type ids; renaming back onto the account's own alias; an alias removed; routing through an alias; routing by `account` taking precedence over the prefix.
 - **Removal:** removing the default leaves no default and does not promote any account.
 
 ### Documentation
