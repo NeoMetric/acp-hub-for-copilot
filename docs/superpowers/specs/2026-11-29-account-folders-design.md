@@ -164,80 +164,64 @@ chosen.**
 
 ### Migration
 
-Runs once in the server's startup (`createHeadlessComposition`), after the
-existing account migrations and before any agent is launched. It is a move,
-not a copy, for everything the hub owns, so no second copy of a Codex sign-in
-ever exists.
+The move is one server migration, `migrations/server/2026-11-29-account-folders.ts`,
+following [2026-11-29-migrations-design](2026-11-29-migrations-design.md). The
+runner runs it after the store migrations and before any agent is launched or
+any request is served. Everything it needs to know (the account-owned entry
+names, Claude's project folder rule, where Claude kept its config before) is
+written into the migration file as of today; none of it is in `src/`.
 
-1. **Stop leftovers.** Before moving a folder, stop the processes listed in its
-   process registry (`<folder>/agents/*.json`), using the existing orphan
-   clean-up, so no agent holds a file open.
-2. **Default accounts.** For each agent type, move the account-owned entries of
-   `agents/<typeId>/` into `accounts/<typeId>/`: `workspace`, `logs`, `agents`,
-   `requests`, `prompts`, `codex-home`, `claude-config`. The installed versions
-   and installer files stay. A fixed list of account-owned names is used rather
-   than "everything except versions", so nothing an installer owns is moved by
-   mistake.
-3. **Extra accounts.** Move each `agents/<key>/` whose key is a stored account
-   record into `accounts/<key>/` whole.
+For each account (every agent type's default `<typeId>`, plus every stored
+extra record), unless it has already been moved:
+
+1. **Stop leftovers.** Stop the processes listed in the old folder's process
+   registry (`<old>/agents/*.json`), so no agent holds a file open.
+2. **Move the account's entries.** Default accounts: the account-owned entries
+   of `agents/<typeId>/` (`workspace`, `logs`, `agents`, `requests`,
+   `prompts`, `codex-home`, `claude-config`) move into `accounts/<typeId>/`;
+   installed versions and installer files stay. Extra accounts: `agents/<key>/`
+   moves into `accounts/<key>/`, and what is left of the old folder goes. A
+   move is a rename; when the rename fails (another volume, or a file held
+   open by an editor or an antivirus) it copies and then removes the old side
+   as far as it can. Leftovers in `agents/` are harmless: nothing runs from
+   there any more.
+3. **When an entry exists on both sides** (a retry, or a folder an earlier run
+   created): the old side wins for sign-in folders (`codex-home`,
+   `claude-config`); other entries are merged, and a child whose name is
+   taken on both sides arrives with an `.old` suffix. Nothing is deleted.
 4. **Claude transcripts.**
    - Default Claude account: for every session the hub has saved for it
      (`acpHub.savedSessions.claude`, the `sessionId` of each entry), copy
-     `~/.claude/projects/<old encoded cwd>/<sessionId>.jsonl`, plus a
+     `<previous config>/projects/<old encoded cwd>/<sessionId>.jsonl`, plus a
      `<sessionId>/` folder next to it if one exists, into
-     `accounts/claude/claude-config/projects/<new encoded cwd>/`. This is the
-     only read of `~/.claude` the hub ever makes, and it only reads. Files are
-     copied, not moved, because the user's Claude Code may look at the same
-     project folder.
-   - Extra Claude accounts: in their (moved) `claude-config/projects/`, rename
+     `accounts/claude/claude-config/projects/<new encoded cwd>/`. The previous
+     config is `CLAUDE_CONFIG_DIR` from the server's environment, else
+     `~/.claude`. This is the only read of `~/.claude` the hub ever makes, and
+     it only reads.
+   - Extra Claude accounts: in their moved `claude-config/projects/`, rename
      the old encoded-cwd folder to the new one.
-   - The old encoded cwd is computed from the old `agents/<key>/workspace` path,
-     the new one from `accounts/<key>/workspace`, both with the same encoding
-     rule. The builder confirms that a session copied this way resumes.
-5. **Default Claude sign-in.** Set `signedIn.claude` to `false`, so the
-   dashboard shows the existing **Sign in** action for the default Claude
-   account, and record that it was signed out by this migration (a state key)
-   so the dashboard can say why: "ACP Hub now keeps its own Claude sign-in,
-   separate from Claude Code. Sign in once to keep using this account. Your
-   chats are kept." The text is neutral and is shown until the account signs
-   in. If the default Claude account had no sign-in before the update, nothing
-   is shown.
-6. **Marker.** A state key per account (`accounts.folderMoved.<key>`) is
-   written only after that account's steps succeeded. A step that fails is
-   logged and retried on the next start, as `migrateInstallsOnce` does. The
-   migration runs on every start for the accounts not yet marked, which is
-   cheap and also picks up an account an old server added under `agents/`.
+   - Encoding: the process folder (drive letter lowercased, as the hub runs
+     it) with every character outside `[a-zA-Z0-9]` replaced by `-`, matched
+     case-insensitively on Windows. A name over 200 characters is skipped with
+     a warning (Claude adds a hash the hub cannot compute). A saved session
+     with no transcript is skipped.
+5. **Default Claude sign-in.** If `signedIn.claude` was `true`, set it to
+   `false` and store the sign-in notice for the account (see below). If the
+   default Claude account was not signed in, nothing is written.
 
-Moves use the same rename-then-copy-on-`EXDEV` helper as `migrateInstalls`.
+The migration is idempotent: an account whose entries are all already in
+`accounts/` is skipped, and a re-run after a partial run finishes the job. If
+it fails, the runner records nothing and tries again on the next start; the
+server still starts.
 
-**Progress is tracked per account, not by whether the target exists.** An
-account's folder can be created as soon as it runs (`processRoot` creates
-`workspace`, `ensureCodexHome` creates `codex-home`, the registry creates
-`agents`), so "the target exists" does not mean "the move happened". *(Builder
-check; decided here.)*
+### The sign-in notice
 
-- Each account gets its own marker once its move (steps 1-4 for that account)
-  has fully succeeded.
-- Until an account is marked, it keeps running from its old location
-  (`agents/<key>/`, or the account-owned entries of `agents/<typeId>/` for a
-  default). It is never launched from an empty `accounts/<key>/`, so a move
-  blocked by a file lock (an antivirus, Explorer, an editor holding a log)
-  never produces a fresh, signed-out `codex-home`. Its `CLAUDE_CONFIG_DIR`
-  still points into its own folder (old or new), never at `~/.claude`.
-- When a move is retried and an entry already exists on both sides, the old
-  side wins for sign-in folders (`codex-home`, `claude-config`): the newer copy
-  can only have been created by a launch that was not supposed to happen, and
-  holds no sign-in. Other entries are merged: the old side's children move in,
-  and a child whose name is taken on both sides is moved in with an `.old`
-  suffix, so nothing is deleted.
-
-**Ordering with the older-layout migrations.** *(Builder check; decided here.)*
-The extension still moves installs from VS Code's own storage folder
-(`migrateInstallsOnce`) and copies old state (`migrateState`) without waiting.
-The server must not know about either (they are a client's migrations), so the
-ordering lives in the client: the extension waits for both to settle before it
-starts, or replaces, a server. A user coming from the oldest layout therefore
-has everything in `agents/` before the server's folder migration looks.
+A small, general feature in `src/`, not tied to this migration: the store may
+hold a notice for an account (`accounts.signInNotice.<key>`, a string). While
+the account is signed out, the dashboard's sign-in prompt shows it. It is
+cleared when the account signs in. The migration writes: "ACP Hub now keeps
+its own sign-in for each account, apart from your other apps. Sign in once;
+your chats are kept."
 
 ### Mixed versions
 
@@ -259,7 +243,8 @@ decided here from the "an account is an account" rule.)*
 
 ### Uninstall and clean-up
 
-- Uninstalling an agent from the dashboard removes `agents/<typeId>/` only.
+- Uninstalling an agent from the dashboard removes `agents/<typeId>/`, which
+  after the migration holds only the install. `installers.ts` is unchanged.
 - The extension's uninstall hook (`src/uninstall.ts`, `recordStoragePath`)
   removes the downloaded agents as today. Whether it should also remove
   `accounts/` is left as it is today for the store: the builder keeps the
