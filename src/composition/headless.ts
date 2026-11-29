@@ -212,6 +212,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			aliases: provider.aliases,
 		})),
 	];
+	const reservedBases = (): ReadonlySet<string> => new Set([...bases.map(base => typeIdOf(base)), ...directory.adapterList().map(adapter => adapter.idPrefix)]);
 	const usageHistory = createUsageHistorySurface({
 		ledger,
 		agents: () => [
@@ -336,6 +337,8 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		usage,
 		install,
 		platform,
+		owners: prefixOwners,
+		reservedBases,
 		writeConfig: async (key, value) => {
 			await host.writeSetting(key, value);
 			// A setting decides how the agents launch, so the launch read is forgotten.
@@ -451,7 +454,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		serviceOf: agentId => services.get(agentId),
 		prefixOwners,
 		prefixOf: key => prefixOwners().find(owner => owner.key === key)?.prefix ?? key,
-		reservedBases: () => new Set([...bases.map(base => typeIdOf(base)), ...directory.adapterList().map(adapter => adapter.idPrefix)]),
+		reservedBases,
 		addAccountAdapter,
 		removeAccountAdapter,
 		control,

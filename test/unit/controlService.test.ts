@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter, InstallContext } from '../../src/core/adapter';
-import { accountAdapter } from '../../src/core/accounts';
+import { accountAdapter, type AccountRecord } from '../../src/core/accounts';
 import { RpcError } from '../../src/engine/acp/protocol';
 import { UsageStore } from '../../src/engine/chat/usage';
 import { ControlService, type ConfigValue, type ControlHost, type ControlServiceOptions } from '../../src/engine/control/ControlService';
@@ -116,6 +116,8 @@ function setup(overrides: Partial<ControlServiceOptions> = {}) {
 			progress: () => { },
 		},
 		writeConfig: async (key, value) => { written.push({ key, value }); },
+		owners: () => [],
+		reservedBases: () => new Set(),
 		host,
 		...overrides,
 	};
@@ -319,11 +321,17 @@ describe('ControlService accounts', () => {
 		const made = setup({ adapters, host, platform });
 		// The config reads what the service writes, as the hosts' configs do.
 		made.options.writeConfig = async (key, value) => { made.written.push({ key, value }); made.config.values.set(key, value); };
+		(made.options as { owners: ControlServiceOptions['owners'] }).owners = () => (made.config.values.get('agentAccounts.base') as AccountRecord[] | undefined ?? []).map(record => ({
+			key: record.id, kind: 'agent' as const, group: 'base', base: 'base', name: record.name, displayName: record.name, prefix: record.prefix, aliases: record.aliases,
+		}));
+		(made.options as { reservedBases: ControlServiceOptions['reservedBases'] }).reservedBases = () => new Set(['base', 'other']);
 		if (stored.length > 0) { made.config.values.set('agentAccounts.base', stored); }
 		return { ...made, base, calls };
 	}
 
-	const PERSONAL = { id: 'base', name: 'Personal', prefix: 'base', aliases: [] };
+	const PERSONAL = { id: 'base', name: 'Personal', prefix: 'base-personal', aliases: [] };
+	const DEFAULT = { id: 'base', name: '', prefix: 'base', aliases: [] };
+	const TEAM = { id: 'base-k1k1k1', name: 'Team', prefix: 'base-team', aliases: [] };
 
 	it('adds the first account under the type id once it signed in, and the next one as an extra account', async () => {
 		const { service, written, host, state } = withAccount();
@@ -334,11 +342,12 @@ describe('ControlService accounts', () => {
 		expect(service.isAdded('base')).toBe(true);
 
 		await service.addAccount('base', 'Work');
-		expect(host.accountAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'base-work', accountName: 'Work' }));
-		expect(host.signIn).toHaveBeenCalledWith('base-work');
-		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [PERSONAL, { id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] }] });
-		expect(host.refreshAgent).toHaveBeenCalledWith('base-work');
-		expect(state.get('signedIn.base-work')).toBe(true);
+		const added = (host.accountAdded as ReturnType<typeof vi.fn>).mock.calls[0][0] as AgentAdapter;
+		expect(added).toMatchObject({ id: expect.stringMatching(/^base-[a-z0-9]{6}$/), accountName: 'Work' });
+		expect(host.signIn).toHaveBeenCalledWith(added.id);
+		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [PERSONAL, { id: added.id, name: 'Work', prefix: 'base-work', aliases: [] }] });
+		expect(host.refreshAgent).toHaveBeenCalledWith(added.id);
+		expect(state.get(`signedIn.${added.id}`)).toBe(true);
 		expect(service.addProgress('base')).toBeUndefined();
 	});
 
@@ -346,7 +355,7 @@ describe('ControlService accounts', () => {
 		const { service, written, host } = withAccount('win32', [PERSONAL], {}, { signIn: vi.fn(async () => ({ ok: false, message: 'The browser was closed.' })) });
 		await expect(service.addAccount('base', 'Work')).rejects.toThrow('The browser was closed.');
 		expect(written.filter(entry => entry.key === 'agentAccounts.base')).toEqual([]);
-		expect(host.accountRemoved).toHaveBeenCalledWith('base-work');
+		expect(host.accountRemoved).toHaveBeenCalledWith(expect.stringMatching(/^base-[a-z0-9]{6}$/));
 		expect(service.addProgress('base')).toMatchObject({ name: 'Work', step: 'failed', message: 'The browser was closed.' });
 		await service.cancelAddAccount('base');
 		expect(service.addProgress('base')).toBeUndefined();
@@ -374,16 +383,18 @@ describe('ControlService accounts', () => {
 		const { service, written, host } = withAccount('win32', [PERSONAL], {}, { signIn });
 		const adding = service.addAccount('base', 'Work');
 		await vi.waitFor(() => expect(signIn).toHaveBeenCalled());
-		expect(service.addProgress('base')).toMatchObject({ step: 'signIn', accountId: 'base-work' });
+		const key = service.addProgress('base')!.accountId;
+		expect(key).toMatch(/^base-[a-z0-9]{6}$/);
+		expect(service.addProgress('base')).toMatchObject({ step: 'signIn' });
 
 		await service.cancelAddAccount('base');
-		expect(host.cancelSignIn).toHaveBeenCalledWith('base-work');
+		expect(host.cancelSignIn).toHaveBeenCalledWith(key);
 		finish({ ok: true });
 		await adding;
 
 		expect(written.filter(entry => entry.key === 'agentAccounts.base')).toEqual([]);
 		expect(service.addProgress('base')).toBeUndefined();
-		expect(host.accountRemoved).toHaveBeenCalledWith('base-work');
+		expect(host.accountRemoved).toHaveBeenCalledWith(key);
 	});
 
 	it('refuses an extra account for an agent that has none, or off Windows, but not a first one', async () => {
@@ -397,7 +408,7 @@ describe('ControlService accounts', () => {
 
 	it('refuses a name an account of the type already has', async () => {
 		const { service } = withAccount('win32', [PERSONAL]);
-		await expect(service.addAccount('base', 'personal')).rejects.toThrow('already exists');
+		await expect(service.addAccount('base', 'personal')).rejects.toThrow(/already has an account named Personal/);
 	});
 
 	it('removes the first account without deleting the agent\'s own sign-in', async () => {
@@ -475,10 +486,77 @@ describe('ControlService accounts', () => {
 		expect(service.accountsEnabled('base')).toBe(false);
 	});
 
-	it('refuses a name whose id an adapter already has', async () => {
+	it('refuses a name whose prefix another account or a reserved base uses', async () => {
 		const { service, options } = withAccount('win32', [PERSONAL]);
-		(options.adapters as AgentAdapter[]).push(adapter('base-work'));
-		await expect(service.addAccount('base', 'Work')).rejects.toThrow('already exists');
+				(options as { reservedBases: ControlServiceOptions['reservedBases'] }).reservedBases = () => new Set(['base', 'base-work']);
+		await expect(service.addAccount('base', 'Work')).rejects.toThrow(/base-work\/. is already used/);
+	});
+
+	it('adds a nameless default, then an extra account, and refuses a second default', async () => {
+		const { service, written, host } = withAccount();
+		await service.addAccount('base', '');
+		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [DEFAULT] });
+		await service.addAccount('base', 'Work');
+		const added = (host.accountAdded as ReturnType<typeof vi.fn>).mock.calls[0][0] as AgentAdapter;
+		expect(added.id).toMatch(/^base-[a-z0-9]{6}$/);
+		expect(written.at(-1)).toEqual({ key: 'agentAccounts.base', value: [DEFAULT, { id: added.id, name: 'Work', prefix: 'base-work', aliases: [] }] });
+		await expect(service.addAccount('base', '')).rejects.toThrow(/already has a default account/);
+	});
+
+	describe('renaming and old prefixes', () => {
+		function withTwo(platform: NodeJS.Platform = 'win32') {
+			const made = withAccount(platform, [DEFAULT, TEAM]);
+			(made.options.adapters as AgentAdapter[]).push(accountAdapter(made.base, TEAM.id, () => TEAM));
+			return made;
+		}
+
+		it('renames the default, keeps the old prefix as an alias, and neither closes sessions nor restarts', async () => {
+			const { service, written, host } = withTwo();
+			await service.renameAccount('base', 'Work');
+			expect(written).toEqual([{ key: 'agentAccounts.base', value: [{ id: 'base', name: 'Work', prefix: 'base-work', aliases: ['base'] }, TEAM] }]);
+			expect(host.refreshAgent).toHaveBeenCalledWith('base');
+			expect(host.publishModels).toHaveBeenCalledWith('base');
+			expect(host.closeSessions).not.toHaveBeenCalled();
+			expect(host.restartAgent).not.toHaveBeenCalled();
+		});
+
+		it('restores the prefix and drops the alias when renamed back', async () => {
+			const { service, written } = withTwo();
+			await service.renameAccount('base', 'Work');
+			await service.renameAccount('base', '');
+			expect(written.at(-1)!.value).toEqual([{ ...DEFAULT, aliases: ['base-work'] }, TEAM]);
+		});
+
+		it('refuses a name another account has, an unknown key and an account that was not added', async () => {
+			const { service, written } = withTwo();
+			await expect(service.renameAccount('base', 'team')).rejects.toThrow(/already has an account named Team/);
+			await expect(service.renameAccount('nope', 'x')).rejects.toThrow(/Unknown agent/);
+			const other = withAccount();
+			await expect(other.service.renameAccount('base', 'x')).rejects.toThrow(/not an account that was added/);
+			expect(written).toEqual([]);
+		});
+
+		it('renames off Windows too', async () => {
+			const { service, written } = withTwo('linux');
+			await service.renameAccount('base', 'Work');
+			expect(written).toHaveLength(1);
+		});
+
+		it('removes an old prefix, and ignores an unknown one', async () => {
+			const { service, written, host } = withAccount('win32', [{ ...DEFAULT, aliases: ['base'] }]);
+			await service.removeAccountAlias('base', 'nope');
+			expect(written).toEqual([]);
+			await service.removeAccountAlias('base', 'base');
+			expect(written).toEqual([{ key: 'agentAccounts.base', value: [DEFAULT] }]);
+			expect(host.refreshAgent).toHaveBeenCalledWith('base');
+			expect(host.publishModels).toHaveBeenCalledWith('base');
+		});
+
+		it('does not promote another account when the default is removed', async () => {
+			const { service, written } = withTwo();
+			await service.removeAccount('base');
+			expect(written).toContainEqual({ key: 'agentAccounts.base', value: [TEAM] });
+		});
 	});
 
 	it('refuses to remove an account whose id leaves the account folder', async () => {

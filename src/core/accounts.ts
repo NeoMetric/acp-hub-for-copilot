@@ -21,8 +21,6 @@ export const PER_ACCOUNT_SETTINGS: ReadonlySet<string> = new Set(['enabled']);
 /** The card switch that turns all extra accounts of a type on or off (default on). */
 export const ACCOUNTS_ENABLED_KEY = 'accountsEnabled';
 
-const MAX_NAME_LENGTH = 20;
-
 /** A stored id is a folder name too, so it may hold nothing that can leave the account folder. */
 const ID_SHAPE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -43,26 +41,6 @@ export function typeIdOf(adapter: AgentAdapter): string {
 
 export function accountsSupported(adapter: AgentAdapter, platform: NodeJS.Platform = process.platform): boolean {
 	return !!adapter.accounts && !isExtraAccount(adapter) && platform === 'win32';
-}
-
-export function accountId(typeId: string, name: string): string {
-	return `${typeId}-${name.trim().toLowerCase().replace(/[ -]+/g, '-')}`;
-}
-
-/** The message that says why the name cannot be used, or `undefined` when it can. */
-export function validateAccountName(name: string, existing: readonly Pick<AccountRecord, 'name'>[], takenIds: ReadonlySet<string>, typeId: string): string | undefined {
-	const trimmed = name.trim();
-	if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH) {
-		return `The name must have 1 to ${MAX_NAME_LENGTH} characters.`;
-	}
-	if (!/^[A-Za-z0-9 -]+$/.test(trimmed) || !/[A-Za-z0-9]/.test(trimmed)) {
-		return 'The name may use letters, digits, spaces and hyphens only.';
-	}
-	const lower = trimmed.toLowerCase();
-	if (existing.some(record => record.name.trim().toLowerCase() === lower) || takenIds.has(accountId(typeId, trimmed))) {
-		return 'An account with this name already exists.';
-	}
-	return undefined;
 }
 
 /** Whether the adapter is one more account of another agent: only then does it have an `installId` of its own. */

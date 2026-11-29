@@ -5,7 +5,8 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ACCOUNTS_ENABLED_KEY, PER_ACCOUNT_SETTINGS, accountAdapter, accountId, accountsKey, accountsSupported, isExtraAccount, readAccounts, typeIdOf, validateAccountName, type AccountRecord } from '../../core/accounts';
+import { ACCOUNTS_ENABLED_KEY, PER_ACCOUNT_SETTINGS, accountAdapter, accountsKey, accountsSupported, isExtraAccount, readAccounts, typeIdOf, type AccountRecord } from '../../core/accounts';
+import { aliasesAfterRename, newAccountKey, nameProblem, prefixFor, type PrefixOwner } from '../../core/accountNames';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../../core/adapter';
 import { ModelNames } from '../models/modelNames';
 import { getInstallState, installAgent, uninstallAgent, type InstallEnvironment, type InstallState } from '../../core/installers';
@@ -111,6 +112,10 @@ export interface ControlSurface {
 	 * the reason when it ends without an account; nothing of it is left behind then.
 	 */
 	addAccount(typeId: string, name: string): Promise<void>;
+	/** Renames an added account; its old prefix stays as an alias, and sessions keep running. Rejects with the reason a name cannot be used. */
+	renameAccount(key: string, name: string): Promise<void>;
+	/** Forgets one old prefix of an added account. An unknown prefix changes nothing. */
+	removeAccountAlias(key: string, alias: string): Promise<void>;
 	/** Stops adding an account of the type, or forgets the failure the last attempt left. */
 	cancelAddAccount(typeId: string): Promise<void>;
 	/** How far adding an account of the type got, while it runs or after it failed. */
@@ -154,6 +159,10 @@ export interface ControlServiceOptions {
 	/** Writes one setting of the host's configuration; `key` is the name without the `acpHub.` prefix. */
 	writeConfig(key: string, value: ConfigValue): Promise<void>;
 	readonly host: ControlHost;
+	/** Every account and provider with the prefixes it holds, serving or not. Read on each call. */
+	owners(): readonly PrefixOwner[];
+	/** Prefixes no account may take: the agent type ids and the provider type prefixes. */
+	reservedBases(): ReadonlySet<string>;
 	/** The platform the extra accounts are checked against; this process's by default. */
 	readonly platform?: NodeJS.Platform;
 }
@@ -319,16 +328,17 @@ export class ControlService implements ControlSurface {
 		if (!primary && !accountsSupported(base, this.platform)) {
 			throw new Error(`${base.displayName} cannot run as more than one account here.`);
 		}
-		const taken = new Set([...this.options.adapters.map(item => item.id), ...existing.map(record => record.id)]);
-		const problem = validateAccountName(name, existing, primary ? new Set() : taken, typeId);
+		const owners = this.options.owners();
+		const problem = nameProblem({ owners, group: typeId, base: typeId, typeName: base.displayName, name, reserved: this.options.reservedBases() });
 		if (problem) {
 			throw new Error(problem);
 		}
 		if (await this.installState(typeId) !== 'installed') {
 			throw new Error(`Install ${base.displayName} first.`);
 		}
-		const id = primary ? typeId : accountId(typeId, name);
-		const record: AccountRecord = { id, name: name.trim(), prefix: id, aliases: [] };
+		const taken = new Set([...owners.map(owner => owner.key), ...this.options.adapters.map(item => item.id)]);
+		const id = primary ? typeId : newAccountKey(typeId, taken);
+		const record: AccountRecord = { id, name: name.trim(), prefix: prefixFor(typeId, name), aliases: [] };
 		const progress: AddAccountProgress & { cancelled?: boolean } = { accountId: record.id, name: record.name, step: 'signIn' };
 		this.adding.set(typeId, progress);
 		this.changed(typeId);
@@ -360,6 +370,41 @@ export class ControlService implements ControlSurface {
 		this.adding.delete(typeId);
 		this.options.host.refreshAgent?.(record.id);
 		await this.options.host.publishModels?.(record.id);
+		this.changed(typeId);
+	}
+
+	async renameAccount(key: string, name: string): Promise<void> {
+		const { adapter, typeId, record } = this.addedAccount(key);
+		const problem = nameProblem({ owners: this.options.owners(), self: key, group: typeId, base: typeId, typeName: this.adapter(typeId).displayName, name, reserved: this.options.reservedBases() });
+		if (problem) {
+			throw new Error(problem);
+		}
+		const prefix = prefixFor(typeId, name);
+		await this.replaceRecord(typeId, { ...record, name: name.trim(), prefix, aliases: aliasesAfterRename(record, prefix) }, adapter.id);
+	}
+
+	async removeAccountAlias(key: string, alias: string): Promise<void> {
+		const { adapter, typeId, record } = this.addedAccount(key);
+		if (!record.aliases.includes(alias)) {
+			return;
+		}
+		await this.replaceRecord(typeId, { ...record, aliases: record.aliases.filter(item => item !== alias) }, adapter.id);
+	}
+
+	private addedAccount(key: string): { adapter: AgentAdapter; typeId: string; record: AccountRecord } {
+		const adapter = this.adapter(key);
+		const typeId = typeIdOf(adapter);
+		const record = this.accounts(typeId).find(item => item.id === adapter.id);
+		if (!record) {
+			throw new Error(`${adapter.displayName} is not an account that was added.`);
+		}
+		return { adapter, typeId, record };
+	}
+
+	private async replaceRecord(typeId: string, record: AccountRecord, key: string): Promise<void> {
+		await this.options.writeConfig(accountsKey(typeId), this.accounts(typeId).map(item => item.id === record.id ? record : item));
+		this.options.host.refreshAgent?.(key);
+		await this.options.host.publishModels?.(key);
 		this.changed(typeId);
 	}
 

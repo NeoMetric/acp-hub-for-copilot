@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
-import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountId, accountVendor, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, namedAdapter, migratePrimaryAccounts, readAccounts, validateAccountName } from '../../src/core/accounts';
+import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountVendor, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, namedAdapter, migratePrimaryAccounts, readAccounts } from '../../src/core/accounts';
 
 function adapter(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
 	return {
@@ -27,24 +27,6 @@ function config(values: Record<string, unknown>) {
 }
 
 describe('accounts', () => {
-	it('derives the id from the name', () => {
-		expect(accountId('claude', 'Work')).toBe('claude-work');
-		expect(accountId('claude', 'My  Team - 2')).toBe('claude-my-team-2');
-	});
-
-	it('refuses a name whose id is taken', () => {
-		const existing = [{ id: 'claude-work', name: 'Work' }];
-		const taken = new Set(['claude', 'codex', 'claude-work']);
-		expect(validateAccountName('work', existing, taken, 'claude')).toMatch(/already/);
-		expect(validateAccountName('WORK ', existing, taken, 'claude')).toMatch(/already/);
-		// Every account, the first one included, is added by name, so "Default" is a name like any other.
-		expect(validateAccountName('Default', [], taken, 'claude')).toBeUndefined();
-		expect(validateAccountName('a/b', [], taken, 'claude')).toBeDefined();
-		expect(validateAccountName('x'.repeat(21), [], taken, 'claude')).toBeDefined();
-		expect(validateAccountName('', [], taken, 'claude')).toBeDefined();
-		expect(validateAccountName('Team 2', [], taken, 'claude')).toBeUndefined();
-	});
-
 	it('copies an adapter as an account', () => {
 		const base = adapter('claude', { accounts: { environment: dir => ({ CFG: `${dir}/cfg` }), inheritedCredentials: ['KEY'] } });
 		const record = { id: 'claude-k1', name: 'Work', prefix: 'claude-work', aliases: [] as string[] };
