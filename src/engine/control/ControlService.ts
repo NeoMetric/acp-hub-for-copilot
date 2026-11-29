@@ -156,6 +156,8 @@ export interface ControlServiceOptions {
 	readonly usage: UsageStore;
 	/** Where the agents are installed, and where the installs report what they do. */
 	readonly install: InstallEnvironment;
+	/** The folder holding one data folder per account. */
+	readonly accountsDir: string;
 	/** Writes one setting of the host's configuration; `key` is the name without the `acpHub.` prefix. */
 	writeConfig(key: string, value: ConfigValue): Promise<void>;
 	readonly host: ControlHost;
@@ -505,16 +507,18 @@ export class ControlService implements ControlSurface {
 	 */
 	private async forgetAccount(id: string, extra: boolean): Promise<void> {
 		const { host, state } = this.options;
-		const root = path.resolve(this.options.install.storageDir);
+		const root = path.resolve(this.options.accountsDir);
 		const folder = path.resolve(root, id);
-		if (extra && path.dirname(folder) !== root) {
+		if (path.dirname(folder) !== root) {
 			throw new Error(`The account "${id}" does not have a valid id, so nothing was removed.`);
 		}
 		await host.closeSessions?.(id);
 		if (extra) {
 			await host.accountRemoved?.(id);
-			// Windows keeps a program's files locked for a moment after it exits.
-			await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+		}
+		// Windows keeps a program's files locked for a moment after it exits.
+		await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+		if (extra) {
 			await this.options.writeConfig(`agents.${id}`, undefined);
 		} else {
 			await host.restartAgent?.(id);

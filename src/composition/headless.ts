@@ -30,7 +30,7 @@ import type { ChatRequest } from '../engine/model/chat';
 import { ControlService, type ControlSurface } from '../engine/control/ControlService';
 import { withScope } from '../core/logging';
 import type { HostPort, Log } from '../engine/ports/host';
-import { agentsRoot } from '../engine/store/paths';
+import { accountFolder, accountsRoot, agentsRoot } from '../engine/store/paths';
 import { defaultWorkspaceOf } from '../hosts/http/config';
 import { createHeadlessHost, openStoreFiles, stderrLog, type HeadlessHost } from '../hosts/http/host';
 import * as os from 'node:os';
@@ -278,7 +278,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}
 		return {
 			...installed,
-			storageDir: path.join(agentsDir, adapter.id),
+			storageDir: accountFolder(root, adapter.id),
 			settings,
 			workspaceFolder: workspaceFolder(),
 		};
@@ -297,7 +297,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			isEnabled: () => isServing(adapter, host.settings),
 			client: { onSignInUrl: prompt => control.reportSignInUrl(adapter.id, prompt) },
 			transcriptOptions,
-			dumpRequest: (request, settings) => dumpRequest(path.join(agentsDir, adapter.id, 'requests'), request, settings, withScope(log, adapter.id)),
+			dumpRequest: (request, settings) => dumpRequest(path.join(accountFolder(root, adapter.id), 'requests'), request, settings, withScope(log, adapter.id)),
 			refineWindow: (model, size) => { windowsOf(adapter.id).set(model, size); },
 			finished: turn => {
 				usage.recordTurn(adapter.id, adapter.reportsCache === false ? undefined : turn.usage, turn.background);
@@ -360,6 +360,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		settings: host.settings,
 		usage,
 		install,
+		accountsDir: accountsRoot(root),
 		platform,
 		owners: prefixOwners,
 		reservedBases,

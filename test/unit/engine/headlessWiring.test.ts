@@ -98,6 +98,39 @@ describe('headless composition wiring', () => {
 		expect(composition.serviceOf('mock-work')).toBeDefined();
 	});
 
+	it('launches every account from its own folder under accounts', async () => {
+		const seen: string[] = [];
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-wiring-'));
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { agentAccounts: { mock: [{ id: 'mock', name: '', prefix: 'mock', aliases: [] }, ...WORK.agentAccounts.mock] } } }));
+		const base = mockAdapter();
+		const composition = createHeadlessComposition({
+			root,
+			log: () => undefined,
+			platform: 'win32',
+			adapters: [{
+				...base,
+				launch: ctx => { seen.push(ctx.storageDir); return base.launch(ctx); },
+				accounts: { environment: () => ({}), inheritedCredentials: [] },
+			}],
+			bridge: {
+				registerSession: () => Promise.resolve({ url: 'http://127.0.0.1:1/mcp', token: 'token' }),
+				updateTools: () => undefined,
+				unregisterSession: () => undefined,
+			},
+		});
+		cleanups.push(async () => {
+			await composition.close();
+			fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+		});
+
+		await composition.serviceOf('mock')!.respond(request('chat-default'), () => undefined, new AbortController().signal);
+		await composition.serviceOf('mock-work')!.respond(request('chat-work'), () => undefined, new AbortController().signal);
+
+		expect(seen).toContain(path.join(root, 'accounts', 'mock'));
+		expect(seen).toContain(path.join(root, 'accounts', 'mock-work'));
+		expect(seen.some(dir => dir.startsWith(path.join(root, 'agents')))).toBe(false);
+	});
+
 	it('lists the prefixes of accounts that are not serving, and of the providers', () => {
 		const composition = accountGateway({
 			agentAccounts: { mock: [

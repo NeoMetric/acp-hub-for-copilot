@@ -115,6 +115,7 @@ function setup(overrides: Partial<ControlServiceOptions> = {}) {
 			log: () => { },
 			progress: () => { },
 		},
+		accountsDir: 'test/unit/accounts-that-never-were',
 		writeConfig: async (key, value) => { written.push({ key, value }); },
 		owners: () => [],
 		reservedBases: () => new Set(),
@@ -430,7 +431,7 @@ describe('ControlService accounts', () => {
 			const record = { id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] };
 			const { service, calls, state, secrets, written, host, base, options } = withAccount('win32', [record]);
 			(options.adapters as AgentAdapter[]).push(accountAdapter(base, record.id, () => record));
-			(options.install as { storageDir: string }).storageDir = root;
+			(options as { accountsDir: string }).accountsDir = root;
 			await secrets.set('base-work', 'k');
 			for (const key of ['signedIn.base-work', 'server.models.base-work', 'acpHub.savedSessions.base-work', 'acpHub.forkNotice.base-work']) {
 				await state.update(key, 'x');
@@ -601,9 +602,29 @@ describe('ControlService accounts', () => {
 			const bad = 'base-..\\..\\..\\victim';
 			const { service, base, options } = withAccount();
 			(options.adapters as AgentAdapter[]).push(accountAdapter(base, bad, () => ({ id: bad, name: 'Bad', prefix: bad, aliases: [] })));
-			(options.install as { storageDir: string }).storageDir = path.join(root, 'agents');
+			(options as { accountsDir: string }).accountsDir = path.join(root, 'agents');
 			await expect(service.removeAccount(bad)).rejects.toThrow();
 			expect(fs.existsSync(victim)).toBe(true);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it('removing the default account deletes its accounts folder and leaves the install', async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acct-'));
+		try {
+			const folder = path.join(root, 'accounts', 'base');
+			const install = path.join(root, 'agents', 'base');
+			fs.mkdirSync(folder, { recursive: true });
+			fs.mkdirSync(install, { recursive: true });
+			const { service, options } = withAccount('win32', [PERSONAL]);
+			(options as { accountsDir: string }).accountsDir = path.join(root, 'accounts');
+			(options.install as { storageDir: string }).storageDir = path.join(root, 'agents');
+
+			await service.removeAccount('base');
+
+			expect(fs.existsSync(folder)).toBe(false);
+			expect(fs.existsSync(install)).toBe(true);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
