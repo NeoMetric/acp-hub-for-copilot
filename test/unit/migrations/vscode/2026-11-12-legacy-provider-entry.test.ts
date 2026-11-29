@@ -68,11 +68,15 @@ describe('2026-11-12-legacy-provider-entry', () => {
 		expect(fs.statSync(file).mtimeMs).toBe(stamp);
 	});
 
-	it('throws on a file that is not JSON and leaves it as it was', async () => {
+	it('warns about a file that is not JSON and leaves it byte for byte as it was', async () => {
 		const file = tempFile('not json');
+		const fake = fakeVscode({ copilotProvidersFile: file });
 
-		await expect(migration.up(fakeVscode({ copilotProvidersFile: file }).vscodeContext)).rejects.toThrow();
+		await expect(migration.up(fake.vscodeContext)).resolves.toBeUndefined();
 
+		const warnings = fake.logs.filter(entry => entry.level === 'warn');
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0].message).toContain(file);
 		expect(fs.readFileSync(file, 'utf8')).toBe('not json');
 	});
 });
