@@ -493,6 +493,29 @@ describe('account cards', () => {
 		expect(bySlug).toContain('“My Work” is already used by another Base account.');
 	});
 
+	it('refuses a name that starts or ends with a hyphen, whose id the server could not keep', () => {
+		for (const name of ['work-', '-work', 'work -']) {
+			const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', name]]) });
+			expect(html).toContain('The name cannot start or end with a hyphen.');
+			expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
+		}
+	});
+
+	it('shows every account as Off while the agent switch is off', () => {
+		const html = renderCards([{ ...base(), accountsEnabled: false }, work()]);
+		expect(html).toMatch(/data-account="base"[^]*?<span class="st">Off<\/span>/);
+		expect(html).toMatch(/data-account="base-work"[^]*?<span class="st">Off<\/span>/);
+		expect(html).not.toContain('Signed in');
+	});
+
+	it('announces only the name error, never the example ids', () => {
+		const html = renderCards([base(), work()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'work']]) });
+		expect(html).toMatch(/<div class="name-error" id="agent:base-error" data-name-error="agent:base" aria-live="polite"><p class="fld-error">/);
+		expect(html).toMatch(/aria-describedby="agent:base-error"/);
+		expect(html).not.toContain('role="alert"');
+		expect(html).toMatch(/<div data-name-ids="agent:base"><p class="caption">Its models appear as/);
+	});
+
 	it('disables Sign in for an empty name without showing an error', () => {
 		const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']) });
 		expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
@@ -615,9 +638,12 @@ describe('the account controls of the page', () => {
 
 	it('checks the name and updates the example ids as it is typed, without a redraw', () => {
 		const attributes = new Map<string, string>();
-		const check = { innerHTML: '' };
+		let errorWrites = 0;
+		let errorHtml = '';
+		const error = { get innerHTML() { return errorHtml; }, set innerHTML(value: string) { errorWrites++; errorHtml = value; } };
+		const ids = { innerHTML: '' };
 		const button = { disabled: false };
-		const found = new Map<string, unknown>([['[data-name-check="agent:base"]', check], ['[data-action="addAccount"][data-agent="base"]', button]]);
+		const found = new Map<string, unknown>([['[data-name-error="agent:base"]', error], ['[data-name-ids="agent:base"]', ids], ['[data-action="addAccount"][data-agent="base"]', button]]);
 		const sent: ControlAction[] = [];
 		let deliver: (state: ControlState) => void = () => undefined;
 		const transport = {
@@ -632,12 +658,17 @@ describe('the account controls of the page', () => {
 
 		listeners.get('input')?.({ target: { ...input, value: 'work' } });
 		expect(attributes.get('aria-invalid')).toBe('true');
-		expect(check.innerHTML).toContain('“Work” is already used by another Agent One account.');
+		expect(errorHtml).toContain('“Work” is already used by another Agent One account.');
 		expect(button.disabled).toBe(true);
+
+		// The same message is not written again, so a screen reader does not repeat it.
+		listeners.get('input')?.({ target: { ...input, value: 'WORK' } });
+		expect(errorWrites).toBe(1);
 
 		listeners.get('input')?.({ target: { ...input, value: 'Team A' } });
 		expect(attributes.has('aria-invalid')).toBe(false);
-		expect(check.innerHTML).toContain('<code>base-team-a/sonnet</code>');
+		expect(errorHtml).toBe('');
+		expect(ids.innerHTML).toContain('<code>base-team-a/sonnet</code>');
 		expect(button.disabled).toBe(false);
 	});
 

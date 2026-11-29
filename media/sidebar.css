@@ -1447,11 +1447,6 @@ main {
 	margin-top: 1px;
 }
 
-.name-check > .caption:first-child,
-.fld-error + .caption {
-	margin-top: 4px;
-}
-
 .ids {
 	display: flex;
 	flex-wrap: wrap;

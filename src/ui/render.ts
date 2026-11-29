@@ -148,8 +148,8 @@ function renderInstallButton(agent: AgentCardState): string {
 }
 
 /** The status beside an account's name; a signed-out account is the thing that needs the user. */
-function accountStatus(agent: AgentCardState): string {
-	if (!agent.enabled) {
+function accountStatus(agent: AgentCardState, agentOn: boolean): string {
+	if (!agent.enabled || !agentOn) {
 		return '<span class="st">Off</span>';
 	}
 	if (agent.signedIn === 'yes') {
@@ -279,6 +279,10 @@ export function accountNameProblem(name: string, used: readonly string[], typeNa
 	if (trimmed.length > MAX_ACCOUNT_NAME || !/^[A-Za-z0-9 -]+$/.test(trimmed) || !/[A-Za-z0-9]/.test(trimmed)) {
 		return 'Use letters, digits, spaces and hyphens only.';
 	}
+	// An id that starts or ends with a hyphen is not kept, so the account would vanish after its sign-in.
+	if (/^-|-$/.test(slugOf(trimmed))) {
+		return 'The name cannot start or end with a hyphen.';
+	}
 	const same = used.find(existing => existing.trim().toLowerCase() === trimmed.toLowerCase() || slugOf(existing) === slugOf(trimmed));
 	return same === undefined ? undefined : `“${same}” is already used by another ${typeName} account.`;
 }
@@ -296,11 +300,16 @@ function shownProblem(check: NameCheck, name: string): string | undefined {
 	return name.trim() ? check.problem : undefined;
 }
 
-export function renderNameCheck(check: NameCheck, name: string): string {
+/** The message under the name field, or nothing; it is the only part a screen reader announces. */
+export function renderNameError(check: NameCheck, name: string): string {
 	const problem = shownProblem(check, name);
-	return (problem ? `<p class="fld-error" role="alert">${icon('info')}<span>${escapeHtml(problem)}</span></p>` : '')
-		+ (check.ids.length === 0 ? '' : '<p class="caption">Its models appear as</p>'
-			+ `<div class="ids"><span class="eg">e.g.</span>${check.ids.map(id => `<code>${escapeHtml(id)}</code>`).join('')}</div>`)
+	return problem ? `<p class="fld-error">${icon('info')}<span>${escapeHtml(problem)}</span></p>` : '';
+}
+
+/** The example ids of the account being added, and the note that the first one keeps the short prefix. */
+export function renderNameIds(check: NameCheck): string {
+	return (check.ids.length === 0 ? '' : '<p class="caption">Its models appear as</p>'
+		+ `<div class="ids"><span class="eg">e.g.</span>${check.ids.map(id => `<code>${escapeHtml(id)}</code>`).join('')}</div>`)
 		+ (check.firstPrefix ? `<p class="caption">The first account keeps the short <span class="mono">${escapeHtml(check.firstPrefix)}/</span> prefix.</p>` : '');
 }
 
@@ -308,9 +317,11 @@ export function renderNameCheck(check: NameCheck, name: string): string {
 function renderNameField(options: { inputId: string; hook: string; name: string; check: NameCheck; checkId: string; disabled?: string }): string {
 	const { inputId, hook, name, check, checkId, disabled = '' } = options;
 	const invalid = shownProblem(check, name) ? ' aria-invalid="true"' : '';
+	const key = escapeHtml(checkId);
 	return `<div class="fld"><label for="${inputId}">Account name</label>`
-		+ `<input class="field" id="${inputId}" type="text" ${hook} maxlength="${MAX_ACCOUNT_NAME}" autocomplete="off" spellcheck="false" aria-describedby="${escapeHtml(checkId)}" value="${escapeHtml(name)}"${invalid}${disabled}></div>`
-		+ `<div class="name-check" id="${escapeHtml(checkId)}" data-name-check="${escapeHtml(checkId)}" aria-live="polite">${renderNameCheck(check, name)}</div>`;
+		+ `<input class="field" id="${inputId}" type="text" ${hook} maxlength="${MAX_ACCOUNT_NAME}" autocomplete="off" spellcheck="false" aria-describedby="${key}-error" value="${escapeHtml(name)}"${invalid}${disabled}></div>`
+		+ `<div class="name-check"><div class="name-error" id="${key}-error" data-name-error="${key}" aria-live="polite">${renderNameError(check, name)}</div>`
+		+ `<div data-name-ids="${key}">${renderNameIds(check)}</div></div>`;
 }
 
 /** The names of the added accounts of an agent type, the primary one included. */
@@ -335,7 +346,7 @@ function renderChecks(items: ReadonlyArray<readonly [CheckState, string]>): stri
 }
 
 /** One account of an agent: its switch, sign-in state, usage, and the menu that signs it in again or removes it. */
-function renderAccountRow(entry: AgentCardState, ui: AccountUi): string {
+function renderAccountRow(entry: AgentCardState, agentOn: boolean, ui: AccountUi): string {
 	const id = escapeHtml(entry.id);
 	const name = entryName(entry);
 	const disabled = accountDisabled(entry);
@@ -351,7 +362,7 @@ function renderAccountRow(entry: AgentCardState, ui: AccountUi): string {
 		: '';
 	const signIn = renderSignIn(entry);
 	return `<div class="acct" data-account="${id}" tabindex="-1">`
-		+ renderAccountLineOf({ name, hook: `data-action="setEnabled" data-agent="${id}"`, enabled: entry.enabled, status: accountStatus(entry), actions: refresh + menu })
+		+ renderAccountLineOf({ name, hook: `data-action="setEnabled" data-agent="${id}"`, enabled: entry.enabled, status: accountStatus(entry, agentOn), actions: refresh + menu })
 		// The type entry's error comes from adding or removing an account, so the card shows it.
 		+ renderStatus(entry, entry.accountOf !== undefined)
 		+ (signIn ? `<div class="row">${signIn}</div>` : '')
@@ -421,7 +432,7 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], setting
 		+ (type.install === 'not-installed' ? '<p class="plan">Not installed</p>' : '')
 		+ (type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '')
 		+ empty
-		+ renderAccountList(rows.map(row => renderAccountRow(row, ui)))
+		+ renderAccountList(rows.map(row => renderAccountRow(row, type.accountsEnabled !== false, ui)))
 		+ (panelOpen ? renderAddAccountPanel(type, usedAccountNames(type, extras), ui) : '')
 		+ `<div class="foot card-foot"><span class="acts">${renderInstallButton(type)}${add}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
 		+ (settingsOpen ? renderAgentSettings(type, extras.length) : '')

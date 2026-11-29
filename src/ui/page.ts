@@ -8,7 +8,7 @@
 import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { accountDisabled, agentNameCheck, defaultAccountName, defaultProviderName, providerNameCheck, renderAttention, renderNameCheck, usedAccountNames, usedProviderNames, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { accountDisabled, agentNameCheck, defaultAccountName, defaultProviderName, providerNameCheck, renderAttention, renderNameError, renderNameIds, usedAccountNames, usedProviderNames, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -131,9 +131,15 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		} else {
 			input.removeAttribute?.('aria-invalid');
 		}
-		const box = root.querySelector?.(`[data-name-check="${checkId}"]`);
-		if (box) {
-			box.innerHTML = renderNameCheck(check, input.value);
+		const error = root.querySelector?.(`[data-name-error="${checkId}"]`);
+		const message = renderNameError(check, input.value);
+		// The error is a live region: rewriting the same message would make a screen reader say it again.
+		if (error && error.innerHTML !== message) {
+			error.innerHTML = message;
+		}
+		const ids = root.querySelector?.(`[data-name-ids="${checkId}"]`);
+		if (ids) {
+			ids.innerHTML = renderNameIds(check);
 		}
 		const submit = root.querySelector?.(button) as HTMLButtonElement | null | undefined;
 		if (submit) {
