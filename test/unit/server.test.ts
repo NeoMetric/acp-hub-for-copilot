@@ -328,6 +328,29 @@ describe('the HTTP server', () => {
 			expect(response.status).toBe(404);
 			expect(((await response.json()) as any).error.code).toBe('model_not_found');
 		});
+
+		it('tells an agent with no stored account to add one', async () => {
+			const { url } = await boot({ adapter: claude(), owners: [] });
+
+			const response = await post(`${url}/v1/chat/completions`, chat('claude/opus'));
+
+			expect(response.status).toBe(404);
+			const body = await response.json() as any;
+			expect(body.error.code).toBe('model_not_found');
+			expect(body.error.message).toMatch(/has no account/);
+		});
+
+		it('finds a model by an old prefix on the models route', async () => {
+			const { url } = await boot({ adapter: claude(), owners: [owner()] });
+			const listed = await (await fetch(`${url}/v1/models`)).json() as { data: Array<{ id: string }> };
+			const current = listed.data[0].id;
+			const old = `claude/${current.slice('claude-work/'.length)}`;
+
+			const response = await fetch(`${url}/v1/models/${encodeURIComponent(old)}`);
+
+			expect(response.status).toBe(200);
+			expect((await response.json() as any).id).toBe(current);
+		});
 	});
 
 	it('reads the models again on request, and names the agent that answered', async () => {

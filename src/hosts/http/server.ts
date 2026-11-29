@@ -845,6 +845,11 @@ async function complete(context: ServerContext, request: http.IncomingMessage, r
 		return;
 	}
 	const service = target?.owner.kind === 'agent' ? composition.serviceOf(target.owner.key) : undefined;
+	if (!target && account === undefined && composition.serviceOf(split.agentId)) {
+		// An installed agent with no stored account has no prefix owner yet; the hint is to add one.
+		sendError(response, 404, `The agent of model "${model}" is turned off or has no account; turn it on or add an account on the control page to use it.`, 'invalid_request_error', 'model_not_found');
+		return;
+	}
 	if (!target || !service) {
 		const unknown = account === undefined ? `agent "${split.agentId}"` : `account "${account}"`;
 		sendError(response, 404, `Unknown ${unknown} in model "${model}".`, 'invalid_request_error', 'model_not_found');
