@@ -202,9 +202,11 @@ ever exists.
    chats are kept." The text is neutral and is shown until the account signs
    in. If the default Claude account had no sign-in before the update, nothing
    is shown.
-6. **Marker.** A state key (for example `accounts.foldersMigrated`) is written
-   only after every step succeeded. A step that fails is logged and retried on
-   the next start, as `migrateInstallsOnce` does.
+6. **Marker.** A state key per account (`accounts.folderMoved.<key>`) is
+   written only after that account's steps succeeded. A step that fails is
+   logged and retried on the next start, as `migrateInstallsOnce` does. The
+   migration runs on every start for the accounts not yet marked, which is
+   cheap and also picks up an account an old server added under `agents/`.
 
 Moves use the same rename-then-copy-on-`EXDEV` helper as `migrateInstalls`.
 
@@ -225,16 +227,17 @@ check; decided here.)*
 - When a move is retried and an entry already exists on both sides, the old
   side wins for sign-in folders (`codex-home`, `claude-config`): the newer copy
   can only have been created by a launch that was not supposed to happen, and
-  holds no sign-in. Logs, prompts and request dumps from both sides are kept.
+  holds no sign-in. Other entries are merged: the old side's children move in,
+  and a child whose name is taken on both sides is moved in with an `.old`
+  suffix, so nothing is deleted.
 
 **Ordering with the older-layout migrations.** *(Builder check; decided here.)*
 The extension still moves installs from VS Code's own storage folder
 (`migrateInstallsOnce`) and copies old state (`migrateState`) without waiting.
-The folder migration runs only once both of those report done
-(`acpHub.installsMigrated` and `acpHub.storeMigrated` are set, or the store was
-never in the old layout). Otherwise it waits for the next start, so a user
-coming from the oldest layout is moved in two starts rather than losing their
-Codex sign-in between the two migrations.
+The server must not know about either (they are a client's migrations), so the
+ordering lives in the client: the extension waits for both to settle before it
+starts, or replaces, a server. A user coming from the oldest layout therefore
+has everything in `agents/` before the server's folder migration looks.
 
 ### Mixed versions
 
