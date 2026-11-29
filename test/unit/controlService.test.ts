@@ -488,8 +488,41 @@ describe('ControlService accounts', () => {
 
 	it('refuses a name whose prefix another account or a reserved base uses', async () => {
 		const { service, options } = withAccount('win32', [PERSONAL]);
-				(options as { reservedBases: ControlServiceOptions['reservedBases'] }).reservedBases = () => new Set(['base', 'base-work']);
+		(options as { reservedBases: ControlServiceOptions['reservedBases'] }).reservedBases = () => new Set(['base', 'base-work']);
 		await expect(service.addAccount('base', 'Work')).rejects.toThrow(/base-work\/. is already used/);
+	});
+
+	describe('an add in progress', () => {
+		function pendingAdd() {
+			let finish!: (outcome: { ok: boolean }) => void;
+			const signIn = vi.fn(() => new Promise<{ ok: boolean }>(resolve => { finish = resolve; }));
+			const made = withAccount('win32', [PERSONAL], {}, { signIn });
+			return { ...made, finish: (outcome = { ok: true }) => finish(outcome), signIn };
+		}
+
+		it('keeps its prefix from a rename', async () => {
+			const { service, written, signIn, finish } = pendingAdd();
+			const adding = service.addAccount('base', 'Work');
+			await vi.waitFor(() => expect(signIn).toHaveBeenCalled());
+			await expect(service.renameAccount('base', 'work')).rejects.toThrow(/base-work\/. is already used/);
+			expect(written).toEqual([]);
+			finish();
+			await adding;
+			expect(written.at(-1)!.value).toEqual([PERSONAL, expect.objectContaining({ name: 'Work', prefix: 'base-work' })]);
+		});
+
+		it('is dropped when a stored account took its prefix meanwhile', async () => {
+			const { service, written, host, config, signIn, finish } = pendingAdd();
+			const adding = service.addAccount('base', 'Work');
+			await vi.waitFor(() => expect(signIn).toHaveBeenCalled());
+			const key = service.addProgress('base')!.accountId;
+			config.values.set('agentAccounts.base', [PERSONAL, { id: 'base-k2k2k2', name: 'Other', prefix: 'base-work', aliases: [] }]);
+			finish();
+			await expect(adding).rejects.toThrow(/base-work\/. is already used/);
+			expect(written.some(entry => entry.key === 'agentAccounts.base' && JSON.stringify(entry.value).includes(key))).toBe(false);
+			expect(host.accountRemoved).toHaveBeenCalledWith(key);
+			expect(service.addProgress('base')).toMatchObject({ step: 'failed', message: expect.stringMatching(/already used/) });
+		});
 	});
 
 	it('adds a nameless default, then an extra account, and refuses a second default', async () => {
@@ -520,7 +553,7 @@ describe('ControlService accounts', () => {
 			expect(host.restartAgent).not.toHaveBeenCalled();
 		});
 
-		it('restores the prefix and drops the alias when renamed back', async () => {
+		it('restores the prefix and keeps the abandoned one as an alias when renamed back', async () => {
 			const { service, written } = withTwo();
 			await service.renameAccount('base', 'Work');
 			await service.renameAccount('base', '');

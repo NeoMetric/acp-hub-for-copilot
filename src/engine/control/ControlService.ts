@@ -365,6 +365,16 @@ export class ControlService implements ControlSurface {
 			}
 			return;
 		}
+		// Sign-in takes minutes; a rename may have taken the prefix meanwhile.
+		const late = nameProblem({ owners: this.options.owners(), self: record.id, group: typeId, base: typeId, typeName: base.displayName, name, reserved: this.options.reservedBases() });
+		if (late) {
+			if (!primary) {
+				await this.forgetAccount(record.id, true).catch(cleanup => this.options.install.log(`Could not clean up the account ${record.id}: ${messageOf(cleanup)}`, 'warn'));
+			}
+			this.adding.set(typeId, { ...progress, step: 'failed', message: late });
+			this.changed(typeId);
+			throw new Error(late);
+		}
 		await this.options.writeConfig(accountsKey(typeId), [...this.accounts(typeId).filter(item => item.id !== record.id), record]);
 		await this.options.state.update(`signedIn.${record.id}`, true);
 		this.adding.delete(typeId);
@@ -380,6 +390,11 @@ export class ControlService implements ControlSurface {
 			throw new Error(problem);
 		}
 		const prefix = prefixFor(typeId, name);
+		for (const [pendingType, pending] of this.adding) {
+			if (pending.step !== 'failed' && prefixFor(pendingType, pending.name) === prefix) {
+				throw new Error(`\`${prefix}/\` is already used by an account being added. Choose another name.`);
+			}
+		}
 		await this.replaceRecord(typeId, { ...record, name: name.trim(), prefix, aliases: aliasesAfterRename(record, prefix) }, adapter.id);
 	}
 
