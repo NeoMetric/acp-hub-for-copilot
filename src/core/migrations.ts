@@ -1,0 +1,131 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as fs from 'fs';
+import * as path from 'path';
+import type { StateStore } from '../engine/ports/state';
+import type { Log } from './logging';
+
+/** One step that brings an older store up to date, run once and recorded by its id. */
+export interface Migration<C> {
+	readonly id: string;
+	/** One sentence: what it changes, for the log. */
+	readonly description: string;
+	up(context: C): Promise<void>;
+}
+
+/** What a run did: the ids it applied, and the one that failed, if any. */
+export interface MigrationReport {
+	readonly applied: readonly string[];
+	readonly failed?: { readonly id: string; readonly error: unknown };
+}
+
+const LOCK_FILE = '.migrations.lock';
+const LOCK_POLL_MS = 100;
+const LOCK_STALE_MS = 5 * 60 * 1000;
+
+/** The state key that holds the ids a scope has applied. */
+export function appliedKey(scope: string): string {
+	return `migrations.${scope}`;
+}
+
+function processRunning(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		// EPERM means the process exists but belongs to someone else.
+		return (error as NodeJS.ErrnoException).code === 'EPERM';
+	}
+}
+
+function lockIsStale(lockPath: string): boolean {
+	try {
+		const held = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { pid?: unknown; at?: unknown };
+		if (typeof held.at === 'number' && Date.now() - held.at > LOCK_STALE_MS) {
+			return true;
+		}
+		return typeof held.pid === 'number' && !processRunning(held.pid);
+	} catch {
+		// Unreadable: the owner may be mid-write, so judge by age alone.
+		try {
+			return Date.now() - fs.statSync(lockPath).mtimeMs > LOCK_STALE_MS;
+		} catch {
+			return false;
+		}
+	}
+}
+
+async function acquireLock(lockPath: string): Promise<void> {
+	for (;;) {
+		try {
+			const fd = fs.openSync(lockPath, 'wx');
+			try {
+				fs.writeSync(fd, JSON.stringify({ pid: process.pid, at: Date.now() }));
+			} finally {
+				fs.closeSync(fd);
+			}
+			return;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+				throw error;
+			}
+		}
+		if (lockIsStale(lockPath)) {
+			fs.rmSync(lockPath, { force: true });
+			continue;
+		}
+		await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+	}
+}
+
+function recorded(state: StateStore, scope: string): string[] {
+	const value = state.get<unknown>(appliedKey(scope));
+	return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/**
+ * Runs the migrations of one scope that the store has not recorded, in list
+ * order. An id is recorded only after its `up` resolves. The first failure is
+ * logged and ends the run, and is reported rather than thrown, so a failed
+ * migration never keeps the hub from starting. One process runs at a time; one
+ * that waited for the lock finds the work done.
+ */
+export async function runMigrations<C>(options: {
+	scope: string;
+	migrations: readonly Migration<C>[];
+	context: C;
+	state: StateStore;
+	lockDir: string;
+	log: Log;
+}): Promise<MigrationReport> {
+	const { scope, migrations, context, state, lockDir, log } = options;
+	fs.mkdirSync(lockDir, { recursive: true });
+	const lockPath = path.join(lockDir, LOCK_FILE);
+	await acquireLock(lockPath);
+	try {
+		const done = recorded(state, scope);
+		const applied: string[] = [];
+		for (const migration of migrations) {
+			if (done.includes(migration.id)) {
+				continue;
+			}
+			try {
+				await migration.up(context);
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				log(`Migration ${migration.id} failed: ${reason}`, 'error');
+				return { applied, failed: { id: migration.id, error } };
+			}
+			done.push(migration.id);
+			await state.update(appliedKey(scope), [...done]);
+			applied.push(migration.id);
+			log(`Migration ${migration.id}: ${migration.description}`, 'info');
+		}
+		return { applied };
+	} finally {
+		fs.rmSync(lockPath, { force: true });
+	}
+}
