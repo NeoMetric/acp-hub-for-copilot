@@ -73,9 +73,28 @@ export function typeDisplayNameOf(adapter: AgentAdapter): string {
 /** The adapter of an agent's own sign-in, named by its stored record each time it is read. */
 export function namedAdapter(base: AgentAdapter, record: () => AccountRecord | undefined): AgentAdapter {
 	const original = originals.get(base) ?? base;
-	const named = Object.defineProperties({ ...original }, Object.getOwnPropertyDescriptors(nameLive(original, record)));
+	const named = Object.defineProperties({
+		...original,
+		launch: (ctx: LaunchContext): LaunchSpec => withAccountEnvironment(original, ctx),
+	}, Object.getOwnPropertyDescriptors(nameLive(original, record)));
 	originals.set(named, original);
 	return named;
+}
+
+/** The variables that give an account its own sign-in state; `storageDir` is the account's own folder. */
+export function accountEnvironment(adapter: AgentAdapter, storageDir: string): Record<string, string> {
+	return adapter.accounts?.environment(storageDir) ?? {};
+}
+
+/** Launches the adapter with the account's sign-in folder set and the credentials it must not inherit removed. */
+function withAccountEnvironment(original: AgentAdapter, ctx: LaunchContext): LaunchSpec {
+	const spec = original.launch(ctx);
+	const support = original.accounts;
+	if (!support) {
+		return spec;
+	}
+	const unsetEnv = [...(spec.unsetEnv ?? []), ...support.inheritedCredentials.filter(name => !(name in spec.env))];
+	return { ...spec, env: { ...spec.env, ...accountEnvironment(original, ctx.storageDir) }, unsetEnv };
 }
 
 /** A copy of the adapter that runs as one more account of the same agent, named by its stored record each time it is read. */
@@ -85,15 +104,7 @@ export function accountAdapter(base: AgentAdapter, key: string, record: () => Ac
 		...original,
 		id: key,
 		installId: typeIdOf(original),
-		launch(ctx: LaunchContext): LaunchSpec {
-			const spec = original.launch(ctx);
-			const support = original.accounts;
-			if (!support) {
-				return spec;
-			}
-			const unsetEnv = [...(spec.unsetEnv ?? []), ...support.inheritedCredentials.filter(name => !(name in spec.env))];
-			return { ...spec, env: { ...spec.env, ...support.environment(ctx.storageDir) }, unsetEnv };
-		},
+		launch: (ctx: LaunchContext): LaunchSpec => withAccountEnvironment(original, ctx),
 	}, Object.getOwnPropertyDescriptors(nameLive(original, record)));
 	originals.set(account, original);
 	return account;

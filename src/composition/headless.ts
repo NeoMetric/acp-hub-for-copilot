@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountDisplayName, accountsSupported, extraAccounts, isExtraAccount, isServing, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
+import { accountAdapter, accountDisplayName, accountEnvironment, accountsSupported, extraAccounts, isExtraAccount, isServing, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
 import type { PrefixOwner } from '../core/accountNames';
 import { signIn } from '../core/auth';
@@ -391,7 +391,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				}
 				const terminal = adapter.auth.find(method => method.kind === 'oauth-browser' && method.terminalCommand);
 				if (terminal?.kind === 'oauth-browser' && terminal.terminalCommand) {
-					const accountEnv = isExtraAccount(adapter) && adapter.accounts ? adapter.accounts.environment(launch.storageDir) : {};
+					const accountEnv = accountEnvironment(adapter, launch.storageDir);
 					// A server has no terminal to open, so it runs the login program itself: the page shows the
 					// address the program prints and hands back the code that address ends in.
 					logins.get(adapter.id)?.cancel();
@@ -423,7 +423,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 					// The program could not start or printed no address, so the page hands over the command to run by hand.
 					let command = ['node', `"${launch.entryPath}"`, ...terminal.terminalCommand].join(' ');
 					let where = 'one';
-					if (isExtraAccount(adapter) && adapter.accounts) {
+					if (Object.keys(accountEnv).length > 0) {
 						// The account keeps its own sign-in in a folder the variables name, so the command sets them first.
 						command = Object.entries(accountEnv)
 							.map(([name, value]) => `$env:${name}='${value.replace(/'/g, "''")}'; `)

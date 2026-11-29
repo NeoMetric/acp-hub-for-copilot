@@ -37,6 +37,13 @@ describe('accounts', () => {
 		expect(spec.unsetEnv).toEqual(['KEY']);
 	});
 
+	it('gives the primary account its own environment and drops inherited credentials too', () => {
+		const base = adapter('claude', { accounts: { environment: dir => ({ X_DIR: `${dir}/x` }), inheritedCredentials: ['K'] } });
+		const spec = namedAdapter(base, () => undefined).launch(ctx);
+		expect(spec.env.X_DIR).toBe('S/x');
+		expect(spec.unsetEnv).toContain('K');
+	});
+
 	it('reads the name live, so a rename shows at once and a blank name gives the base names', () => {
 		const base = adapter('claude');
 		const record = { id: 'claude-k1', name: 'Work', prefix: 'claude-work', aliases: [] as string[] };
