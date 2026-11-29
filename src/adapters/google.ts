@@ -235,6 +235,7 @@ const registry = registryAgent(ID);
 export const googleAdapter: AgentAdapter = {
 	id: ID,
 	displayName: registry.displayName,
+	exampleModels: registry.exampleModels,
 	vendor: vendorOf(ID),
 	install: { kind: 'download', version: AGY_VERSION, find: findCli, needsUpdate: cliNeedsUpdate, install: installCli },
 	launch,

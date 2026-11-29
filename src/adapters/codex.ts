@@ -206,6 +206,7 @@ const sessionPolicy: SessionPolicy = {
 export const codexAdapter: AgentAdapter = {
 	id: ID,
 	displayName: registry.displayName,
+	exampleModels: registry.exampleModels,
 	vendor: vendorOf(ID),
 	install: { kind: 'npm', packageName: '@agentclientprotocol/codex-acp', version: ADAPTER_VERSION, manifestDirectory: 'adapters/codex' },
 	launch,

@@ -216,6 +216,8 @@ export interface AgentAdapter {
 	accountName?: string;
 	/** Present when the agent can run as several accounts. */
 	accounts?: AccountSupport;
+	/** A few model values the agent offers, shown as examples when an account is added. */
+	exampleModels?: readonly string[];
 	install: InstallSpec;
 	launch(ctx: LaunchContext): LaunchSpec;
 	findCommandOverride?(settings: AgentSettings): string | undefined;

@@ -52,6 +52,7 @@ describe('ProviderControl', () => {
 		idPrefix: 'openrouter',
 		displayName: 'OpenRouter',
 		defaultBaseUrl: 'https://example.test/or/v1',
+		exampleModels: ['anthropic/claude-sonnet-5'],
 		listModels: async () => MODELS,
 	});
 
@@ -92,6 +93,14 @@ describe('ProviderControl', () => {
 	});
 
 	afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+	it('lists the example model names of a provider type', () => {
+		const { control } = build();
+
+		const [opencodeType, openrouterType] = control.types();
+		expect('exampleModels' in opencodeType).toBe(false);
+		expect(openrouterType.exampleModels).toEqual(['anthropic/claude-sonnet-5']);
+	});
 
 	it('adds a provider: record, key, enabled, models refreshed', async () => {
 		const { control } = build();

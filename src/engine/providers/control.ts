@@ -57,10 +57,11 @@ export class ProviderControl {
 	}) { }
 
 	types(): ProviderTypeEntry[] {
-		return this.deps.directory.adapterList().map(({ type, idPrefix, displayName, defaultBaseUrl, keyPrefix, keyHelpUrl }) => ({
+		return this.deps.directory.adapterList().map(({ type, idPrefix, displayName, defaultBaseUrl, keyPrefix, keyHelpUrl, exampleModels }) => ({
 			type, idPrefix, displayName, defaultBaseUrl,
 			...(keyPrefix === undefined ? {} : { keyPrefix }),
 			...(keyHelpUrl === undefined ? {} : { keyHelpUrl }),
+			...(exampleModels === undefined ? {} : { exampleModels: [...exampleModels] }),
 		}));
 	}
 

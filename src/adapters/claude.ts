@@ -169,6 +169,7 @@ const sessionPolicy: SessionPolicy = {
 export const claudeAdapter: AgentAdapter = {
 	id: ID,
 	displayName: registry.displayName,
+	exampleModels: registry.exampleModels,
 	vendor: vendorOf(ID),
 	install: { kind: 'npm', packageName: '@agentclientprotocol/claude-agent-acp', version: '0.94.0', manifestDirectory: 'adapters/claude' },
 	launch,

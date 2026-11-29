@@ -65,6 +65,8 @@ export interface AgentCardState {
 	canAddAccount?: boolean;
 	/** Set only on a type entry while an account of it is being added, or after that failed. */
 	adding?: AddingAccountView;
+	/** A few model values of the agent, for the example ids of Add account. */
+	exampleModels?: string[];
 }
 
 /** An account being added, as the card shows it. */
@@ -109,6 +111,8 @@ export interface ProviderTypeView {
 	defaultBaseUrl: string;
 	keyPrefix?: string;
 	keyHelpUrl?: string;
+	/** A few model values of the type, for the example ids of Add account. */
+	exampleModels?: string[];
 	/** Set while an account of the type is being added, or after that failed. */
 	adding?: { name: string; step: 'key' | 'usage' | 'failed'; message?: string };
 }

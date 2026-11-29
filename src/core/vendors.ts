@@ -6,6 +6,7 @@ export interface RegistryAgent {
 	displayName: string;
 	mcpToolName?: string;
 	listRequiredArguments?: boolean;
+	exampleModels?: string[];
 	settings: SettingSpec[];
 	install?: ManifestEntry['install'];
 	launch?: ManifestEntry['launch'];

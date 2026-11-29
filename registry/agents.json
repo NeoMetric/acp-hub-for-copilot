@@ -8,6 +8,7 @@
 		{
 			"id": "claude",
 			"displayName": "Claude Agent",
+			"exampleModels": ["sonnet", "opus"],
 			"mcpToolName": "mcp__{server}__{tool}",
 			"settings": [
 				{ "key": "toolSearch", "type": "enum", "label": "Tool search", "description": "Load the client's tools on demand. On: the model sees tool names and fetches a description when needed, so requests are much smaller but a tool's first use may take an extra lookup (not supported by every model, e.g. Haiku). Off: every description is sent each request. Restarts the agent.", "default": "on", "options": ["default", "on", "off"], "optionDescriptions": ["The agent decides.", "Load tools on demand.", "Send every description with every request."] },
@@ -20,6 +21,7 @@
 		{
 			"id": "codex",
 			"displayName": "Codex Agent",
+			"exampleModels": ["gpt-6.1-sol", "gpt-6-luna"],
 			"mcpToolName": "mcp__{server}__{tool}",
 			"settings": [
 				{ "key": "maxContextWindow", "type": "boolean", "label": "Largest context window", "description": "Use each model's largest context window instead of its default (models that can't be raised keep it). Compaction is delayed, so long chats re-send more history each turn and use plan limits faster. Restarts the agent.", "default": false },
@@ -30,6 +32,7 @@
 		{
 			"id": "google",
 			"displayName": "Google Agent",
+			"exampleModels": ["gemini-4-hydrogen", "gemini-3.8-flash"],
 			"mcpToolName": "mcp_{server}_{tool}",
 			"listRequiredArguments": true,
 			"settings": [

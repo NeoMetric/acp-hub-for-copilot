@@ -243,6 +243,14 @@ describe('ControlPage', () => {
 		expect((await page.state()).agents[0].error).toBe('Run this in a terminal.');
 	});
 
+	it('passes the example model names of an agent to its card', async () => {
+		const { page } = setup({ agents: () => [{ ...fakeAdapter('a'), exampleModels: ['sonnet', 'opus'] }, fakeAdapter('b')] });
+
+		const [a, b] = (await page.state()).agents;
+		expect(a.exampleModels).toEqual(['sonnet', 'opus']);
+		expect('exampleModels' in b).toBe(false);
+	});
+
 	it('publishes a state with every adapter on ready', async () => {
 		const { page, last } = setup();
 

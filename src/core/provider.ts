@@ -18,6 +18,8 @@ export interface ProviderTypeEntry {
 	defaultBaseUrl: string;
 	keyPrefix?: string;
 	keyHelpUrl?: string;
+	/** A few model values of the type, shown as examples when an account is added. */
+	exampleModels?: string[];
 }
 
 export interface ProviderAdapter {
@@ -32,6 +34,7 @@ export interface ProviderAdapter {
 	readonly keyPrefix?: string;
 	/** Where the card says to get a key. */
 	readonly keyHelpUrl?: string;
+	readonly exampleModels?: readonly string[];
 
 	/** Every chat model the key can use, with what the picker needs. */
 	listModels(call: ProviderCall, signal: AbortSignal): Promise<ProviderModel[]>;

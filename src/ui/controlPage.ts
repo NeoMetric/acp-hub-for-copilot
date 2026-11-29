@@ -549,6 +549,7 @@ export class ControlPage {
 			added: this.control.isAdded(adapter.id),
 			...(!isAccount ? { accountsEnabled: this.control.accountsEnabled(adapter.id), canAddAccount: this.control.canAddAccount(adapter.id) } : {}),
 			...(adding ? { adding } : {}),
+			...(adapter.exampleModels ? { exampleModels: [...adapter.exampleModels] } : {}),
 			install: this.installing.has(typeId) ? 'installing' : installState,
 			removable: !isAccount && canUninstall(adapter),
 			signedIn: signedIn === undefined ? 'unknown' : signedIn ? 'yes' : 'no',
