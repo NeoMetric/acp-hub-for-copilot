@@ -273,13 +273,13 @@ afterEach(async () => {
 	}
 });
 
-function contextOf(extensionMode = 2) {
+function contextOf(extensionMode = 2, packageJSON: unknown = { version: '1' }) {
 	return {
 		extensionMode,
 		subscriptions: [] as Array<{ dispose(): unknown }>,
 		globalStorageUri: { fsPath: globalStorage },
 		extensionUri: { fsPath: extensionDir },
-		extension: { packageJSON: { version: '1' } },
+		extension: { packageJSON },
 		globalState: { get: () => undefined, update: async () => undefined, keys: () => [] },
 		secrets: contextSecrets,
 	} as never;
@@ -367,6 +367,49 @@ describe('the extension is a client of the server', () => {
 		expect(vendors).toContain('Claude Agent · Work');
 		expect(mocks.info.at(-1)).toEqual(['Reload the window to update the account groups in the model picker.', 'Reload Window']);
 		expect(mocks.executed).toContain('workbench.action.reloadWindow');
+	});
+
+	it('registers a stored key provider at activation and keeps its group in the manifest', async () => {
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providers: [{ id: 'opencode', type: 'opencode-go', label: 'Default' }] } }));
+		prepareExtensionFolder();
+
+		activateOnce(1);
+		await new Promise(resolve => setTimeout(resolve, 10));
+
+		expect(mocks.registered.map(entry => entry.vendor)).toContain('OpenCode Go · Default');
+		expect(mocks.providers.find(entry => entry.agentId === 'opencode')?.isOffered?.()).toBeUndefined();
+		const vendors = JSON.parse(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')).contributes.languageModelChatProviders.map((entry: { vendor: string }) => entry.vendor);
+		expect(vendors).toContain('OpenCode Go · Default');
+	});
+
+	it('asks a window that loaded without a group to reload, even when the manifest already has it', async () => {
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providers: [{ id: 'opencode', type: 'opencode-go', label: 'Default' }] } }));
+		prepareExtensionFolder({});
+		const manifest = path.join(extensionDir, 'package.json');
+		const written = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go · Default', displayName: 'OpenCode Go · Default' });
+		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
+		const before = fs.readFileSync(manifest, 'utf8');
+
+		activateOnce(1);
+		await new Promise(resolve => setTimeout(resolve, 10));
+
+		expect(fs.readFileSync(manifest, 'utf8')).toBe(before);
+		expect(mocks.info.at(-1)?.[0]).toBe('Reload the window to update the account groups in the model picker.');
+	});
+
+	it('does not ask a window that loaded the group to reload', async () => {
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providers: [{ id: 'opencode', type: 'opencode-go', label: 'Default' }] } }));
+		prepareExtensionFolder({});
+		const manifest = path.join(extensionDir, 'package.json');
+		const written = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go · Default', displayName: 'OpenCode Go · Default' });
+		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
+
+		activate(contextOf(1, written));
+		await new Promise(resolve => setTimeout(resolve, 10));
+
+		expect(mocks.info).toEqual([]);
 	});
 
 	it('leaves the manifest alone unless the extension is installed', () => {

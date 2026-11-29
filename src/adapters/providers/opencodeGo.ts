@@ -98,7 +98,8 @@ export const openCodeGoBehaviour: Omit<ProviderAdapter, keyof ProviderTypeEntry>
 	},
 
 	async readMeters(call, signal): Promise<UsageReading | undefined> {
-		const usage = recordOf(await getJson(call, '/usage', signal));
+		const body = recordOf(await getJson(call, '/usage', signal));
+		const usage = recordOf(body?.usage) ?? body;
 		if (!usage) {
 			return undefined;
 		}

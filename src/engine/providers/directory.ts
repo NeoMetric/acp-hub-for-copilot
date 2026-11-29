@@ -1,4 +1,5 @@
 import type { ProviderAdapter, ProviderCall } from '../../core/provider';
+import { providerDisplayName } from '../../core/vendors';
 import { readProviders, type ProviderRecord } from '../../core/providerRecords';
 import { PROVIDER_ADAPTERS } from '../../core/providers';
 import { settingKey, type ConfigReader } from '../../core/settings';
@@ -50,7 +51,7 @@ export class ProviderDirectory {
 					id: record.id,
 					record,
 					adapter,
-					displayName: record.label ? `${adapter.displayName} · ${record.label}` : adapter.displayName,
+					displayName: providerDisplayName(adapter.displayName, record.label),
 					baseUrl: record.baseUrl ?? adapter.defaultBaseUrl,
 					headers: { ...record.headers },
 				});

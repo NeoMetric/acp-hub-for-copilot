@@ -26,6 +26,8 @@ import { providerBodyOf } from './hosts/vscode/requestMapping';
 import { ServerProvider, type ServerProviderDeps } from './hosts/vscode/serverProvider';
 import { warmAgents } from './hosts/vscode/warmAgents';
 import { accountVendor, extraAccounts, readAccounts } from './core/accounts';
+import { settingKey } from './core/settings';
+import { storedProviders } from './hosts/vscode/storedProviders';
 import { changedAgents, offeredIn, providerOffered } from './sidebar/agentChanges';
 import { SidebarHost } from './sidebar/host';
 import { SidebarRelay } from './sidebar/relay';
@@ -194,16 +196,32 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 	};
 
+	// Seeded from config.json like the accounts, so a window that starts before the server answers keeps their groups in the manifest.
+	for (const { id, vendor } of storedProviders(config)) {
+		if (config.get<boolean>(settingKey(id, 'enabled')) === false) {
+			providerVendors.set(id, { vendor, displayName: vendor });
+		} else {
+			registerKeyProvider(id, vendor, vendor);
+		}
+	}
+
 	// The manifest names the picker groups, so an installed extension lists one per account; a development host never writes its own source.
 	const manifestFile = path.join(extensionDir, 'package.json');
 	const baseVendors = new Set(REGISTRY.agents.map(agent => vendorOf(agent.id)));
+	// VS Code knows only the groups of the manifest it loaded, and the Copilot CLI takes its models from one window,
+	// so a window that loaded without a group asks for its own reload even when another window wrote the group.
+	const loadedVendors = new Set(loadedVendorsOf(context.extension.packageJSON));
+	let promptedMissing = '';
 	const syncManifest = (): void => {
 		if (context.extensionMode !== vscode.ExtensionMode.Production) {
 			return;
 		}
 		try {
-			const changed = syncAccountVendors({ packageJson: manifestFile, vendors: [...accountVendors.values(), ...providerVendors.values()], baseVendors });
-			if (changed) {
+			const vendors = [...accountVendors.values(), ...providerVendors.values()];
+			const changed = syncAccountVendors({ packageJson: manifestFile, vendors, baseVendors });
+			const missing = vendors.map(entry => entry.vendor).filter(vendor => !loadedVendors.has(vendor)).sort().join('\n');
+			if (changed || (missing !== '' && missing !== promptedMissing)) {
+				promptedMissing = missing;
 				void vscode.window.showInformationMessage('Reload the window to update the account groups in the model picker.', 'Reload Window').then(answer => {
 					if (answer === 'Reload Window') {
 						return vscode.commands.executeCommand('workbench.action.reloadWindow');
@@ -357,4 +375,10 @@ export async function deactivate(): Promise<void> {
 
 function messageOf(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+/** The picker groups of the manifest VS Code loaded for this window. */
+function loadedVendorsOf(packageJSON: unknown): string[] {
+	const entries = (packageJSON as { contributes?: { languageModelChatProviders?: Array<{ vendor?: unknown }> } } | undefined)?.contributes?.languageModelChatProviders;
+	return Array.isArray(entries) ? entries.flatMap(entry => typeof entry?.vendor === 'string' ? [entry.vendor] : []) : [];
 }

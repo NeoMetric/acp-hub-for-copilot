@@ -26,6 +26,11 @@ export function vendorOf(agentId: string): string {
 	return `${agentId.charAt(0).toUpperCase()}${agentId.slice(1)} Agent`;
 }
 
+/** The name a key-based provider is shown under, which is also its picker group. */
+export function providerDisplayName(typeDisplayName: string, label: string): string {
+	return label ? `${typeDisplayName} · ${label}` : typeDisplayName;
+}
+
 type JsonObject = Record<string, unknown>;
 
 /** The prefix of the settings a previous version generated for each agent. */
