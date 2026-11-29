@@ -1,20 +1,15 @@
-/*---------------------------------------------------------------------------------------------
- *  Copyright (c) NeoMetric. All rights reserved.
- *  Licensed under the MIT License. See LICENSE in the project root for license information.
- *--------------------------------------------------------------------------------------------*/
-
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Log } from '../../src/core/logging';
-import { INSTALLS_MIGRATION_MARKER, migrateInstalls, migrateInstallsOnce } from '../../src/core/sharedStore';
-import { createFileStore } from '../../src/engine/store/fileStore';
+import migration from '../../../../migrations/vscode/2026-11-10-agent-installs';
+import { fakeVscode } from './fakeContext';
 
-/** The failures a move cannot provoke on one volume: a rename across volumes, and a copy that gives up. */
+/** The failures a move cannot provoke on one volume: a rename that fails, and a copy that gives up. */
 const fsControl = vi.hoisted(() => ({ crossDevice: false, copyFails: false }));
 
-vi.mock('node:fs', async importOriginal => {
+// moveFolder reaches fs through its own import of 'fs', so that is the module to swap.
+vi.mock('fs', async importOriginal => {
 	const actual = await importOriginal<typeof fs>();
 	return {
 		...actual,
@@ -37,7 +32,6 @@ vi.mock('node:fs', async importOriginal => {
 
 const roots: string[] = [];
 
-/** A folder of its own for one test, removed afterwards. */
 function tempRoot(): string {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-installs-'));
 	roots.push(root);
@@ -68,39 +62,36 @@ function readInstall(dir: string): { entry: string; pids: string; log: string } 
 	};
 }
 
-/** A log that keeps what it was told, so the test sees what the move reported. */
-function recordingLog(): { lines: string[]; log: Log } {
-	const lines: string[] = [];
-	return { lines, log: (message: string) => { lines.push(message); } };
+function setup(agentIds: readonly string[], state: Record<string, unknown> = {}) {
+	const root = tempRoot();
+	const source = path.join(root, 'global-storage');
+	const agents = path.join(root, 'acp-hub', 'agents');
+	const fake = fakeVscode({ globalStorageDir: source, agentsRoot: agents, agentIds, state });
+	return { root, source, agents, fake };
 }
 
-describe('the install migration', () => {
+describe('2026-11-10-agent-installs', () => {
 	it('moves an agent folder with everything in it', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
+		const { source, agents, fake } = setup(['claude', 'codex']);
 		writeInstall(path.join(source, 'claude'), 'claude');
-		const { lines, log } = recordingLog();
 
-		await migrateInstalls(source, agents, ['claude', 'codex'], log);
+		await migration.up(fake.vscodeContext);
 
 		expect(readInstall(path.join(agents, 'claude'))).toEqual({ entry: 'claude', pids: 'claude', log: 'claude' });
 		expect(fs.existsSync(path.join(source, 'claude'))).toBe(false);
 		// One line for the agent that moved and one summary; codex had nothing to move.
-		expect(lines).toHaveLength(2);
-		expect(lines[0]).toContain('claude');
-		expect(lines[1]).toContain('1 of 2');
-		expect(lines[1]).toContain(path.join(agents));
+		expect(fake.logs).toHaveLength(2);
+		expect(fake.logs[0].message).toContain('claude');
+		expect(fake.logs[1].message).toContain('1 of 2');
+		expect(fake.logs[1].message).toContain(agents);
 	});
 
 	it('keeps an agent the shared root already has, and the old folder stays', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
+		const { source, agents, fake } = setup(['claude']);
 		writeInstall(path.join(source, 'claude'), 'old');
 		writeInstall(path.join(agents, 'claude'), 'new');
 
-		await migrateInstalls(source, agents, ['claude'], () => { });
+		await migration.up(fake.vscodeContext);
 
 		expect(readInstall(path.join(agents, 'claude')).entry).toBe('new');
 		// The source is not deleted: nothing proved the install there is a copy of the one kept.
@@ -108,31 +99,26 @@ describe('the install migration', () => {
 	});
 
 	it('does nothing on a machine that never installed an agent', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
-		const { lines, log } = recordingLog();
+		const { agents, fake } = setup(['claude', 'codex']);
 
-		await migrateInstalls(source, agents, ['claude', 'codex'], log);
+		await migration.up(fake.vscodeContext);
 
 		expect(fs.existsSync(agents)).toBe(false);
-		expect(lines).toHaveLength(1);
-		expect(lines[0]).toContain('0 of 2');
+		expect(fake.logs).toHaveLength(1);
+		expect(fake.logs[0].message).toContain('0 of 2');
 	});
 
 	it('is a no-op the second time', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
+		const { source, agents, fake } = setup(['claude']);
 		writeInstall(path.join(source, 'claude'), 'claude');
-		await migrateInstalls(source, agents, ['claude'], () => { });
-		const { lines, log } = recordingLog();
+		await migration.up(fake.vscodeContext);
+		fake.logs.length = 0;
 
-		await migrateInstalls(source, agents, ['claude'], log);
+		await migration.up(fake.vscodeContext);
 
 		expect(readInstall(path.join(agents, 'claude')).entry).toBe('claude');
 		expect(fs.existsSync(path.join(source, 'claude'))).toBe(false);
-		expect(lines[0]).toContain('0 of 1');
+		expect(fake.logs[0].message).toContain('0 of 1');
 	});
 
 	it('leaves the folder alone when the shared root is the extension\'s own folder', async () => {
@@ -140,66 +126,48 @@ describe('the install migration', () => {
 		// What openSharedStore settles on when the shared root cannot be written.
 		const shared = path.join(root, 'global-storage');
 		const agents = path.join(shared, 'agents');
+		const fake = fakeVscode({ globalStorageDir: shared, agentsRoot: agents, agentIds: ['claude'] });
 		writeInstall(path.join(shared, 'claude'), 'claude');
-		const { lines, log } = recordingLog();
 
-		await migrateInstalls(shared, agents, ['claude'], log);
+		await migration.up(fake.vscodeContext);
 
 		expect(readInstall(path.join(shared, 'claude')).entry).toBe('claude');
 		expect(fs.existsSync(path.join(agents, 'claude'))).toBe(false);
-		expect(lines).toEqual([]);
+		expect(fake.logs).toEqual([]);
 	});
 
 	it('copies across volumes when the rename says the folder is on another one', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
+		const { source, agents, fake } = setup(['claude']);
 		writeInstall(path.join(source, 'claude'), 'claude');
 		fsControl.crossDevice = true;
 
-		await migrateInstalls(source, agents, ['claude'], () => { });
+		await migration.up(fake.vscodeContext);
 
 		expect(readInstall(path.join(agents, 'claude'))).toEqual({ entry: 'claude', pids: 'claude', log: 'claude' });
 		expect(fs.existsSync(path.join(source, 'claude'))).toBe(false);
 	});
 
-	it('keeps a source whose copy failed, so the next activation can try again', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
-		const state = createFileStore(path.join(root, 'store')).state;
+	it('keeps a source whose copy failed and throws, so the next activation can try again', async () => {
+		const { source, agents, fake } = setup(['claude']);
 		writeInstall(path.join(source, 'claude'), 'claude');
 		fsControl.crossDevice = true;
 		fsControl.copyFails = true;
 
-		await expect(migrateInstallsOnce({ sourceRoot: source, agentsRoot: agents, agentIds: ['claude'], state, log: () => { } }))
-			.rejects.toThrow(/no space left/);
+		await expect(migration.up(fake.vscodeContext)).rejects.toThrow(/no space left/);
 
 		expect(readInstall(path.join(source, 'claude')).entry).toBe('claude');
 		// The half copy is gone, so it cannot pass for the install on the next run.
 		expect(fs.existsSync(path.join(agents, 'claude'))).toBe(false);
-		expect(state.get<boolean>(INSTALLS_MIGRATION_MARKER)).toBeUndefined();
 	});
 
-	it('runs once: the marker stops the next activation from moving anything', async () => {
-		const root = tempRoot();
-		const source = path.join(root, 'global-storage');
-		const agents = path.join(root, 'acp-hub', 'agents');
-		const storeRoot = path.join(root, 'store');
+	it('skips when its old marker is set', async () => {
+		const { source, agents, fake } = setup(['claude'], { 'acpHub.installsMigrated': true });
 		writeInstall(path.join(source, 'claude'), 'claude');
 
-		expect(await migrateInstallsOnce({ sourceRoot: source, agentsRoot: agents, agentIds: ['claude'], state: createFileStore(storeRoot).state, log: () => { } })).toBe(true);
+		await migration.up(fake.vscodeContext);
 
-		// An install that turns up in the old folder afterwards is left alone: the move already ran.
-		writeInstall(path.join(source, 'codex'), 'codex');
-		const { lines, log } = recordingLog();
-
-		expect(await migrateInstallsOnce({ sourceRoot: source, agentsRoot: agents, agentIds: ['claude', 'codex'], state: createFileStore(storeRoot).state, log })).toBe(false);
-
-		expect(fs.existsSync(path.join(source, 'codex'))).toBe(true);
-		expect(fs.existsSync(path.join(agents, 'codex'))).toBe(false);
-		expect(lines).toEqual([]);
-		// The marker is on disk, so the activation after a reload leaves the folders alone too.
-		expect(createFileStore(storeRoot).state.get<boolean>(INSTALLS_MIGRATION_MARKER)).toBe(true);
+		expect(fs.existsSync(path.join(source, 'claude'))).toBe(true);
+		expect(fs.existsSync(path.join(agents, 'claude'))).toBe(false);
+		expect(fake.logs).toEqual([]);
 	});
 });

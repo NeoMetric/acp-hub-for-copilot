@@ -67,10 +67,10 @@ describe('writeCliProviders', () => {
 		expect(config.models[0].capabilities).toEqual({ limits: { max_context_window_tokens: 200_000, max_prompt_tokens: 168_000, max_output_tokens: 32_000 } });
 	});
 
-	it('keeps entries it did not write and replaces the ones it wrote before, and the legacy acp-hub ones', () => {
+	it('keeps entries it did not write and replaces the ones it wrote before', () => {
 		const file = tempFile('providers.json', JSON.stringify({
-			providers: [{ name: 'mine', type: 'openai', baseUrl: 'http://x' }, { name: 'Old Claude', type: 'openai', baseUrl: 'http://old' }, { name: 'acp-hub', type: 'openai', baseUrl: 'http://old' }],
-			models: [{ id: 'keep', provider: 'mine', wireModel: 'k' }, { id: 'old', provider: 'Old Claude', wireModel: 'o' }, { id: 'legacy', provider: 'acp-hub', wireModel: 'l' }],
+			providers: [{ name: 'mine', type: 'openai', baseUrl: 'http://x' }, { name: 'Old Claude', type: 'openai', baseUrl: 'http://old' }],
+			models: [{ id: 'keep', provider: 'mine', wireModel: 'k' }, { id: 'old', provider: 'Old Claude', wireModel: 'o' }],
 		}));
 
 		writeCliProviders({ file, ...BASE, previous: ['Old Claude'], providers: [{ name: 'New Claude', models: [{ name: 'A', wireModel: 'claude/a' }] }] });

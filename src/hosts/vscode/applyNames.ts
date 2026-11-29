@@ -10,9 +10,6 @@ import * as path from 'node:path';
 /** The state key that remembers which providers were last written to the CLI's `providers.json`. */
 export const CLI_PROVIDERS_KEY = 'server.cliProviders';
 
-/** The provider an earlier version of this server registered; its entries are replaced too. */
-const LEGACY_PROVIDER = 'acp-hub';
-
 /** The Copilot CLI's provider file: `COPILOT_PROVIDERS_CONFIG`, or `providers.json` in its folder in the home folder. */
 export function copilotProvidersFile(): string {
 	return process.env.COPILOT_PROVIDERS_CONFIG?.trim() || path.join(os.homedir(), '.copilot', 'providers.json');
@@ -52,7 +49,7 @@ export function writeCliProviders(options: {
 	const { file } = options;
 	const config = readConfig(file);
 	// The names about to be written count as ours too: the remembered list is lost with the window's state, and the CLI refuses a name that appears twice.
-	const ours = new Set([...options.previous, LEGACY_PROVIDER, ...options.providers.map(provider => provider.name)]);
+	const ours = new Set([...options.previous, ...options.providers.map(provider => provider.name)]);
 	const providers = arrayOf(config.providers).filter(entry => !ours.has(String((entry as JsonObject)?.name)));
 	const models = arrayOf(config.models).filter(entry => !ours.has(String((entry as JsonObject)?.provider)));
 	const taken = new Set(models.map(entry => String((entry as JsonObject)?.id)));
