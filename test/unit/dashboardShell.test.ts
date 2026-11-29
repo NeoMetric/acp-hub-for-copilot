@@ -33,6 +33,8 @@ function provider(id: string, over: Partial<ProviderCardState> = {}): ProviderCa
 		type: 'openai',
 		typeName: 'OpenAI',
 		label: id,
+		prefix: `openai-${id}`,
+		aliases: [],
 		displayName: `OpenAI · ${id}`,
 		vendor: `OpenAI · ${id}`,
 		enabled: true,

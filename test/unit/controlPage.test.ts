@@ -3,6 +3,8 @@ import type { AgentAdapter } from '../../src/core/adapter';
 import type { InstallState } from '../../src/core/installers';
 import type { ControlSurface } from '../../src/engine/control/ControlService';
 import type { UsageState } from '../../src/engine/chat/usage';
+import { accountAdapter as extraAdapter, namedAdapter } from '../../src/core/accounts';
+import { attentionOf } from '../../src/ui/attention';
 import { ControlPage } from '../../src/ui/controlPage';
 import type { ControlState, ModelsSurface, ServerSurface, ServerView, UsageHistorySurface, UsageHistoryView } from '../../src/ui/messages';
 
@@ -520,6 +522,60 @@ describe('ControlPage accounts', () => {
 		await page.handle({ type: 'setAccountsEnabled', agentId: 'base', enabled: false });
 		expect(removeAccount).toHaveBeenCalledWith('base-work');
 		expect(setAccountsEnabled).toHaveBeenCalledWith('base', false);
+	});
+
+	describe('names and prefixes', () => {
+		const home = { id: 'base', name: 'Home', prefix: 'base-home', aliases: ['base'] };
+		const work = { id: 'base-abc123', name: 'Work', prefix: 'base-work', aliases: ['base-old'] };
+		function named(records = [home, work]) {
+			const type = accountAdapter('base');
+			return withAccounts({
+				agents: () => [namedAdapter(type, () => records.find(record => record.id === 'base')), extraAdapter(type, 'base-abc123', () => records.find(record => record.id === 'base-abc123'))],
+				accounts: () => records,
+			});
+		}
+
+		it('keeps the type name on every card and carries each account\'s name, prefix and old prefixes beside it', async () => {
+			const { page, last } = named();
+			await page.handle({ type: 'ready' });
+			const [primary, extra] = last().agents;
+			expect(primary).toMatchObject({ id: 'base', displayName: 'Agent base', accountName: 'Home', prefix: 'base-home', aliases: ['base'] });
+			expect(extra).toMatchObject({ id: 'base-abc123', accountOf: 'base', displayName: 'Agent base', accountName: 'Work', prefix: 'base-work', aliases: ['base-old'] });
+			const item = attentionOf(last().agents.map(agent => ({ ...agent, signedIn: 'no' as const, install: 'installed' as const, visible: true })));
+			expect(item?.text).toBe('Agent base · Home needs you: sign in');
+		});
+
+		it('sets a blank name on the default account and leaves it off a type that has none', async () => {
+			const { page, last } = named([{ ...home, name: '', prefix: 'base', aliases: [] }, work]);
+			await page.handle({ type: 'ready' });
+			expect(last().agents[0]).toMatchObject({ displayName: 'Agent base', accountName: '', prefix: 'base', aliases: [] });
+			const none = withAccounts({ isAdded: id => id !== 'base', accounts: () => [] });
+			await none.page.handle({ type: 'ready' });
+			expect(none.card('base').accountName).toBeUndefined();
+		});
+
+		it('renames an account by its key and shows a refusal in that card\'s error', async () => {
+			const renameAccount = vi.fn(async (_key: string, name: string) => { if (name === 'Home') { throw new Error('Base already has an account named Home.'); } });
+			const { page, card } = withAccounts({ renameAccount });
+			await page.handle({ type: 'renameAccount', agentId: 'base-work', name: 'Home' });
+			expect(renameAccount).toHaveBeenCalledWith('base-work', 'Home');
+			expect(card('base-work').error).toBe('Base already has an account named Home.');
+			await page.handle({ type: 'renameAccount', agentId: 'base-work', name: 'Team' });
+			expect(card('base-work').error).toBeUndefined();
+			await page.handle({ type: 'renameAccount', agentId: 'base', name: 'Home' });
+			expect(card('base').error).toBe('Base already has an account named Home.');
+		});
+
+		it('forgets one old prefix, and shows a refusal in the card\'s error', async () => {
+			const removeAccountAlias = vi.fn(async () => { });
+			const { page, card } = withAccounts({ removeAccountAlias });
+			await page.handle({ type: 'removeAccountAlias', agentId: 'base-work', alias: 'base-old' });
+			expect(removeAccountAlias).toHaveBeenCalledWith('base-work', 'base-old');
+			const refused = withAccounts({ removeAccountAlias: async () => { throw new Error('Not an account.'); } });
+			await refused.page.handle({ type: 'removeAccountAlias', agentId: 'base-work', alias: 'x' });
+			expect(refused.card('base-work').error).toBe('Not an account.');
+			expect(card('base-work').error).toBeUndefined();
+		});
 	});
 
 	it('ignores uninstall for an account', async () => {

@@ -85,7 +85,7 @@ describe('reading thinking', () => {
 });
 
 const card = (overrides: Partial<ProviderCardState> = {}): ProviderCardState => ({
-	id: 'opencode-work', type: 'opencode-go', typeName: 'OpenCode Go', label: 'Work', displayName: 'OpenCode Go · Work', vendor: 'OpenCode Go · Work',
+	id: 'opencode-work', type: 'opencode-go', typeName: 'OpenCode Go', label: 'Work', prefix: 'opencode-work', aliases: [], displayName: 'OpenCode Go · Work', vendor: 'OpenCode Go · Work',
 	enabled: true, baseUrl: '', defaultBaseUrl: '', headers: {}, hasKey: true, keyStatus: 'ok', modelCount: 1,
 	usage: {} as never, ...overrides,
 });

@@ -30,6 +30,8 @@ function provider(overrides: Partial<ProviderCardState> = {}): ProviderCardState
 		type: 'openrouter',
 		typeName: 'OpenRouter',
 		label: '',
+		prefix: 'openrouter',
+		aliases: [],
 		displayName: 'OpenRouter',
 		enabled: true,
 		hasKey: true,

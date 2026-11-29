@@ -70,6 +70,11 @@ function nameLive(base: AgentAdapter, record: () => AccountRecord | undefined): 
 	};
 }
 
+/** The display name of the agent type an adapter belongs to, without any account name. */
+export function typeDisplayNameOf(adapter: AgentAdapter): string {
+	return (originals.get(adapter) ?? adapter).displayName;
+}
+
 /** The adapter of an agent's own sign-in, named by its stored record each time it is read. */
 export function namedAdapter(base: AgentAdapter, record: () => AccountRecord | undefined): AgentAdapter {
 	const original = originals.get(base) ?? base;
@@ -81,7 +86,7 @@ export function namedAdapter(base: AgentAdapter, record: () => AccountRecord | u
 /** A copy of the adapter that runs as one more account of the same agent, named by its stored record each time it is read. */
 export function accountAdapter(base: AgentAdapter, key: string, record: () => AccountRecord | undefined): AgentAdapter {
 	const original = originals.get(base) ?? base;
-	return Object.defineProperties({
+	const account = Object.defineProperties({
 		...original,
 		id: key,
 		installId: typeIdOf(original),
@@ -95,7 +100,10 @@ export function accountAdapter(base: AgentAdapter, key: string, record: () => Ac
 			return { ...spec, env: { ...spec.env, ...support.environment(ctx.storageDir) }, unsetEnv };
 		},
 	}, Object.getOwnPropertyDescriptors(nameLive(original, record)));
+	originals.set(account, original);
+	return account;
 }
+
 /** The stored records of a type; an entry that cannot be used is dropped and reported. */
 export function readAccounts(config: ConfigReader, typeId: string, warn: (message: string) => void = () => { }): AccountRecord[] {
 	const current = config.get<unknown>(accountsKey(typeId));

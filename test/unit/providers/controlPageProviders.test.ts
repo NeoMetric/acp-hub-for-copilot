@@ -29,12 +29,16 @@ function fakeProviders(overrides: Partial<Record<string, unknown>> = {}) {
 		setHeaders: vi.fn(async () => outcome),
 		refreshModels: vi.fn(async () => outcome),
 		refreshMeters: vi.fn(async () => { }),
+		rename: vi.fn(async () => outcome),
+		removeAlias: vi.fn(async () => outcome),
 	};
 	const control = {
 		types: () => [{ type: 'opencode-go', idPrefix: 'opencode', displayName: 'OpenCode Go', defaultBaseUrl: 'https://example.test/v1', keyPrefix: 'sk-' }],
 		list: () => [{
 			id: 'opencode-work',
 			record: { id: 'opencode-work', type: 'opencode-go', label: 'work' },
+			prefix: 'opencode-work',
+			aliases: ['opencode-old'],
 			adapter: { type: 'opencode-go', displayName: 'OpenCode Go', defaultBaseUrl: 'https://example.test/v1' },
 			displayName: 'OpenCode Go · work',
 			baseUrl: 'https://example.test/v1',
@@ -67,7 +71,7 @@ describe('ControlPage providers', () => {
 		const state = await pageOf(fakeProviders().control).state();
 		expect(state.providerTypes).toEqual([{ type: 'opencode-go', idPrefix: 'opencode', displayName: 'OpenCode Go', defaultBaseUrl: 'https://example.test/v1', keyPrefix: 'sk-' }]);
 		expect(state.providers?.[0]).toMatchObject({
-			id: 'opencode-work', type: 'opencode-go', typeName: 'OpenCode Go', label: 'work',
+			id: 'opencode-work', type: 'opencode-go', typeName: 'OpenCode Go', label: 'work', prefix: 'opencode-work', aliases: ['opencode-old'],
 			displayName: 'OpenCode Go · work', vendor: 'OpenCode Go · work', hasKey: true, keyStatus: 'ok',
 			modelCount: 2, enabled: true, baseUrl: 'https://example.test/v1', defaultBaseUrl: 'https://example.test/v1',
 			headers: { 'X-Team': 'a' },
@@ -87,6 +91,8 @@ describe('ControlPage providers', () => {
 			[{ type: 'setProviderHeaders', providerId: 'opencode-work', headers: { A: 'b' } }, 'setHeaders', ['opencode-work', { A: 'b' }]],
 			[{ type: 'refreshProviderModels', providerId: 'opencode-work' }, 'refreshModels', ['opencode-work']],
 			[{ type: 'refreshProviderUsage', providerId: 'opencode-work' }, 'refreshMeters', ['opencode-work', true]],
+			[{ type: 'renameProvider', providerId: 'opencode-work', label: 'home' }, 'rename', ['opencode-work', 'home']],
+			[{ type: 'removeProviderAlias', providerId: 'opencode-work', alias: 'opencode-old' }, 'removeAlias', ['opencode-work', 'opencode-old']],
 		];
 		for (const [action, method, args] of table) {
 			await page.handle(action);
@@ -127,6 +133,24 @@ describe('ControlPage providers', () => {
 		const page = pageOf(control);
 		await page.handle({ type: 'replaceProviderKey', providerId: 'opencode-work', key: KEY });
 		expect((await page.state()).providers?.[0].error).toBe('The old key is kept.');
+	});
+
+	it('shows a refused rename on that provider\'s card, and clears it on the next success', async () => {
+		let refuse = true;
+		const { control } = fakeProviders({ rename: async () => refuse ? { ok: false, message: 'OpenCode Go already has an account named home.' } : { ok: true } });
+		const page = pageOf(control);
+		await page.handle({ type: 'renameProvider', providerId: 'opencode-work', label: 'home' });
+		expect((await page.state()).providers?.[0].error).toBe('OpenCode Go already has an account named home.');
+		refuse = false;
+		await page.handle({ type: 'renameProvider', providerId: 'opencode-work', label: 'other' });
+		expect((await page.state()).providers?.[0].error).toBeUndefined();
+	});
+
+	it('shows a rejected alias removal on the card', async () => {
+		const { control } = fakeProviders({ removeAlias: async () => { throw new Error('Gone.'); } });
+		const page = pageOf(control);
+		await page.handle({ type: 'removeProviderAlias', providerId: 'opencode-work', alias: 'opencode-old' });
+		expect((await page.state()).providers?.[0].error).toBe('Gone.');
 	});
 
 	it('never puts a key in the state', async () => {

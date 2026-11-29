@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { MAX_NAME_LENGTH, nameShapeProblem, prefixFor, slugOf } from '../core/accountNames';
 import type { UsageWindow } from '../core/adapter';
 import { formatTokens } from './chart';
 import { escapeHtml } from './html';
@@ -235,64 +236,55 @@ export interface AccountUi {
 	readonly nameDrafts?: ReadonlyMap<string, string>;
 	/** The types whose add panel the user opened. */
 	readonly addOpen?: ReadonlySet<string>;
+	/** Account keys whose rename panel is open. */
+	readonly renameOpen?: ReadonlySet<string>;
+	/** The name typed in each open rename panel, by account key. */
+	readonly renameDrafts?: ReadonlyMap<string, string>;
 }
 
 /** More extra accounts than this earns the note about the processes each one runs. */
 const ACCOUNT_NOTE_THRESHOLD = 10;
 
+/** A blank name is the default account, which the dashboard calls `Default`. */
 function entryName(entry: AgentCardState): string {
-	return entry.accountName ?? 'Default';
+	return entry.accountName?.trim() ? entry.accountName : 'Default';
 }
 
-/** The name an add panel starts with: `Default` for the first account of a type, nothing after it. */
-export function defaultAccountName(type: AgentCardState): string {
-	return type.added ? '' : 'Default';
-}
-
-/** The id an account gets from the name typed for it: the bare type id for the first one, `<type>-<name>` after it. */
-export function accountIdPreview(typeId: string, hasPrimary: boolean, name: string): string {
-	if (!hasPrimary) {
-		return typeId;
-	}
-	const slug = name.trim().toLowerCase().replace(/[ -]+/g, '-');
-	return `${typeId}-${slug || '<name>'}`;
+/** The id an account gets from the name typed for it: the type id for a blank name, `<type>-<name>` after it. */
+export function accountIdPreview(typeId: string, name: string): string {
+	return prefixFor(typeId, name);
 }
 
 const MAX_EXAMPLE_IDS = 3;
-const MAX_ACCOUNT_NAME = 20;
-
-function slugOf(name: string): string {
-	return name.trim().toLowerCase().replace(/[ -]+/g, '-');
-}
 
 /** The example ids an account's models get: its prefix and a few model values of its type. */
 export function exampleIds(prefix: string, examples: readonly string[] | undefined): string[] {
 	return examples?.length ? examples.slice(0, MAX_EXAMPLE_IDS).map(model => `${prefix}/${model}`) : [`${prefix}/<model>`];
 }
 
-/** Why the name cannot be used for one more account of a type, or `undefined`. It mirrors the server's own check. */
-export function accountNameProblem(name: string, used: readonly string[], typeName: string): string | undefined {
+/**
+ * Why the name cannot be used for an account of a type, or `undefined`. It mirrors the server's own check.
+ * `used` holds the names of the other accounts, and `hasDefault` says one of them is the default.
+ */
+export function accountNameProblem(name: string, used: readonly string[], typeName: string, hasDefault: boolean): string | undefined {
 	const trimmed = name.trim();
 	if (trimmed.length === 0) {
-		return 'Give the account a name.';
+		return hasDefault ? `${typeName} already has a default account.` : undefined;
 	}
-	if (trimmed.length > MAX_ACCOUNT_NAME || !/^[A-Za-z0-9 -]+$/.test(trimmed) || !/[A-Za-z0-9]/.test(trimmed)) {
-		return 'Use letters, digits, spaces and hyphens only.';
-	}
-	// An id that starts or ends with a hyphen is not kept, so the account would vanish after its sign-in.
-	if (/^-|-$/.test(slugOf(trimmed))) {
-		return 'The name cannot start or end with a hyphen.';
+	const shape = nameShapeProblem(trimmed);
+	if (shape) {
+		return shape;
 	}
 	const same = used.find(existing => existing.trim().toLowerCase() === trimmed.toLowerCase() || slugOf(existing) === slugOf(trimmed));
 	return same === undefined ? undefined : `“${same}” is already used by another ${typeName} account.`;
 }
 
-/** The name check of an add panel: the error, when there is one to show, and the example ids. */
+/** The name check of a name panel: the error, when there is one to show, and the example ids. */
 export interface NameCheck {
 	readonly ids: string[];
 	readonly problem: string | undefined;
-	/** The prefix the first account keeps, so the panel can say it does not follow the name. */
-	readonly firstPrefix: string | undefined;
+	/** Set when a rename changes the prefix: the one that keeps working as an old id. */
+	readonly oldPrefix?: string;
 }
 
 /** An empty name blocks the add but is not shown as an error. */
@@ -306,35 +298,55 @@ export function renderNameError(check: NameCheck, name: string): string {
 	return problem ? `<p class="fld-error">${icon('info')}<span>${escapeHtml(problem)}</span></p>` : '';
 }
 
-/** The example ids of the account being added, and the note that the first one keeps the short prefix. */
+/** The example ids of the account being named, and the note that its old ids keep working after a rename. */
 export function renderNameIds(check: NameCheck): string {
 	return (check.ids.length === 0 ? '' : '<p class="caption">Its models appear as</p>'
 		+ `<div class="ids"><span class="eg">e.g.</span>${check.ids.map(id => `<code>${escapeHtml(id)}</code>`).join('')}</div>`)
-		+ (check.firstPrefix ? `<p class="caption">The first account keeps the short <span class="mono">${escapeHtml(check.firstPrefix)}/</span> prefix.</p>` : '');
+		+ (check.oldPrefix ? `<p class="caption">Old ids keep working: <span class="mono">${escapeHtml(check.oldPrefix)}/</span></p>` : '');
 }
 
-/** The name field of an add panel, with what the page needs to check it again as it is typed. */
-function renderNameField(options: { inputId: string; hook: string; name: string; check: NameCheck; checkId: string; disabled?: string }): string {
-	const { inputId, hook, name, check, checkId, disabled = '' } = options;
+/** The name field of a name panel, with what the page needs to check it again as it is typed. */
+function renderNameField(options: { inputId: string; hook: string; name: string; check: NameCheck; checkId: string; blankHint: boolean; disabled?: string }): string {
+	const { inputId, hook, name, check, checkId, blankHint, disabled = '' } = options;
 	const invalid = shownProblem(check, name) ? ' aria-invalid="true"' : '';
 	const key = escapeHtml(checkId);
 	return `<div class="fld"><label for="${inputId}">Account name</label>`
-		+ `<input class="field" id="${inputId}" type="text" ${hook} maxlength="${MAX_ACCOUNT_NAME}" autocomplete="off" spellcheck="false" aria-describedby="${key}-error" value="${escapeHtml(name)}"${invalid}${disabled}></div>`
+		+ `<input class="field" id="${inputId}" type="text" ${hook} maxlength="${MAX_NAME_LENGTH}" autocomplete="off" spellcheck="false" aria-describedby="${key}-error" value="${escapeHtml(name)}"${invalid}${disabled}></div>`
+		+ (blankHint ? '<p class="caption">Leave the name blank to make this the default account.</p>' : '')
 		+ `<div class="name-check"><div class="name-error" id="${key}-error" data-name-error="${key}" aria-live="polite">${renderNameError(check, name)}</div>`
 		+ `<div data-name-ids="${key}">${renderNameIds(check)}</div></div>`;
 }
 
-/** The names of the added accounts of an agent type, the primary one included. */
-export function usedAccountNames(type: AgentCardState, extras: readonly AgentCardState[]): string[] {
-	return [...(type.added ? [entryName(type)] : []), ...extras.filter(entry => entry.added).map(entryName)];
+/** The added accounts of an agent type, the one on its own sign-in included. */
+export function accountRowsOf(type: AgentCardState, extras: readonly AgentCardState[]): AgentCardState[] {
+	return [...(type.added ? [type] : []), ...extras.filter(entry => entry.added)];
 }
 
-/** The name check of one more account of an agent type. */
-export function agentNameCheck(type: AgentCardState, used: readonly string[], name: string): NameCheck {
+/** The names of the accounts that have one; the default account is counted by `hasDefaultAccount`. */
+export function usedAccountNames(rows: readonly AgentCardState[]): string[] {
+	return rows.map(entry => entry.accountName ?? '').filter(name => name.trim());
+}
+
+export function hasDefaultAccount(rows: readonly AgentCardState[]): boolean {
+	return rows.some(entry => !(entry.accountName ?? '').trim());
+}
+
+/** The name check of one more account of an agent type, whose added accounts are `rows`. */
+export function agentNameCheck(type: AgentCardState, rows: readonly AgentCardState[], name: string): NameCheck {
 	return {
-		ids: exampleIds(accountIdPreview(type.id, type.added, name), type.exampleModels),
-		problem: accountNameProblem(name, used, type.displayName),
-		firstPrefix: type.added ? undefined : type.id,
+		ids: exampleIds(accountIdPreview(type.id, name), type.exampleModels),
+		problem: accountNameProblem(name, usedAccountNames(rows), type.displayName, hasDefaultAccount(rows)),
+	};
+}
+
+/** The name check of renaming `entry`, which is one of the added accounts `rows`; its own name does not count against it. */
+export function agentRenameCheck(type: AgentCardState, entry: AgentCardState, rows: readonly AgentCardState[], name: string): NameCheck {
+	const others = rows.filter(row => row.id !== entry.id);
+	const prefix = prefixFor(type.id, name);
+	return {
+		ids: exampleIds(prefix, type.exampleModels),
+		problem: accountNameProblem(name, usedAccountNames(others), type.displayName, hasDefaultAccount(others)),
+		...(entry.prefix !== undefined && entry.prefix !== prefix ? { oldPrefix: entry.prefix } : {}),
 	};
 }
 
@@ -345,16 +357,49 @@ function renderChecks(items: ReadonlyArray<readonly [CheckState, string]>): stri
 	return `<ol class="checks">${items.map(([state, text]) => `<li class="${state}"><span class="mark ${state}">${state === 'done' ? icon('check') : state === 'fail' ? icon('close') : ''}</span>${escapeHtml(text)}</li>`).join('')}</ol>`;
 }
 
-/** One account of an agent: its switch, sign-in state, usage, and the menu that signs it in again or removes it. */
-function renderAccountRow(entry: AgentCardState, agentOn: boolean, ui: AccountUi): string {
+/** The earlier prefixes of an account, each with the button that forgets it; `owner` is the attribute naming the account. */
+function renderAliases(aliases: readonly string[], action: string, owner: string): string {
+	if (aliases.length === 0) {
+		return '';
+	}
+	const items = aliases.map(alias => `<span class="alias"><code>${escapeHtml(alias)}/</code>`
+		+ `<button class="btn icon sm" data-action="${action}" ${owner} data-alias="${escapeHtml(alias)}" aria-label="Remove old prefix ${escapeHtml(alias)}/" title="Remove old prefix">${icon('close')}</button></span>`).join('');
+	return `<div class="aliases"><span class="caption">Old ids</span>${items}</div>`;
+}
+
+/** Renaming an account: the name field with the ids it would give, then Save and Cancel. */
+function renderRenamePanel(options: { key: string; owner: string; actions: { save: string; cancel: string }; draft: string; check: NameCheck; blankHint: boolean }): string {
+	const { key, owner, actions, draft, check, blankHint } = options;
+	const id = escapeHtml(key);
+	return `<div class="add-acct" data-rename-panel="${id}">`
+		+ `<div class="add-head"><h3>Rename account</h3></div>`
+		+ renderNameField({ inputId: `rename-name-${id}`, hook: `data-rename-name="true" ${owner}`, name: draft, check, checkId: `rename:${key}`, blankHint })
+		+ `<div class="row"><button class="btn primary" data-action="${actions.save}" ${owner}${check.problem ? ' disabled' : ''}>Save</button>`
+		+ `<button class="btn" data-action="${actions.cancel}" ${owner}>Cancel</button></div>`
+		+ `</div>`;
+}
+
+/** One account of an agent: its switch, sign-in state, usage, and the menu that signs it in again, renames it or removes it. */
+function renderAccountRow(entry: AgentCardState, type: AgentCardState, rows: readonly AgentCardState[], agentOn: boolean, ui: AccountUi): string {
 	const id = escapeHtml(entry.id);
 	const name = entryName(entry);
 	const disabled = accountDisabled(entry);
 	const refresh = entry.usage.status === 'unsupported' ? '' : renderRefresh('refreshUsage', `data-agent="${id}"`, 'Refresh usage');
 	const menu = renderMore(name, [
 		`<button role="menuitem" data-action="signIn" data-agent="${id}"${disabled}>Sign in again</button>`,
+		`<button role="menuitem" data-action="openRenameAccount" data-agent="${id}"${entry.busy ? ' disabled' : ''}>Rename</button>`,
 		`<button role="menuitem" data-action="removeAccount" data-agent="${id}"${entry.busy ? ' disabled' : ''}>Remove account</button>`,
 	]);
+	const rename = ui.renameOpen?.has(entry.id)
+		? renderRenamePanel({
+			key: entry.id,
+			owner: `data-agent="${id}"`,
+			actions: { save: 'saveRenameAccount', cancel: 'cancelRenameAccount' },
+			draft: ui.renameDrafts?.get(entry.id) ?? entry.accountName ?? '',
+			check: agentRenameCheck(type, entry, rows, ui.renameDrafts?.get(entry.id) ?? entry.accountName ?? ''),
+			blankHint: !hasDefaultAccount(rows.filter(row => row.id !== entry.id)),
+		})
+		: '';
 	const confirm = ui.confirmRemove?.has(entry.id)
 		? `<p class="caption">Remove ${escapeHtml(name)}? ${entry.accountOf !== undefined ? 'Its sign-in and saved chats are deleted.' : 'Its saved chats are deleted; the agent\'s own sign-in stays on this computer.'}</p>`
 			+ `<div class="row"><button class="btn" data-action="confirmRemoveAccount" data-agent="${id}"${entry.busy ? ' disabled' : ''}>Yes, remove</button>`
@@ -366,13 +411,15 @@ function renderAccountRow(entry: AgentCardState, agentOn: boolean, ui: AccountUi
 		// The type entry's error comes from adding or removing an account, so the card shows it.
 		+ renderStatus(entry, entry.accountOf !== undefined)
 		+ (signIn ? `<div class="row">${signIn}</div>` : '')
+		+ renderAliases(entry.aliases ?? [], 'removeAccountAlias', `data-agent="${id}"`)
 		+ renderUsage(entry)
+		+ rename
 		+ confirm
 		+ `</div>`;
 }
 
 /** Adding an account: the name and the sign-in, then the two proofs while they run, or why it ended without one. */
-function renderAddAccountPanel(type: AgentCardState, used: readonly string[], ui: AccountUi): string {
+function renderAddAccountPanel(type: AgentCardState, rows: readonly AgentCardState[], ui: AccountUi): string {
 	const id = escapeHtml(type.id);
 	const adding = type.adding;
 	if (adding && adding.step !== 'failed') {
@@ -387,14 +434,14 @@ function renderAddAccountPanel(type: AgentCardState, used: readonly string[], ui
 			+ `</div>`;
 	}
 	const failed = adding?.step === 'failed';
-	const draft = ui.nameDrafts?.get(type.id) ?? adding?.name ?? defaultAccountName(type);
-	const check = agentNameCheck(type, used, draft);
+	const draft = ui.nameDrafts?.get(type.id) ?? adding?.name ?? '';
+	const check = agentNameCheck(type, rows, draft);
 	const blocked = accountDisabled(type) || (check.problem ? ' disabled' : '');
 	return `<div class="add-acct" data-add-account="${id}">`
 		+ `<div class="add-head"><h3>${failed ? `Adding ${escapeHtml(adding!.name)}` : 'Add account'}</h3>`
 		+ `<button class="btn icon sm" data-action="${failed ? 'cancelAddAccount' : 'closeAddAccount'}" data-agent="${id}" aria-label="Stop adding an account">${icon('close')}</button></div>`
 		+ (failed ? renderChecks([['fail', 'Not added']]) + `<p class="caption">${escapeHtml(adding!.message ?? 'The account was not added.')} No account was added.</p>` : '')
-		+ renderNameField({ inputId: `new-account-name-${id}`, hook: `data-account-name="true" data-agent="${id}"`, name: draft, check, checkId: `agent:${type.id}` })
+		+ renderNameField({ inputId: `new-account-name-${id}`, hook: `data-account-name="true" data-agent="${id}"`, name: draft, check, checkId: `agent:${type.id}`, blankHint: !hasDefaultAccount(rows) })
 		+ `<div class="row"><button class="btn primary" data-action="addAccount" data-agent="${id}"${blocked}>${failed ? 'Try again' : 'Sign in'}${icon('external')}</button></div>`
 		+ `<p class="caption">The account is added once you finish signing in and its usage loads.</p>`
 		+ `</div>`;
@@ -414,7 +461,7 @@ function renderAgentSettings(type: AgentCardState, extras: number): string {
  */
 function renderAgentCard(type: AgentCardState, extras: AgentCardState[], settingsOpen: boolean, ui: AccountUi): string {
 	const id = escapeHtml(type.id);
-	const rows = [...(type.added ? [type] : []), ...extras.filter(entry => entry.added)];
+	const rows = accountRowsOf(type, extras);
 	const installed = type.install === 'installed';
 	const panelOpen = installed && (type.adding !== undefined || ui.addOpen?.has(type.id) === true);
 	const toggle = rows.length > 0
@@ -432,8 +479,8 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], setting
 		+ (type.install === 'not-installed' ? '<p class="plan">Not installed</p>' : '')
 		+ (type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '')
 		+ empty
-		+ renderAccountList(rows.map(row => renderAccountRow(row, type.accountsEnabled !== false, ui)))
-		+ (panelOpen ? renderAddAccountPanel(type, usedAccountNames(type, extras), ui) : '')
+		+ renderAccountList(rows.map(row => renderAccountRow(row, type, rows, type.accountsEnabled !== false, ui)))
+		+ (panelOpen ? renderAddAccountPanel(type, rows, ui) : '')
 		+ `<div class="foot card-foot"><span class="acts">${renderInstallButton(type)}${add}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
 		+ (settingsOpen ? renderAgentSettings(type, extras.length) : '')
 		+ `</section>`;
@@ -716,6 +763,10 @@ export interface ProviderUi {
 	/** Types whose add panel the user opened. */
 	readonly addOpen?: ReadonlySet<string>;
 	readonly addDrafts?: ReadonlyMap<string, string>;
+	/** Provider ids whose rename panel is open. */
+	readonly renameOpen?: ReadonlySet<string>;
+	/** The label typed in each open rename panel, by provider id. */
+	readonly renameDrafts?: ReadonlyMap<string, string>;
 	readonly openSettings?: ReadonlySet<string>;
 	readonly pendingAdds?: ReadonlyMap<string, string>;
 	/** The base URL typed for each provider, until it is sent. */
@@ -739,35 +790,41 @@ function renderProviderHelp(type: ProviderTypeView): string {
 		: '';
 }
 
-/** The id an account of the type gets: the bare prefix while no account holds it, `<prefix>-<name>` after. */
-export function providerIdPreview(idPrefix: string, bareTaken: boolean, name: string): string {
-	if (!bareTaken) {
-		return idPrefix;
-	}
-	const slug = name.trim().toLowerCase().replace(/[ -]+/g, '-');
-	return `${idPrefix}-${slug || '<name>'}`;
+/** The id an account of the type gets from the name typed for it: the bare prefix for a blank name, `<prefix>-<name>` after it. */
+export function providerIdPreview(idPrefix: string, name: string): string {
+	return prefixFor(idPrefix, name);
 }
 
-/** Adding an account of a provider type: the name and the key, then the two proofs while they run, or why it ended without one. */
-/** The names of the accounts of a provider type; an unnamed account counts as `Default`, as the server does. */
+/** The names of the accounts of a provider type that have one; the default account is counted by `hasDefaultProvider`. */
 export function usedProviderNames(accounts: readonly ProviderCardState[]): string[] {
-	return accounts.map(account => account.label.trim() || 'Default');
+	return accounts.map(account => account.label).filter(label => label.trim());
 }
 
-export function defaultProviderName(used: readonly string[]): string {
-	return used.length === 0 ? 'Default' : '';
+export function hasDefaultProvider(accounts: readonly ProviderCardState[]): boolean {
+	return accounts.some(account => !account.label.trim());
 }
 
-/** The name check of one more account of a provider type; a type without an id prefix shows no ids. */
-export function providerNameCheck(type: ProviderTypeView, bareTaken: boolean, used: readonly string[], name: string): NameCheck {
+/** The name check of one more account of a provider type, whose accounts are `accounts`; a type without an id prefix shows no ids. */
+export function providerNameCheck(type: ProviderTypeView, accounts: readonly ProviderCardState[], name: string): NameCheck {
 	return {
-		ids: type.idPrefix ? exampleIds(providerIdPreview(type.idPrefix, bareTaken, name), type.exampleModels) : [],
-		problem: accountNameProblem(name, used, type.displayName),
-		firstPrefix: type.idPrefix && !bareTaken ? type.idPrefix : undefined,
+		ids: type.idPrefix ? exampleIds(providerIdPreview(type.idPrefix, name), type.exampleModels) : [],
+		problem: accountNameProblem(name, usedProviderNames(accounts), type.displayName, hasDefaultProvider(accounts)),
 	};
 }
 
-function renderProviderAdd(type: ProviderTypeView, ui: ProviderUi, bareTaken: boolean, used: readonly string[]): string {
+/** The name check of renaming `account`, which is one of `accounts`; its own label does not count against it. */
+export function providerRenameCheck(type: ProviderTypeView, account: ProviderCardState, accounts: readonly ProviderCardState[], name: string): NameCheck {
+	const others = accounts.filter(item => item.id !== account.id);
+	const prefix = type.idPrefix ? providerIdPreview(type.idPrefix, name) : undefined;
+	return {
+		ids: prefix ? exampleIds(prefix, type.exampleModels) : [],
+		problem: accountNameProblem(name, usedProviderNames(others), type.displayName, hasDefaultProvider(others)),
+		...(prefix !== undefined && prefix !== account.prefix ? { oldPrefix: account.prefix } : {}),
+	};
+}
+
+/** Adding an account of a provider type: the name and the key, then the two proofs while they run, or why it ended without one. */
+function renderProviderAdd(type: ProviderTypeView, ui: ProviderUi, accounts: readonly ProviderCardState[]): string {
 	const id = escapeHtml(type.type);
 	const adding = type.adding;
 	if (adding && adding.step !== 'failed') {
@@ -781,15 +838,15 @@ function renderProviderAdd(type: ProviderTypeView, ui: ProviderUi, bareTaken: bo
 			+ `</div>`;
 	}
 	const failed = adding?.step === 'failed';
-	const name = ui.addDrafts?.get(type.type) ?? adding?.name ?? defaultProviderName(used);
+	const name = ui.addDrafts?.get(type.type) ?? adding?.name ?? '';
 	const disabled = ui.pendingAdds?.has(type.type) ? ' disabled' : '';
 	const placeholder = type.keyPrefix ? ` placeholder="${escapeHtml(type.keyPrefix)}..."` : '';
-	const check = providerNameCheck(type, bareTaken, used, name);
+	const check = providerNameCheck(type, accounts, name);
 	return `<div class="add-acct" data-provider-add-panel="${id}">`
 		+ `<div class="add-head"><h3>${failed ? `Adding ${escapeHtml(adding!.name)}` : 'Add account'}</h3>`
 		+ `<button class="btn icon sm" data-action="cancelProviderAdd" data-provider-type="${id}" aria-label="Stop adding an account">${icon('close')}</button></div>`
 		+ (failed ? renderChecks([['fail', 'Not added']]) + `<p class="caption">${escapeHtml(adding!.message ?? 'The account was not added.')} No account was added.</p>` : '')
-		+ renderNameField({ inputId: `provider-add-label-${id}`, hook: `data-provider-add="label" data-provider-type="${id}"`, name, check, checkId: `provider:${type.type}`, disabled })
+		+ renderNameField({ inputId: `provider-add-label-${id}`, hook: `data-provider-add="label" data-provider-type="${id}"`, name, check, checkId: `provider:${type.type}`, blankHint: !hasDefaultProvider(accounts), disabled })
 		+ `<div class="fld"><label for="provider-add-key-${id}">API key</label><input class="field" id="provider-add-key-${id}" type="password" data-provider-add="key" data-provider-type="${id}" autocomplete="off" spellcheck="false"${placeholder}${disabled}></div>`
 		+ `<div class="row"><button class="btn primary" data-action="addProvider" data-provider-type="${id}"${disabled || (check.problem ? ' disabled' : '')}>${failed ? 'Try again' : 'Add account'}</button>${renderProviderHelp(type)}</div>`
 		+ `<p class="caption">The account is added once the key is accepted and its usage loads.</p>`
@@ -833,7 +890,7 @@ function renderProviderKey(provider: ProviderCardState, ui: ProviderUi, type: Pr
 }
 
 /** One account of a provider type: its switch, key status, usage, and the menu that replaces its key or removes it. */
-function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type: ProviderTypeView): string {
+function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type: ProviderTypeView, accounts: readonly ProviderCardState[]): string {
 	const id = escapeHtml(provider.id);
 	const disabled = provider.busy ? ' disabled' : '';
 	const name = provider.label || 'Default';
@@ -856,14 +913,28 @@ function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type
 		: '<span class="st">Off</span>';
 	const menu = renderMore(name, [
 		`<button role="menuitem" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace API key</button>`,
+		`<button role="menuitem" data-action="openRenameProvider" data-provider="${id}"${disabled}>Rename</button>`,
 		`<button role="menuitem" data-action="removeProvider" data-provider="${id}"${disabled}>Remove account</button>`,
 	]);
+	const draft = ui.renameDrafts?.get(provider.id) ?? provider.label;
+	const rename = ui.renameOpen?.has(provider.id)
+		? renderRenamePanel({
+			key: provider.id,
+			owner: `data-provider="${id}"`,
+			actions: { save: 'saveRenameProvider', cancel: 'cancelRenameProvider' },
+			draft,
+			check: providerRenameCheck(type, provider, accounts, draft),
+			blankHint: !hasDefaultProvider(accounts.filter(account => account.id !== provider.id)),
+		})
+		: '';
 	return `<div class="acct" data-provider-account="${id}" tabindex="-1">`
 		+ renderAccountLineOf({ name, hook: `data-action="setProviderEnabled" data-provider="${id}"`, enabled: provider.enabled, disabled, status, actions: refreshUsage + menu })
 		+ renderProviderKey(provider, ui, type)
+		+ renderAliases(provider.aliases, 'removeProviderAlias', `data-provider="${id}"`)
 		+ (provider.busy ? `<p class="caption">${escapeHtml(provider.busy)}</p>` : '')
 		+ (provider.error ? `<div class="error">${escapeHtml(provider.error)}</div>` : '')
 		+ meters
+		+ rename
 		+ confirm
 		+ `</div>`;
 }
@@ -879,7 +950,6 @@ function renderProviderGroup(type: ProviderTypeView, accounts: ProviderCardState
 	const busy = accounts.some(account => account.busy) ? ' disabled' : '';
 	const enabled = accounts.some(account => account.enabled);
 	const panelOpen = type.adding !== undefined || ui.addOpen?.has(type.type) === true || (accounts.length === 0 && ui.adding?.has(type.type) === true);
-	const bareTaken = type.idPrefix !== undefined && accounts.some(account => account.id === type.idPrefix);
 	const settings = first && open
 		? `<div class="drawer"><h3>Shared</h3><p class="caption">Saving the URL or headers applies to all accounts.</p>`
 			+ (accounts.some(account => account.baseUrl !== first.baseUrl || JSON.stringify(Object.entries(account.headers).sort()) !== JSON.stringify(Object.entries(first.headers).sort()))
@@ -897,8 +967,8 @@ function renderProviderGroup(type: ProviderTypeView, accounts: ProviderCardState
 		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>`
 		+ (first ? renderScopeSwitch('Provider', `Turns every account of ${type.displayName} on or off`, `data-action="setProviderTypeEnabled" data-provider-type="${id}"`, enabled, busy) : '') + `</div>`
 		+ empty
-		+ renderAccountList(accounts.map(account => renderProviderAccount(account, ui, type)))
-		+ (panelOpen ? renderProviderAdd(type, ui, bareTaken, usedProviderNames(accounts)) : '')
+		+ renderAccountList(accounts.map(account => renderProviderAccount(account, ui, type, accounts)))
+		+ (panelOpen ? renderProviderAdd(type, ui, accounts) : '')
 		+ `<div class="foot card-foot"><span class="acts">${add}${refresh}</span><span class="acts">${settingsButton}</span></div>`
 		+ settings + `</section>`;
 }

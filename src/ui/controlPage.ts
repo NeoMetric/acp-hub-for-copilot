@@ -4,16 +4,16 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { AgentAdapter } from '../core/adapter';
-import { PER_ACCOUNT_SETTINGS, isExtraAccount, typeIdOf } from '../core/accounts';
+import { PER_ACCOUNT_SETTINGS, isExtraAccount, typeDisplayNameOf, typeIdOf } from '../core/accounts';
 import { canUninstall } from '../core/installers';
 import type { UsageState } from '../engine/chat/usage';
 import type { ControlSurface } from '../engine/control/ControlService';
 import type { ProviderControl, ProviderOutcome } from '../engine/providers/control';
 import type { AddingAccountView, AgentCardState, ControlAction, ControlState, ModelsSurface, ProviderCardState, ProviderTypeView, ServerSurface, SettingValue, SettingView, UsageHistorySurface, UsageView } from './messages';
 
-type ProviderAction = Extract<ControlAction, { type: 'addProvider' | 'dismissProviderAdd' | 'removeProvider' | 'setProviderEnabled' | 'replaceProviderKey' | 'setProviderBaseUrl' | 'setProviderHeaders' | 'refreshProviderModels' | 'refreshProviderUsage' }>;
+type ProviderAction = Extract<ControlAction, { type: 'addProvider' | 'dismissProviderAdd' | 'removeProvider' | 'renameProvider' | 'removeProviderAlias' | 'setProviderEnabled' | 'replaceProviderKey' | 'setProviderBaseUrl' | 'setProviderHeaders' | 'refreshProviderModels' | 'refreshProviderUsage' }>;
 
-const PROVIDER_ACTIONS: ReadonlySet<string> = new Set(['addProvider', 'dismissProviderAdd', 'removeProvider', 'setProviderEnabled', 'replaceProviderKey', 'setProviderBaseUrl', 'setProviderHeaders', 'refreshProviderModels', 'refreshProviderUsage']);
+const PROVIDER_ACTIONS: ReadonlySet<string> = new Set(['addProvider', 'dismissProviderAdd', 'removeProvider', 'renameProvider', 'removeProviderAlias', 'setProviderEnabled', 'replaceProviderKey', 'setProviderBaseUrl', 'setProviderHeaders', 'refreshProviderModels', 'refreshProviderUsage']);
 
 function isProviderAction(action: ControlAction): action is ProviderAction {
 	return PROVIDER_ACTIONS.has(action.type);
@@ -26,6 +26,8 @@ function providerActionValid(action: Record<string, unknown>): boolean {
 		case 'addProvider': return strings('providerType', 'label', 'key');
 		case 'dismissProviderAdd': return strings('providerType');
 		case 'replaceProviderKey': return strings('providerId', 'key');
+		case 'renameProvider': return strings('providerId', 'label');
+		case 'removeProviderAlias': return strings('providerId', 'alias');
 		case 'setProviderBaseUrl': return strings('providerId', 'baseUrl');
 		case 'setProviderEnabled': return strings('providerId') && typeof action.enabled === 'boolean';
 		case 'setProviderHeaders': {
@@ -237,6 +239,12 @@ export class ControlPage {
 				await this.runBusy(owner, undefined, () => this.control.removeAccount(adapter.id));
 				return;
 			}
+			case 'renameAccount':
+				await this.runBusy(adapter, undefined, () => this.control.renameAccount(adapter.id, action.name));
+				return;
+			case 'removeAccountAlias':
+				await this.runBusy(adapter, undefined, () => this.control.removeAccountAlias(adapter.id, action.alias));
+				return;
 			case 'setAccountsEnabled':
 				await this.runBusy(adapter, undefined, () => this.control.setAccountsEnabled(adapter.id, action.enabled));
 				return;
@@ -339,6 +347,8 @@ export class ControlPage {
 				type: provider.adapter.type,
 				typeName: provider.adapter.displayName,
 				label: provider.record.label,
+				prefix: provider.prefix,
+				aliases: [...provider.aliases],
 				displayName: provider.displayName,
 				vendor: provider.displayName,
 				enabled: providers.isEnabled(provider.id),
@@ -377,6 +387,12 @@ export class ControlPage {
 				return;
 			case 'removeProvider':
 				await this.runProvider(action.providerId, 'Removing...', async () => { await providers.remove(action.providerId); });
+				return;
+			case 'renameProvider':
+				await this.runProvider(action.providerId, undefined, () => providers.rename(action.providerId, action.label));
+				return;
+			case 'removeProviderAlias':
+				await this.runProvider(action.providerId, undefined, () => providers.removeAlias(action.providerId, action.alias));
 				return;
 			case 'setProviderEnabled':
 				await this.runProvider(action.providerId, undefined, async () => { await providers.setEnabled(action.providerId, action.enabled); });
@@ -531,7 +547,8 @@ export class ControlPage {
 				...(PER_ACCOUNT_SETTINGS.has(spec.key) ? { perAccount: true } : {}),
 			}));
 
-		const primaryName = isAccount ? undefined : this.control.accounts(adapter.id).find(record => record.id === adapter.id)?.name;
+		const added = this.control.isAdded(adapter.id);
+		const record = added ? this.control.accounts(typeId).find(item => item.id === adapter.id) : undefined;
 		const progress = isAccount ? undefined : this.control.addProgress(adapter.id);
 		const adding: AddingAccountView | undefined = progress && {
 			name: progress.name,
@@ -543,10 +560,13 @@ export class ControlPage {
 
 		return {
 			id: adapter.id,
-			displayName: adapter.displayName,
+			// The card names the type; the account's own name goes in `accountName`, so no label repeats it.
+			displayName: typeDisplayNameOf(adapter),
 			vendor: adapter.vendor,
-			...(isAccount ? { accountOf: typeId, accountName: adapter.accountName } : primaryName !== undefined ? { accountName: primaryName } : {}),
-			added: this.control.isAdded(adapter.id),
+			...(isAccount ? { accountOf: typeId } : {}),
+			...(added ? { accountName: record?.name ?? adapter.accountName ?? '' } : {}),
+			...(record ? { prefix: record.prefix, aliases: [...record.aliases] } : {}),
+			added,
 			...(!isAccount ? { accountsEnabled: this.control.accountsEnabled(adapter.id), canAddAccount: this.control.canAddAccount(adapter.id) } : {}),
 			...(adding ? { adding } : {}),
 			...(adapter.exampleModels ? { exampleModels: [...adapter.exampleModels] } : {}),

@@ -55,8 +55,12 @@ export interface AgentCardState {
 	vendor: string;
 	/** Set on an extra account's entry: the id of its agent type. */
 	accountOf?: string;
-	/** The name the user gave the account; on a type entry, the name of its primary account once added. */
+	/** The name of an added account, `''` for the default one; on a type entry, the name of its own sign-in's account once added. */
 	accountName?: string;
+	/** What the models of an added account start with, such as `claude-work`. */
+	prefix?: string;
+	/** Earlier prefixes that still reach an added account. */
+	aliases?: string[];
 	/** Whether the entry is an account that was added; a type entry without one draws no row. */
 	added: boolean;
 	/** Set only on a type entry: the card switch of every account of the type. */
@@ -85,6 +89,10 @@ export interface ProviderCardState {
 	type: string;
 	typeName: string;
 	label: string;
+	/** What the models of the account start with. */
+	prefix: string;
+	/** Earlier prefixes that still reach the account. */
+	aliases: string[];
 	/** The type name, with ` · <label>` for a named account. */
 	displayName: string;
 	/** The picker group id of this provider; the same as `displayName`. */
@@ -237,6 +245,9 @@ export type FromWebview =
 	/** `agentId` is the type id. */
 	| { type: 'cancelAddAccount'; agentId: string }
 	| { type: 'removeAccount'; agentId: string }
+	/** `agentId` is the account's key. */
+	| { type: 'renameAccount'; agentId: string; name: string }
+	| { type: 'removeAccountAlias'; agentId: string; alias: string }
 	| { type: 'setAccountsEnabled'; agentId: string; enabled: boolean }
 	| { type: 'setSetting'; agentId: string; key: string; value: SettingValue }
 	| { type: 'setProviderName'; agentId: string; name: string }
@@ -246,6 +257,8 @@ export type FromWebview =
 	/** Forgets the failure the last add of the type left. */
 	| { type: 'dismissProviderAdd'; providerType: string }
 	| { type: 'removeProvider' | 'refreshProviderModels' | 'refreshProviderUsage'; providerId: string }
+	| { type: 'renameProvider'; providerId: string; label: string }
+	| { type: 'removeProviderAlias'; providerId: string; alias: string }
 	| { type: 'setProviderEnabled'; providerId: string; enabled: boolean }
 	| { type: 'replaceProviderKey'; providerId: string; key: string }
 	/** An empty `baseUrl` restores the default. */

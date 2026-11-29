@@ -390,8 +390,8 @@ describe('the Usage view ranges', () => {
 describe('account cards', () => {
 	const perAccount = [{ key: 'enabled', label: 'Enabled', description: '', type: 'boolean' as const, value: true, perAccount: true }];
 	const shared = { key: 'idleTimeoutSeconds', label: 'Idle session timeout', description: '', type: 'number' as const, value: 120 };
-	const base = (): AgentCardState => card({ id: 'base', displayName: 'Base', accountsEnabled: true, settings: [shared, ...perAccount] });
-	const work = (): AgentCardState => card({ id: 'base-work', displayName: 'Base', accountOf: 'base', accountName: 'Work', removable: false, settings: perAccount });
+	const base = (): AgentCardState => card({ id: 'base', displayName: 'Base', accountName: '', prefix: 'base', aliases: [], accountsEnabled: true, settings: [shared, ...perAccount] });
+	const work = (): AgentCardState => card({ id: 'base-work', displayName: 'Base', accountOf: 'base', accountName: 'Work', prefix: 'base-work', aliases: [], removable: false, settings: perAccount });
 	const gear = new Set(['base']);
 
 	it('draws accounts as rows inside their type card', () => {
@@ -469,13 +469,75 @@ describe('account cards', () => {
 		expect(first).toContain('>base/&lt;model&gt;');
 	});
 
-	it('prefills Default for the first account and previews the short prefix with example models', () => {
-		const html = renderCards([{ ...base(), added: false, exampleModels: ['sonnet', 'opus'] }], new Set(), [], { addOpen: new Set(['base']) });
-		expect(html).toMatch(/data-account-name[^>]*value="Default"/);
+	it('starts the add panel empty and previews the bare prefix with example models', () => {
+		const html = renderCards([{ ...base(), added: false, accountName: undefined, exampleModels: ['sonnet', 'opus'] }], new Set(), [], { addOpen: new Set(['base']) });
+		expect(html).toMatch(/data-account-name[^>]*value=""/);
 		expect(html).toContain('<code>base/sonnet</code>');
 		expect(html).toContain('<code>base/opus</code>');
-		expect(html).toContain('keeps the short');
 		expect(html).not.toContain('aria-invalid');
+		expect(html).not.toMatch(/data-action="addAccount" data-agent="base" disabled/);
+	});
+
+	it('offers the blank name as the default only while the type has no default', () => {
+		const caption = 'Leave the name blank to make this the default account.';
+		expect(renderCards([{ ...base(), added: false, accountName: undefined }], new Set(), [], { addOpen: new Set(['base']) })).toContain(caption);
+		expect(renderCards([{ ...base(), accountName: 'Home' }, work()], new Set(), [], { addOpen: new Set(['base']) })).toContain(caption);
+		const taken = renderCards([base(), work()], new Set(), [], { addOpen: new Set(['base']) });
+		expect(taken).not.toContain(caption);
+		expect(taken).toMatch(/data-action="addAccount" data-agent="base" disabled/);
+	});
+
+	it('labels a blank-named account Default and names a named one by its name, never twice', () => {
+		const html = renderCards([base(), work()]);
+		expect(html).toMatch(/data-account="base"[^]*<span class="name">Default<\/span>/);
+		expect(html).toContain('<span class="name">Work</span>');
+		expect(html).not.toContain('Base · Work');
+		expect(html).toContain('<h2 class="name">Base</h2>');
+		const named = renderCards([{ ...base(), accountName: 'Home' }, work()]);
+		expect(named).toContain('<h2 class="name">Base</h2>');
+		expect(named).toContain('<span class="name">Home</span>');
+		expect(named).not.toContain('Home · ');
+	});
+
+	it('lists the old prefixes of an account, each with a remove button', () => {
+		const html = renderCards([base(), { ...work(), aliases: ['base-personal'] }]);
+		expect(html).toContain('<code>base-personal/</code>');
+		expect(html).toMatch(/<button[^>]*data-action="removeAccountAlias" data-agent="base-work" data-alias="base-personal"/);
+		expect(renderCards([base(), work()])).not.toContain('removeAccountAlias');
+	});
+
+	it('offers Rename in the menu of each account', () => {
+		const html = renderCards([base(), work()]);
+		expect(html).toMatch(/data-action="openRenameAccount" data-agent="base"/);
+		expect(html).toMatch(/data-action="openRenameAccount" data-agent="base-work"/);
+		expect(html).not.toContain('data-rename-name');
+	});
+
+	it('opens the rename panel with the current name, the new ids and the note that the old ones keep working', () => {
+		const accounts = [{ ...base(), exampleModels: ['sonnet'] }, work()];
+		const open = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base']) });
+		expect(open).toMatch(/data-rename-name[^>]*data-agent="base"[^>]*value=""/);
+		expect(open).not.toContain('Old ids keep working');
+		const html = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base']), renameDrafts: new Map([['base', 'Work 2']]) });
+		expect(html).toMatch(/data-rename-name[^>]*value="Work 2"/);
+		expect(html).toContain('<code>base-work-2/sonnet</code>');
+		expect(html).toContain('Old ids keep working: <span class="mono">base/</span>');
+		expect(html).toMatch(/data-action="saveRenameAccount" data-agent="base"(?![^>]*disabled)/);
+		expect(html).toMatch(/data-action="cancelRenameAccount" data-agent="base"/);
+	});
+
+	it('checks a rename against the other accounts and lets an account keep its own name', () => {
+		const accounts = [base(), work()];
+		const taken = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'base-work']]) });
+		expect(taken).not.toContain('already used');
+		const same = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'WORK']]) });
+		expect(same).not.toContain('aria-invalid');
+		expect(same).not.toContain('Old ids keep working');
+		const clash = renderCards([base(), work(), { ...work(), id: 'base-home', accountName: 'Home', prefix: 'base-home' }], new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'home']]) });
+		expect(clash).toContain('“Home” is already used by another Base account.');
+		expect(clash).toMatch(/data-action="saveRenameAccount" data-agent="base-work" disabled/);
+		const blank = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', '']]) });
+		expect(blank).toMatch(/data-action="saveRenameAccount" data-agent="base-work" disabled/);
 	});
 
 	it('previews the prefixed example ids of a second account', () => {
@@ -496,7 +558,7 @@ describe('account cards', () => {
 	it('refuses a name that starts or ends with a hyphen, whose id the server could not keep', () => {
 		for (const name of ['work-', '-work', 'work -']) {
 			const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', name]]) });
-			expect(html).toContain('The name cannot start or end with a hyphen.');
+			expect(html).toContain('Do not start or end the name with a hyphen.');
 			expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
 		}
 	});
@@ -516,7 +578,7 @@ describe('account cards', () => {
 		expect(html).toMatch(/<div data-name-ids="agent:base"><p class="caption">Its models appear as/);
 	});
 
-	it('disables Sign in for an empty name without showing an error', () => {
+	it('disables Sign in for an empty name while the type has a default, without showing an error', () => {
 		const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']) });
 		expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
 		expect(html).not.toContain('fld-error');
@@ -569,8 +631,8 @@ describe('account cards', () => {
 });
 
 describe('the account controls of the page', () => {
-	const type = card({ id: 'base', accountsEnabled: true });
-	const extra = card({ id: 'base-work', accountOf: 'base', accountName: 'Work', removable: false });
+	const type = card({ id: 'base', accountsEnabled: true, accountName: '', prefix: 'base', aliases: [] });
+	const extra = card({ id: 'base-work', accountOf: 'base', accountName: 'Work', prefix: 'base-work', aliases: [], removable: false });
 
 	function mount() {
 		const sent: ControlAction[] = [];
@@ -584,7 +646,7 @@ describe('the account controls of the page', () => {
 		mountPage(transport, root as unknown as HTMLElement);
 		deliver({ agents: [type, extra] });
 		sent.length = 0;
-		const click = (action: string, agent: string) => listeners.get('click')?.({ target: { closest: () => ({ disabled: false, dataset: { action, agent } }) } });
+		const click = (action: string, agent: string, more: Record<string, string> = {}) => listeners.get('click')?.({ target: { closest: () => ({ disabled: false, dataset: { action, agent, ...more } }) } });
 		return { root, sent, click, listeners, deliver };
 	}
 
@@ -620,12 +682,69 @@ describe('the account controls of the page', () => {
 		expect(root.innerHTML).not.toContain('data-account-name');
 	});
 
-	it('sends Default for a first account whose name was left as prefilled', () => {
+	it('sends a blank name for the first account of a type when none was typed', () => {
 		const { sent, click, deliver } = mount();
-		deliver({ agents: [{ ...type, added: false }] });
+		deliver({ agents: [{ ...type, added: false, accountName: undefined }] });
 		click('openAddAccount', 'base');
 		click('addAccount', 'base');
-		expect(sent).toEqual([{ type: 'addAccount', agentId: 'base', name: 'Default' }]);
+		expect(sent).toEqual([{ type: 'addAccount', agentId: 'base', name: '' }]);
+	});
+
+	it('sends no blank name while the type has a default', () => {
+		const { sent, click } = mount();
+		click('openAddAccount', 'base');
+		click('addAccount', 'base');
+		expect(sent).toEqual([]);
+	});
+
+	it('renames an account from its panel, and closes the panel once the state shows the new name', () => {
+		const { root, sent, click, listeners, deliver } = mount();
+		click('openRenameAccount', 'base-work');
+		expect(root.innerHTML).toContain('data-rename-name="true" data-agent="base-work"');
+		listeners.get('input')?.({ target: { dataset: { renameName: 'true', agent: 'base-work' }, value: 'Work 2' } });
+		click('saveRenameAccount', 'base-work');
+		expect(sent).toEqual([{ type: 'renameAccount', agentId: 'base-work', name: 'Work 2' }]);
+		expect(root.innerHTML).toContain('data-rename-name');
+		deliver({ agents: [type, { ...extra, accountName: 'Work 2' }] });
+		expect(root.innerHTML).not.toContain('data-rename-name');
+	});
+
+	it('keeps the rename panel and its draft when the rename is refused', () => {
+		const { root, sent, click, listeners, deliver } = mount();
+		click('openRenameAccount', 'base-work');
+		listeners.get('input')?.({ target: { dataset: { renameName: 'true', agent: 'base-work' }, value: 'Home' } });
+		click('saveRenameAccount', 'base-work');
+		deliver({ agents: [type, { ...extra, error: 'Taken.' }] });
+		expect(sent).toHaveLength(1);
+		expect(root.innerHTML).toContain('data-rename-name');
+		expect(root.innerHTML).toMatch(/data-rename-name[^>]*value="Home"/);
+		expect(root.innerHTML).toContain('Taken.');
+	});
+
+	it('sends nothing for the same name, ignoring case and spacing, and closes the panel', () => {
+		const { root, sent, click, listeners } = mount();
+		click('openRenameAccount', 'base-work');
+		listeners.get('input')?.({ target: { dataset: { renameName: 'true', agent: 'base-work' }, value: '  WORK ' } });
+		click('saveRenameAccount', 'base-work');
+		expect(sent).toEqual([]);
+		expect(root.innerHTML).not.toContain('data-rename-name');
+	});
+
+	it('drops a rename with Cancel', () => {
+		const { root, sent, click, listeners } = mount();
+		click('openRenameAccount', 'base-work');
+		listeners.get('input')?.({ target: { dataset: { renameName: 'true', agent: 'base-work' }, value: 'Other' } });
+		click('cancelRenameAccount', 'base-work');
+		expect(sent).toEqual([]);
+		expect(root.innerHTML).not.toContain('data-rename-name');
+		click('openRenameAccount', 'base-work');
+		expect(root.innerHTML).toMatch(/data-rename-name[^>]*value="Work"/);
+	});
+
+	it('sends removeAccountAlias with the alias of the button', () => {
+		const { sent, click } = mount();
+		click('removeAccountAlias', 'base-work', { alias: 'base-old' });
+		expect(sent).toEqual([{ type: 'removeAccountAlias', agentId: 'base-work', alias: 'base-old' }]);
 	});
 
 	it('does not send a name that is already used', () => {

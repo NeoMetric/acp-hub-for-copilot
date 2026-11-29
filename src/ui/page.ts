@@ -8,7 +8,7 @@
 import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { accountDisabled, agentNameCheck, defaultAccountName, defaultProviderName, providerNameCheck, renderAttention, renderNameError, renderNameIds, usedAccountNames, usedProviderNames, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { accountDisabled, accountRowsOf, agentNameCheck, agentRenameCheck, providerNameCheck, providerRenameCheck, renderAttention, renderNameError, renderNameIds, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -48,6 +48,10 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	const pendingAdds = new Map<string, string>();
 	/** The agent types whose add panel is open. */
 	const addOpen = new Set<string>();
+	/** The accounts whose rename panel is open, the name typed in each, and the name last sent, until the state shows it. */
+	const renameOpen = new Set<string>();
+	const renameDrafts = new Map<string, string>();
+	const pendingRenames = new Map<string, string>();
 
 	/** The key-based providers and the types that can be added; the Providers section is drawn only when the host has them. */
 	let providers: ProviderCardState[] | undefined;
@@ -59,6 +63,9 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	const providerAddOpen = new Set<string>();
 	const providerSettings = new Set<string>();
 	const providerLabels = new Map<string, string>();
+	const providerRenameOpen = new Set<string>();
+	const providerRenameDrafts = new Map<string, string>();
+	const pendingProviderRenames = new Map<string, string>();
 	const providerAddKeys = new Map<string, string>();
 	const pendingProviderAdds = new Map<string, string>();
 	const providerKeyEntry = new Set<string>();
@@ -108,7 +115,14 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	function agentCheckOf(typeId: string, name: string): NameCheck | undefined {
 		const type = agents.find(agent => agent.id === typeId);
-		return type && agentNameCheck(type, usedAccountNames(type, agents.filter(agent => agent.accountOf === typeId)), name);
+		return type && agentNameCheck(type, accountRowsOf(type, agents.filter(agent => agent.accountOf === typeId)), name);
+	}
+
+	function renameCheckOf(agentId: string, name: string): NameCheck | undefined {
+		const entry = agents.find(agent => agent.id === agentId);
+		const typeId = entry?.accountOf ?? agentId;
+		const type = agents.find(agent => agent.id === typeId);
+		return entry && type && agentRenameCheck(type, entry, accountRowsOf(type, agents.filter(agent => agent.accountOf === typeId)), name);
 	}
 
 	function providerCheckOf(providerType: string, name: string): NameCheck | undefined {
@@ -116,9 +130,66 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (!type) {
 			return undefined;
 		}
-		const accounts = providers?.filter(provider => provider.type === providerType) ?? [];
-		const bareTaken = type.idPrefix !== undefined && accounts.some(account => account.id === type.idPrefix);
-		return providerNameCheck(type, bareTaken, usedProviderNames(accounts), name);
+		return providerNameCheck(type, providers?.filter(provider => provider.type === providerType) ?? [], name);
+	}
+
+	function providerRenameCheckOf(providerId: string, name: string): NameCheck | undefined {
+		const account = providers?.find(provider => provider.id === providerId);
+		if (!account) {
+			return undefined;
+		}
+		const type = providerTypes.find(item => item.type === account.type) ?? { type: account.type, displayName: account.typeName, defaultBaseUrl: account.defaultBaseUrl };
+		return providerRenameCheck(type, account, providers?.filter(provider => provider.type === account.type) ?? [], name);
+	}
+
+	/** Whether two names are the same name: they compare after trimming and lowercasing. */
+	function sameName(first: string, second: string): boolean {
+		return first.trim().toLowerCase() === second.trim().toLowerCase();
+	}
+
+	function closeRename(agentId: string): void {
+		renameOpen.delete(agentId);
+		renameDrafts.delete(agentId);
+		pendingRenames.delete(agentId);
+	}
+
+	function saveRenameAccount(agentId: string): void {
+		const current = agents.find(agent => agent.id === agentId)?.accountName ?? '';
+		const name = (renameDrafts.get(agentId) ?? current).trim();
+		if (sameName(name, current)) {
+			closeRename(agentId);
+			draw();
+			return;
+		}
+		if (renameCheckOf(agentId, name)?.problem) {
+			return;
+		}
+		// The panel stays until the state shows the new name, so a refused name is not lost.
+		pendingRenames.set(agentId, name.toLowerCase());
+		transport.send({ type: 'renameAccount', agentId, name });
+		draw();
+	}
+
+	function closeProviderRename(providerId: string): void {
+		providerRenameOpen.delete(providerId);
+		providerRenameDrafts.delete(providerId);
+		pendingProviderRenames.delete(providerId);
+	}
+
+	function saveRenameProvider(providerId: string): void {
+		const current = providers?.find(provider => provider.id === providerId)?.label ?? '';
+		const label = (providerRenameDrafts.get(providerId) ?? current).trim();
+		if (sameName(label, current)) {
+			closeProviderRename(providerId);
+			draw();
+			return;
+		}
+		if (providerRenameCheckOf(providerId, label)?.problem) {
+			return;
+		}
+		pendingProviderRenames.set(providerId, label.toLowerCase());
+		transport.send({ type: 'renameProvider', providerId, label });
+		draw();
 	}
 
 	/** Checks a name as it is typed: the field, its message and ids, and the button that adds the account. No redraw, so the field keeps its focus. */
@@ -149,7 +220,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	function addAccount(agentId: string): void {
 		const type = agents.find(agent => agent.id === agentId);
-		const name = (nameDrafts.get(agentId) ?? type?.adding?.name ?? (type ? defaultAccountName(type) : '')).trim();
+		const name = (nameDrafts.get(agentId) ?? type?.adding?.name ?? '').trim();
 		if (agentCheckOf(agentId, name)?.problem) {
 			return;
 		}
@@ -187,13 +258,13 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	function renderAgents(): string {
+		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen, renameOpen, renameDrafts });
 		if (!providers) {
-			return renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen });
+			return cards;
 		}
-		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen });
 		return cards + renderProviders(providers, providerTypes, {
 			confirmRemove: confirmRemoveProvider, keyEntry: providerKeyEntry, adding: addingProviders, addOpen: providerAddOpen,
-			addDrafts: providerLabels, openSettings: providerSettings, pendingAdds: pendingProviderAdds,
+			addDrafts: providerLabels, renameOpen: providerRenameOpen, renameDrafts: providerRenameDrafts, openSettings: providerSettings, pendingAdds: pendingProviderAdds,
 			urlDrafts, headerDrafts, notice: localProviderNotice ?? providerNotice,
 		});
 	}
@@ -223,11 +294,10 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			return;
 		}
 		const failedName = providerTypes.find(type => type.type === providerType)?.adding?.name;
-		const used = usedProviderNames(providers?.filter(provider => provider.type === providerType) ?? []);
-		const label = (providerLabels.get(providerType) ?? failedName ?? defaultProviderName(used)).trim();
+		const label = (providerLabels.get(providerType) ?? failedName ?? '').trim();
 		const key = (providerAddKeys.get(providerType) ?? '').trim();
-		if (!key || !label) {
-			localProviderNotice = 'Enter an account name and a key.';
+		if (!key) {
+			localProviderNotice = 'Enter an API key.';
 			draw();
 			return;
 		}
@@ -258,8 +328,27 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	/** Handles a click on a provider card; false when the action is not one of theirs. */
-	function providerClick(action: string | undefined, providerId: string, index: number): boolean {
+	function providerClick(action: string | undefined, providerId: string, index: number, alias: string | undefined): boolean {
 		switch (action) {
+			case 'openRenameProvider':
+				providerRenameOpen.add(providerId);
+				providerRenameDrafts.delete(providerId);
+				pendingProviderRenames.delete(providerId);
+				draw();
+				focusField(`input[data-rename-name][data-provider="${providerId}"]`);
+				return true;
+			case 'cancelRenameProvider':
+				closeProviderRename(providerId);
+				draw();
+				return true;
+			case 'saveRenameProvider':
+				saveRenameProvider(providerId);
+				return true;
+			case 'removeProviderAlias':
+				if (alias) {
+					transport.send({ type: 'removeProviderAlias', providerId, alias });
+				}
+				return true;
 			case 'showProviderKey':
 				providerKeyEntry.add(providerId);
 				draw();
@@ -497,7 +586,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			addProvider(providerType);
 			return;
 		}
-		if (target.dataset.provider !== undefined && providerClick(action, target.dataset.provider, Number(target.dataset.index))) {
+		if (target.dataset.provider !== undefined && providerClick(action, target.dataset.provider, Number(target.dataset.index), target.dataset.alias)) {
 			return;
 		}
 		if (action === 'showAgents' || action === 'showModels' || action === 'showUsage' || action === 'showDocs' || action === 'showServer') {
@@ -580,6 +669,29 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			draw();
 			return;
 		}
+		if (action === 'openRenameAccount') {
+			renameOpen.add(agentId);
+			renameDrafts.delete(agentId);
+			pendingRenames.delete(agentId);
+			draw();
+			focusField(`input[data-rename-name][data-agent="${agentId}"]`);
+			return;
+		}
+		if (action === 'cancelRenameAccount') {
+			closeRename(agentId);
+			draw();
+			return;
+		}
+		if (action === 'saveRenameAccount') {
+			saveRenameAccount(agentId);
+			return;
+		}
+		if (action === 'removeAccountAlias') {
+			if (target.dataset.alias) {
+				transport.send({ type: 'removeAccountAlias', agentId, alias: target.dataset.alias });
+			}
+			return;
+		}
 		if (action === 'removeAccount' || action === 'cancelRemoveAccount') {
 			if (action === 'removeAccount') {
 				confirmRemove.add(agentId);
@@ -612,6 +724,17 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		const providerField = target.dataset?.providerField;
 		const providerId = target.dataset?.provider ?? '';
 		const providerType = target.dataset?.providerType ?? '';
+		if (target.dataset?.renameName !== undefined) {
+			const agent = target.dataset.agent;
+			if (agent) {
+				renameDrafts.set(agent, target.value);
+				showNameCheck(target, `rename:${agent}`, renameCheckOf(agent, target.value), `[data-action="saveRenameAccount"][data-agent="${agent}"]`, false);
+			} else if (providerId) {
+				providerRenameDrafts.set(providerId, target.value);
+				showNameCheck(target, `rename:${providerId}`, providerRenameCheckOf(providerId, target.value), `[data-action="saveRenameProvider"][data-provider="${providerId}"]`, false);
+			}
+			return;
+		}
 		if (target.dataset?.providerAdd === 'label') {
 			providerLabels.set(providerType, target.value);
 			showNameCheck(target, `provider:${providerType}`, providerCheckOf(providerType, target.value),
@@ -645,6 +768,9 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 
 	root.addEventListener('change', event => {
 		const target = event.target as HTMLInputElement | HTMLSelectElement;
+		if (target.dataset.renameName !== undefined) {
+			return;
+		}
 		if (target.dataset.action === 'setProviderTypeEnabled' && target instanceof HTMLInputElement) {
 			for (const provider of providers ?? []) {
 				if (provider.type === target.dataset.providerType) {
@@ -694,6 +820,24 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	root.addEventListener('keydown', event => {
 		const { key, target } = event as KeyboardEvent;
 		const field = (target as HTMLElement).dataset;
+		if (field?.renameName !== undefined) {
+			const owner = field.agent ?? field.provider;
+			if (owner && key === 'Enter') {
+				if (field.agent) {
+					saveRenameAccount(owner);
+				} else {
+					saveRenameProvider(owner);
+				}
+			} else if (owner && key === 'Escape') {
+				if (field.agent) {
+					closeRename(owner);
+				} else {
+					closeProviderRename(owner);
+				}
+				draw();
+			}
+			return;
+		}
 		if (field?.providerAdd !== undefined) {
 			if (key === 'Enter') {
 				addProvider(field.providerType ?? '');
@@ -750,6 +894,15 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 				closeAddAccount(typeId);
 			}
 		}
+		for (const [id, name] of pendingRenames) {
+			const entry = agents.find(agent => agent.id === id);
+			if (!entry || sameName(entry.accountName ?? '', name)) {
+				closeRename(id);
+			} else if (entry.error) {
+				// A refused name keeps the panel and its draft.
+				pendingRenames.delete(id);
+			}
+		}
 		const previousProviderIds = new Set(providers?.map(provider => provider.id));
 		providers = state.providers;
 		providerTypes = state.providerTypes ?? [];
@@ -767,6 +920,14 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		}
 		for (const provider of providers ?? []) {
 			addingProviders.delete(provider.type);
+		}
+		for (const [id, label] of pendingProviderRenames) {
+			const provider = providers?.find(item => item.id === id);
+			if (!provider || sameName(provider.label, label)) {
+				closeProviderRename(id);
+			} else if (provider.error) {
+				pendingProviderRenames.delete(id);
+			}
 		}
 		globalSettings = state.globalSettings ?? [];
 		models = state.models;

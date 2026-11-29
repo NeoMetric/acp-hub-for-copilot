@@ -30,6 +30,8 @@ function provider(id: string, over: Partial<ProviderCardState> = {}): ProviderCa
 		type: 'openai',
 		typeName: 'OpenAI',
 		label: id,
+		prefix: `openai-${id}`,
+		aliases: [],
 		displayName: `OpenAI · ${id}`,
 		vendor: `OpenAI · ${id}`,
 		enabled: true,
@@ -58,6 +60,14 @@ describe('attentionOf', () => {
 		const item = attentionOf([agent('a#2', { signedIn: 'no', accountOf: 'a', accountName: 'Work' })]);
 		expect(item?.name).toBe('Agent a#2 · Work');
 		expect(item?.text).toBe('Agent a#2 · Work needs you: sign in');
+	});
+
+	it('names a blank-named account by its type alone, and never repeats a name', () => {
+		const blank = attentionOf([agent('a', { signedIn: 'no', accountName: '' })]);
+		expect(blank?.text).toBe('Agent a needs you: sign in');
+		expect(blank?.name).not.toContain(' · ');
+		const named = attentionOf([agent('a', { signedIn: 'no', accountName: 'Work' })]);
+		expect(named?.text).toBe('Agent a · Work needs you: sign in');
 	});
 
 	it.each([

@@ -12,7 +12,7 @@ const TURN = { inputTokens: 100, outputTokens: 10, cachedReadTokens: 300, cached
 function setup() {
 	const store = new UsageStore(() => undefined);
 	const adapter = { type: 'plain', displayName: 'Plain', defaultBaseUrl: 'https://plain.test/v1' };
-	const provider = { id: 'plain-one', record: { id: 'plain-one', type: 'plain', label: 'one' }, adapter, displayName: 'Plain · one', baseUrl: adapter.defaultBaseUrl, headers: {} };
+	const provider = { id: 'plain-one', record: { id: 'plain-one', type: 'plain', label: 'one' }, prefix: 'plain-one', aliases: [], adapter, displayName: 'Plain · one', baseUrl: adapter.defaultBaseUrl, headers: {} };
 	const directory = { find: () => provider, list: () => [provider], isEnabled: () => true, keyOf: async () => 'sk-x', adapterList: () => [adapter] };
 	const providers = new ProviderControl({ directory, catalog: { savedOf: () => [] }, usage: store, log: () => undefined } as never);
 

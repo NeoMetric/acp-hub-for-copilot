@@ -1578,6 +1578,31 @@ main {
 	margin-top: 4px;
 }
 
+/* The old prefixes of an account: mono chips like the example ids, each with its own remove button. */
+.aliases {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 4px;
+	color: var(--mute);
+	font-size: 12px;
+}
+
+.alias {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.alias code {
+	border: 1px solid var(--line);
+	background: var(--panel);
+	padding: 0 6px;
+	line-height: 20px;
+	overflow-wrap: anywhere;
+}
+
 .add-acct {
 	margin-top: 8px;
 	padding: 10px;
