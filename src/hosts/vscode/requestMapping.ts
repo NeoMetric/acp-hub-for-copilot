@@ -9,6 +9,7 @@ import type { ChatMessage } from '../../engine/model/chat';
 import type { AcpRequestExtras } from '../http/wire';
 import type { CustomFile } from './customizations';
 import { promptSectionsOf } from './promptSections';
+import { readOnlyToolsOf } from './readOnlyTools';
 import { chatIdOf, chatLabelOf, chatWideContextOf, resolveCwd, sessionKey, stripHostSections, systemGuidanceOf, workspaceFoldersOf } from './identity';
 
 /**
@@ -68,6 +69,7 @@ export function bodyOf(
 	const chatContext = chatWideContextOf(messages.map(engineMessageOf));
 	const tools = options.tools ?? [];
 	const sections = promptSectionsOf({ agentId, guidance, files: prompt.files, tools: tools.map(tool => ({ name: tool.name, inputSchema: tool.inputSchema })) });
+	const readOnlyTools = readOnlyToolsOf(tools);
 	const body: ChatBody = {
 		model: `${agentId}/${acpModelValue(model.id)}`,
 		stream: true,
@@ -84,6 +86,7 @@ export function bodyOf(
 			workspaceFolders: [...(folders ?? [])],
 			...(sections === undefined ? {} : { systemPrompt: { sections } }),
 			...(chatContext === undefined ? {} : { chatContext }),
+			...(readOnlyTools.length === 0 ? {} : { readOnlyTools }),
 		},
 	};
 	return body;

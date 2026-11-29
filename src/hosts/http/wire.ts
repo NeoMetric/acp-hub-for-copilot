@@ -108,6 +108,11 @@ export interface AcpRequestExtras {
 	/** The older single-section form of `systemPrompt`: read as one section named `guidance`. */
 	systemGuidance?: string;
 	chatContext?: string;
+	/**
+	 * The names of the offered tools that change nothing, which an agent may run
+	 * alongside each other. A tool not named here is run on its own.
+	 */
+	readOnlyTools?: string[];
 	/** The key of the account the chat is for; with it the model's prefix is ignored, and a key no account has is refused. */
 	account?: string;
 }

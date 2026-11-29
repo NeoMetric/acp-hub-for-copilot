@@ -18,8 +18,11 @@ export type Part =
 	| { readonly type: 'tool-result'; readonly callId: string; readonly content: readonly Part[]; readonly isError?: boolean };
 export interface ChatMessage { readonly role: ChatRole; readonly parts: readonly Part[]; readonly name?: string }
 
-/** One tool the model may call, described by the JSON schema the agent is sent. */
-export interface ToolDef { readonly name: string; readonly description: string; readonly inputSchema: unknown }
+/**
+ * One tool the model may call, described by the JSON schema the agent is sent.
+ * `readOnly` says the tool changes nothing, so an agent may run it alongside others.
+ */
+export interface ToolDef { readonly name: string; readonly description: string; readonly inputSchema: unknown; readonly readOnly?: boolean }
 
 /** One labelled piece of the system prompt a client sends. */
 export interface PromptSection {

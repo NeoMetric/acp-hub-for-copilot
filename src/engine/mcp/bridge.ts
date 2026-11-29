@@ -502,6 +502,8 @@ export class McpBridge implements Disposable {
 						name: tool.name,
 						description: tool.description,
 						inputSchema: tool.inputSchema ?? { type: 'object', properties: {} },
+						// An agent runs calls of read-only tools side by side, and any other call on its own.
+						...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}),
 					})),
 				};
 			}

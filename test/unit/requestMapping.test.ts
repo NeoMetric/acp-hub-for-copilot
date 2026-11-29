@@ -18,7 +18,7 @@ interface Body {
 	messages: Array<{ role: string; content?: string | unknown[]; tool_calls?: unknown[]; tool_call_id?: string }>;
 	tools?: unknown[];
 	reasoning_effort?: string;
-	acp: { chatId?: string; sessionKey?: string; label?: string; cwd?: string; workspaceFolders?: string[]; systemGuidance?: string; systemPrompt?: { sections: Array<{ id: string; text: string }> }; chatContext?: string };
+	acp: { chatId?: string; sessionKey?: string; label?: string; cwd?: string; workspaceFolders?: string[]; systemGuidance?: string; systemPrompt?: { sections: Array<{ id: string; text: string }> }; chatContext?: string; readOnlyTools?: string[] };
 }
 
 const PROMPT = { replace: false, files: [] };
@@ -182,6 +182,19 @@ describe('bodyOf', () => {
 
 	it('sends no tools when the request offers none', () => {
 		expect(bodyFor([user('hi')]).tools).toBeUndefined();
+	});
+
+	it('names the offered tools that only read, and leaves the rest out', () => {
+		const tools = ['view', 'powershell', 'read_file', 'edit', 'list_sessions'].map(name => ({ name, description: '', inputSchema: { type: 'object' } }));
+		const body = bodyOf(MODEL, 'claude', [user('hi')], optionsOf({}, tools), 'c:\\window', PROMPT) as Body;
+
+		expect(body.acp.readOnlyTools).toEqual(['view', 'read_file', 'list_sessions']);
+	});
+
+	it('sends no read-only tool list when no offered tool only reads', () => {
+		const body = bodyOf(MODEL, 'claude', [user('hi')], optionsOf({}, [{ name: 'edit', description: '', inputSchema: { type: 'object' } }]), 'c:\\window', PROMPT) as Body;
+
+		expect(body.acp.readOnlyTools).toBeUndefined();
 	});
 
 	it('forwards the effort the picker chose, and none when it chose none', () => {
