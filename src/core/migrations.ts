@@ -25,6 +25,9 @@ export interface MigrationReport {
 const LOCK_FILE = '.migrations.lock';
 const LOCK_POLL_MS = 100;
 const LOCK_STALE_MS = 5 * 60 * 1000;
+/** How long the runner waits for the lock before it gives up and applies nothing. */
+export const LOCK_TIMEOUT_MS = 2 * 60 * 1000;
+const LOCK_ID = '<lock>';
 
 /** The state key that holds the ids a scope has applied. */
 export function appliedKey(scope: string): string {
@@ -59,7 +62,8 @@ function lockIsStale(lockPath: string): boolean {
 }
 
 /** Takes the lock and returns the exact content written, so release can tell the file is still ours. */
-async function acquireLock(lockPath: string): Promise<string> {
+async function acquireLock(lockPath: string, timeoutMs: number): Promise<string> {
+	const deadline = Date.now() + timeoutMs;
 	for (;;) {
 		try {
 			const fd = fs.openSync(lockPath, 'wx');
@@ -80,6 +84,9 @@ async function acquireLock(lockPath: string): Promise<string> {
 		if (lockIsStale(lockPath)) {
 			fs.rmSync(lockPath, { force: true });
 			continue;
+		}
+		if (Date.now() >= deadline) {
+			throw new Error(`could not take the migration lock within ${timeoutMs} ms`);
 		}
 		await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
 	}
@@ -114,11 +121,19 @@ export async function runMigrations<C>(options: {
 	state: StateStore;
 	lockDir: string;
 	log: Log;
+	lockTimeoutMs?: number;
 }): Promise<MigrationReport> {
 	const { scope, migrations, context, state, lockDir, log } = options;
-	fs.mkdirSync(lockDir, { recursive: true });
 	const lockPath = path.join(lockDir, LOCK_FILE);
-	const owned = await acquireLock(lockPath);
+	let owned: string;
+	try {
+		fs.mkdirSync(lockDir, { recursive: true });
+		owned = await acquireLock(lockPath, options.lockTimeoutMs ?? LOCK_TIMEOUT_MS);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		log(`Migrations skipped: lock ${lockPath} not taken: ${reason}`, 'error');
+		return { applied: [], failed: { id: LOCK_ID, error } };
+	}
 	try {
 		const done = recorded(state, scope);
 		const applied: string[] = [];

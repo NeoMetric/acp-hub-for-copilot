@@ -185,4 +185,25 @@ describe('runMigrations', () => {
 		expect(report.applied).toEqual(['a']);
 		expect(fs.existsSync(path.join(dir, '.migrations.lock'))).toBe(false);
 	});
+
+	it('gives up on a lock it cannot take and applies nothing', async () => {
+		const lockPath = path.join(dir, '.migrations.lock');
+		const held = JSON.stringify({ pid: process.pid, at: Date.now() });
+		fs.writeFileSync(lockPath, held);
+		const ran: string[] = [];
+		const report = await runMigrations({
+			scope: 's',
+			migrations: [migration('a', ran)],
+			context: null,
+			state: stateOver(new Map()),
+			lockDir: dir,
+			log,
+			lockTimeoutMs: 300,
+		});
+		expect(report.failed?.id).toBe('<lock>');
+		expect(report.applied).toEqual([]);
+		expect(ran).toEqual([]);
+		expect(messages.some((m) => m.includes(lockPath))).toBe(true);
+		expect(fs.readFileSync(lockPath, 'utf8')).toBe(held);
+	});
 });
