@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
 
 - **Every account has its own folder.** Each account runs from `accounts/<key>/` in the store, with its own sign-in (`claude-config` for Claude, `codex-home` for Codex), workspace, logs and chats. The hub no longer uses `~/.claude` (the update reads it once, read-only, to copy your saved chats), so it cannot sign you out of, or be signed out by, other Claude apps.
 - **Sign in to Claude once after updating.** The default Claude account is signed out one time and the control page says why. Your chats are kept: saved Claude sessions are copied into the account's folder. Codex and Google keep their sign-ins; they move with the account.
@@ -11,7 +11,6 @@
 - **Accounts are stored under new settings.** Agent accounts move to `acpHub.agentAccounts.<type>` and API Key providers to `acpHub.providerAccounts`. The old `acpHub.accounts.<type>` and `acpHub.providers` are kept as they were and no longer written.
 - **An account named `Default` (any capitalisation) on the bare prefix becomes nameless.** Its picker group drops ` · Default` (`OpenCode Go · Default` becomes `OpenCode Go`), and VS Code forgets that group's picked models once, so pick them again.
 - **A first agent account with any other name now shows it in the picker**, for example `Claude · Personal`.
-- API version 3. Requests can carry `acp.account`, and models carry `acp.account` and `acp.accountName`. The extension requires a server that reports 3, so update both together.
 
 - **Add account is the same for agents and API Key providers.** Every account, the first one included, is added from **Add account** on its card: an optional name, then a sign-in for an agent or a key for a provider. The account appears only once the credential is accepted and its usage has been read; a closed sign-in, a rejected or unreachable key, or a failed usage read adds nothing and says why. Each account row has a ⋯ menu with **Sign in again** or **Replace API key**, **Rename** and **Remove account**. The account with a blank name uses the bare prefix (`claude/<model>`, `opencode/<model>`). An agent you were signed in to becomes its first account on upgrade, with a blank name; an agent without an account serves no models until one is added.
 - **Agents sign in with their account only.** The agents' API key option is gone: there is no **Use API key** on the cards and no **Auth preference** setting, and a key an earlier version saved for an agent is deleted at startup. Key variables of the environment (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`) never reach an agent. To pay per token with a key, add an API Key provider.
