@@ -462,7 +462,7 @@ describe('the HTTP server', () => {
 		const body = await response.json() as any;
 		expect(body.agents).toEqual([expect.objectContaining({ id: adapter.id, installed: true, openSessions: 0 })]);
 		expect(body.openSessions).toBe(0);
-		expect(body.apiVersion).toBe(3);
+		expect(body.apiVersion).toBe(4);
 	});
 
 	it('logs when a request arrives and when its prompt goes to the agent, once per request', async () => {
