@@ -1,4 +1,5 @@
 import type { AgentAdapter, LaunchContext, LaunchSpec } from './adapter';
+import { isValidPrefix, legacyAccount } from './accountNames';
 import type { ConfigReader } from './settings';
 import { settingKey } from './settings';
 
@@ -10,6 +11,8 @@ import { settingKey } from './settings';
 export interface AccountRecord {
 	id: string;
 	name: string;
+	prefix: string;
+	aliases: string[];
 }
 
 /** The settings an account keeps for itself; every other key is read under the type id. */
@@ -25,6 +28,11 @@ const ID_SHAPE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** The key the records of a type are stored under, without the `acpHub.` prefix. */
 export function accountsKey(typeId: string): string {
+	return `agentAccounts.${typeId}`;
+}
+
+/** The key the records were stored under before they had prefixes. Only read, never written. */
+export function legacyAccountsKey(typeId: string): string {
 	return `accounts.${typeId}`;
 }
 
@@ -42,7 +50,7 @@ export function accountId(typeId: string, name: string): string {
 }
 
 /** The message that says why the name cannot be used, or `undefined` when it can. */
-export function validateAccountName(name: string, existing: readonly AccountRecord[], takenIds: ReadonlySet<string>, typeId: string): string | undefined {
+export function validateAccountName(name: string, existing: readonly Pick<AccountRecord, 'name'>[], takenIds: ReadonlySet<string>, typeId: string): string | undefined {
 	const trimmed = name.trim();
 	if (trimmed.length === 0 || trimmed.length > MAX_NAME_LENGTH) {
 		return `The name must have 1 to ${MAX_NAME_LENGTH} characters.`;
@@ -62,7 +70,7 @@ export function accountVendor(typeVendor: string, name: string): string {
 }
 
 /** A copy of the adapter that runs as one more account of the same agent. */
-export function accountAdapter(base: AgentAdapter, account: AccountRecord): AgentAdapter {
+export function accountAdapter(base: AgentAdapter, account: Pick<AccountRecord, 'id' | 'name'>): AgentAdapter {
 	return {
 		...base,
 		id: account.id,
@@ -84,28 +92,77 @@ export function accountAdapter(base: AgentAdapter, account: AccountRecord): Agen
 
 /** The stored records of a type; an entry that cannot be used is dropped and reported. */
 export function readAccounts(config: ConfigReader, typeId: string, warn: (message: string) => void = () => { }): AccountRecord[] {
-	const stored = config.get<unknown>(accountsKey(typeId));
+	const current = config.get<unknown>(accountsKey(typeId));
+	const legacy = current === undefined;
+	const key = legacy ? legacyAccountsKey(typeId) : accountsKey(typeId);
+	const stored = legacy ? config.get<unknown>(key) : current;
 	if (!Array.isArray(stored)) {
 		return [];
 	}
 	const records: AccountRecord[] = [];
-	const seen = new Set<string>();
+	const ids = new Set<string>();
+	const prefixes = new Set<string>();
 	for (const entry of stored) {
 		const record = entry as Partial<AccountRecord> | null;
 		if (typeof record !== 'object' || record === null || typeof record.id !== 'string' || typeof record.name !== 'string') {
-			warn(`An entry of acpHub.${accountsKey(typeId)} is not an account and was ignored.`);
-		} else if ((record.id !== typeId && !record.id.startsWith(`${typeId}-`)) || !ID_SHAPE.test(record.id)) {
-			warn(`The account "${record.id}" does not have a valid id and was ignored.`);
-		} else if (seen.has(record.id)) {
-			warn(`The account "${record.id}" is listed twice; the later entry was ignored.`);
-		} else {
-			seen.add(record.id);
-			records.push({ id: record.id, name: record.name });
+			warn(`An entry of acpHub.${key} is not an account and was ignored.`);
+			continue;
 		}
+		if ((record.id !== typeId && !record.id.startsWith(`${typeId}-`)) || !ID_SHAPE.test(record.id)) {
+			warn(`The account "${record.id}" does not have a valid id and was ignored.`);
+			continue;
+		}
+		if (ids.has(record.id)) {
+			warn(`The account "${record.id}" is listed twice; the later entry was ignored.`);
+			continue;
+		}
+		const account = legacy ? legacyAccount({ id: record.id, name: record.name }, typeId) : currentAccount({ ...record, id: record.id, name: record.name }, warn);
+		if (!account) {
+			continue;
+		}
+		if (prefixes.has(account.prefix)) {
+			warn(`The prefix "${account.prefix}" of the account "${record.id}" is listed twice; the later entry was ignored.`);
+			continue;
+		}
+		ids.add(record.id);
+		prefixes.add(account.prefix);
+		records.push(account);
 	}
 	return records;
 }
 
+function currentAccount(record: Partial<AccountRecord> & { id: string; name: string }, warn: (message: string) => void): AccountRecord | undefined {
+	if (typeof record.prefix !== 'string' || !isValidPrefix(record.prefix)) {
+		warn(`The account "${record.id}" does not have a valid prefix and was ignored.`);
+		return undefined;
+	}
+	const aliases: string[] = [];
+	for (const alias of Array.isArray(record.aliases) ? record.aliases as unknown[] : []) {
+		if (typeof alias === 'string' && isValidPrefix(alias)) {
+			aliases.push(alias);
+		} else {
+			warn(`An alias of the account "${record.id}" is not valid and was ignored.`);
+		}
+	}
+	return { id: record.id, name: record.name, prefix: record.prefix, aliases };
+}
+
+/**
+ * Copies the records of a type from the old key to the new one, where the new one is not set
+ * yet. The old key is left as it is. What it writes is what {@link readAccounts} returns before it.
+ */
+export async function copyAccountsForward(options: {
+	readonly typeIds: readonly string[];
+	readonly config: ConfigReader;
+	write(key: string, value: AccountRecord[]): Promise<void>;
+	warn?: (message: string) => void;
+}): Promise<void> {
+	for (const typeId of options.typeIds) {
+		if (options.config.get<unknown>(accountsKey(typeId)) === undefined && Array.isArray(options.config.get<unknown>(legacyAccountsKey(typeId)))) {
+			await options.write(accountsKey(typeId), readAccounts(options.config, typeId, options.warn));
+		}
+	}
+}
 /** The extra accounts of a type: every record but the primary one. */
 export function extraAccounts(records: readonly AccountRecord[], typeId: string): AccountRecord[] {
 	return records.filter(record => record.id !== typeId);
@@ -132,7 +189,7 @@ export function isServing(adapter: AgentAdapter, config: ConfigReader): boolean 
 export const PRIMARY_ACCOUNTS_MIGRATED = 'accounts.primaryMigrated';
 
 /** The name an agent's own sign-in gets when it becomes an account on upgrade. */
-export const MIGRATED_ACCOUNT_NAME = 'Default';
+export const MIGRATED_ACCOUNT_NAME = '';
 
 /**
  * Before accounts were explicit, every installed agent served on its own sign-in. Once, a
@@ -159,8 +216,7 @@ export function migratePrimaryAccounts(options: {
 		if (records.some(record => record.id === adapter.id) || state.get<boolean>(`signedIn.${adapter.id}`) !== true) {
 			continue;
 		}
-		const taken = records.some(record => record.name.trim().toLowerCase() === MIGRATED_ACCOUNT_NAME.toLowerCase());
-		writes.push(options.write(accountsKey(adapter.id), [{ id: adapter.id, name: taken ? adapter.displayName : MIGRATED_ACCOUNT_NAME }, ...records]));
+		writes.push(options.write(accountsKey(adapter.id), [{ id: adapter.id, name: MIGRATED_ACCOUNT_NAME, prefix: adapter.id, aliases: [] }, ...records]));
 	}
 	writes.push(state.update(PRIMARY_ACCOUNTS_MIGRATED, true));
 	return Promise.all(writes).then(() => undefined);

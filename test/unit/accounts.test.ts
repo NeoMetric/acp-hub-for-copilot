@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
-import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountId, accountsSupported, extraAccounts, isServing, migratePrimaryAccounts, readAccounts, validateAccountName } from '../../src/core/accounts';
+import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountId, accountsSupported, copyAccountsForward, extraAccounts, isServing, migratePrimaryAccounts, readAccounts, validateAccountName } from '../../src/core/accounts';
 
 function adapter(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
 	return {
@@ -17,6 +17,10 @@ function adapter(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
 }
 
 const ctx: LaunchContext = { entryPath: 'e', installDir: '', storageDir: 'S', settings: {}, workspaceFolder: '.' };
+
+function rec(id: string, name: string) {
+	return { id, name, prefix: id, aliases: [] as string[] };
+}
 
 function config(values: Record<string, unknown>) {
 	return { get: <T>(name: string) => values[name] as T | undefined };
@@ -68,7 +72,7 @@ describe('accounts', () => {
 	it('serves only when the account was added and it and its type are both on', () => {
 		const base = adapter('claude');
 		const copy = accountAdapter(base, { id: 'claude-work', name: 'Work' });
-		const added = { 'accounts.claude': [{ id: 'claude', name: 'Personal' }, { id: 'claude-work', name: 'Work' }] };
+		const added = { 'agentAccounts.claude': [rec('claude', 'Personal'), rec('claude-work', 'Work')] };
 		expect(isServing(copy, config(added))).toBe(true);
 		expect(isServing(base, config(added))).toBe(true);
 		expect(isServing(copy, config({ ...added, 'agents.claude-work.enabled': false }))).toBe(false);
@@ -80,11 +84,11 @@ describe('accounts', () => {
 	it('does not serve an account that is still being added', () => {
 		const base = adapter('claude');
 		expect(isServing(base, config({}))).toBe(false);
-		expect(isServing(accountAdapter(base, { id: 'claude-work', name: 'Work' }), config({ 'accounts.claude': [{ id: 'claude', name: 'Personal' }] }))).toBe(false);
+		expect(isServing(accountAdapter(base, { id: 'claude-work', name: 'Work' }), config({ 'agentAccounts.claude': [rec('claude', 'Personal')] }))).toBe(false);
 	});
 
 	it('keeps an agent that was signed in as its first account, once', async () => {
-		const values: Record<string, unknown> = { 'accounts.codex': [{ id: 'codex-work', name: 'Default' }] };
+		const values: Record<string, unknown> = { 'agentAccounts.codex': [rec('codex-work', 'Default')] };
 		const state = new Map<string, unknown>([['signedIn.claude', true], ['signedIn.codex', true], ['signedIn.google', false]]);
 		const store = { get: <T>(key: string) => state.get(key) as T | undefined, update: async (key: string, value: unknown) => { state.set(key, value); } };
 		const options = {
@@ -96,19 +100,94 @@ describe('accounts', () => {
 
 		await migratePrimaryAccounts(options);
 
-		expect(values['accounts.claude']).toEqual([{ id: 'claude', name: 'Default' }]);
-		// A name an extra account already has goes to the agent's display name instead.
-		expect(values['accounts.codex']).toEqual([{ id: 'codex', name: 'Agent codex' }, { id: 'codex-work', name: 'Default' }]);
-		expect(values['accounts.google']).toBeUndefined();
+		expect(values['agentAccounts.claude']).toEqual([rec('claude', '')]);
+		expect(values['agentAccounts.codex']).toEqual([rec('codex', ''), rec('codex-work', 'Default')]);
+		expect(values['agentAccounts.google']).toBeUndefined();
+		expect(values['accounts.claude']).toBeUndefined();
 		expect(state.get(PRIMARY_ACCOUNTS_MIGRATED)).toBe(true);
 
-		delete values['accounts.claude'];
+		delete values['agentAccounts.claude'];
 		await migratePrimaryAccounts(options);
-		expect(values['accounts.claude']).toBeUndefined();
+		expect(values['agentAccounts.claude']).toBeUndefined();
 	});
 
+	describe('legacy records', () => {
+		const fixtures: Record<string, { stored: unknown[]; expected: unknown[]; warnings?: RegExp }> = {
+			B: {
+				stored: [{ id: 'claude', name: 'Default' }, { id: 'claude-work', name: 'Work' }],
+				expected: [rec('claude', ''), rec('claude-work', 'Work')],
+			},
+			C: { stored: [{ id: 'claude', name: 'Personal' }], expected: [rec('claude', 'Personal')] },
+			D: { stored: [{ id: 'claude-default', name: 'Default' }], expected: [rec('claude-default', 'Default')] },
+			E: { stored: [{ id: 5, name: 'Bad' }, { id: 'claude-work', name: 'Work' }], expected: [rec('claude-work', 'Work')], warnings: /is not an account/ },
+		};
+
+		for (const [label, fixture] of Object.entries(fixtures)) {
+			it(`reads and copies forward fixture ${label} identically, leaving the old key alone`, async () => {
+				const values: Record<string, unknown> = { 'accounts.claude': fixture.stored };
+				const warnings: string[] = [];
+				const written: string[] = [];
+				const before = readAccounts(config(values), 'claude');
+				await copyAccountsForward({
+					typeIds: ['claude'],
+					config: config(values),
+					write: async (key, value) => { written.push(key); values[key] = value; },
+					warn: message => warnings.push(message),
+				});
+				expect(written).toEqual(['agentAccounts.claude']);
+				expect(values['agentAccounts.claude']).toEqual(fixture.expected);
+				expect(before).toEqual(fixture.expected);
+				expect(readAccounts(config(values), 'claude')).toEqual(fixture.expected);
+				expect(values['accounts.claude']).toBe(fixture.stored);
+				if (fixture.warnings) {
+					expect(warnings.some(message => fixture.warnings!.test(message))).toBe(true);
+				}
+			});
+		}
+
+		it('writes nothing for a type whose new key exists, and reads the new key', async () => {
+			const values: Record<string, unknown> = { 'accounts.claude': [{ id: 'claude-work', name: 'Work' }], 'agentAccounts.claude': [rec('claude', 'Mine')] };
+			const written: string[] = [];
+			await copyAccountsForward({ typeIds: ['claude', 'codex'], config: config(values), write: async key => { written.push(key); } });
+			expect(written).toEqual([]);
+			expect(readAccounts(config(values), 'claude')).toEqual([rec('claude', 'Mine')]);
+		});
+
+		it('adds the primary record after copy-forward when the agent was signed in', async () => {
+			const values: Record<string, unknown> = {};
+			const state = new Map<string, unknown>([['signedIn.claude', true]]);
+			await migratePrimaryAccounts({
+				adapters: [adapter('claude')],
+				config: config(values),
+				state: { get: <T>(key: string) => state.get(key) as T | undefined, update: async (key, value) => { state.set(key, value); } },
+				write: async (key, value) => { values[key] = value; },
+			});
+			expect(values['agentAccounts.claude']).toEqual([rec('claude', '')]);
+		});
+	});
+
+	describe('current records', () => {
+		it('accepts a prefix that does not start with the type id', () => {
+			const records = readAccounts(config({ 'agentAccounts.claude': [{ id: 'claude', name: '', prefix: 'anthropic', aliases: ['ant'] }] }), 'claude');
+			expect(records).toEqual([{ id: 'claude', name: '', prefix: 'anthropic', aliases: ['ant'] }]);
+		});
+
+		it('drops a record with an invalid prefix, an invalid alias, or a repeated prefix', () => {
+			const warnings: string[] = [];
+			const records = readAccounts(config({
+				'agentAccounts.claude': [
+					{ id: 'claude', name: '', prefix: 'Bad Prefix', aliases: [] },
+					{ id: 'claude-a', name: 'A', prefix: 'claude-a', aliases: ['ok', 'No/Good'] },
+					{ id: 'claude-b', name: 'B', prefix: 'claude-a', aliases: [] },
+				],
+			}), 'claude', message => warnings.push(message));
+			expect(records).toEqual([{ id: 'claude-a', name: 'A', prefix: 'claude-a', aliases: ['ok'] }]);
+			expect(warnings).toHaveLength(3);
+			expect(warnings.some(message => /listed twice/.test(message))).toBe(true);
+		});
+	});
 	it('reads the primary record, whose id is the type id, beside the extra ones', () => {
-		const records = readAccounts(config({ 'accounts.claude': [{ id: 'claude', name: 'Personal' }, { id: 'claude-work', name: 'Work' }] }), 'claude');
+		const records = readAccounts(config({ 'agentAccounts.claude': [rec('claude', 'Personal'), rec('claude-work', 'Work')] }), 'claude');
 		expect(records.map(record => record.id)).toEqual(['claude', 'claude-work']);
 		expect(extraAccounts(records, 'claude').map(record => record.id)).toEqual(['claude-work']);
 	});
@@ -116,9 +195,9 @@ describe('accounts', () => {
 	it('drops malformed, foreign, slashed and repeated records with a warning each', () => {
 		const warnings: string[] = [];
 		const records = readAccounts(config({
-			'accounts.claude': [
-				{ id: 'claude-work', name: 'Work' },
-				{ id: 'claude-work', name: 'Work again' },
+			'agentAccounts.claude': [
+				rec('claude-work', 'Work'),
+				rec('claude-work', 'Work again'),
 				{ id: 'codex-home', name: 'Home' },
 				{ id: 'claude-a/b', name: 'Slash' },
 				{ id: 'claude-..\\..\\x', name: 'Back' },
@@ -126,10 +205,10 @@ describe('accounts', () => {
 				{ id: 'claude-Work2', name: 'Upper' },
 				{ id: 5, name: 'Bad' },
 				'text',
-				{ id: 'claude-team', name: 'Team' },
+				rec('claude-team', 'Team'),
 			],
 		}), 'claude', message => warnings.push(message));
-		expect(records).toEqual([{ id: 'claude-work', name: 'Work' }, { id: 'claude-team', name: 'Team' }]);
+		expect(records).toEqual([rec('claude-work', 'Work'), rec('claude-team', 'Team')]);
 		expect(warnings).toHaveLength(8);
 		expect(readAccounts(config({}), 'claude')).toEqual([]);
 	});

@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountsSupported, extraAccounts, isServing, migratePrimaryAccounts, readAccounts } from '../core/accounts';
+import { accountAdapter, accountsSupported, copyAccountsForward, extraAccounts, isServing, migratePrimaryAccounts, readAccounts } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
@@ -120,12 +120,17 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 	const host = createHeadlessHost({ root, log, owner: options.owner });
 	/** Writes started while the gateway is built; closing waits for them, so none lands in a folder being removed. */
 	const startup: Promise<void>[] = [];
-	startup.push(migratePrimaryAccounts({
+	startup.push(copyAccountsForward({
+		typeIds: adapters.map(adapter => adapter.id),
+		config: host.settings,
+		write: (key, value) => host.writeSetting(key, value),
+		warn: message => log(message, 'warn'),
+	}).then(() => migratePrimaryAccounts({
 		adapters,
 		config: host.settings,
 		state: host.state,
 		write: (key, value) => host.writeSetting(key, value),
-	}).catch(error => log(`Could not keep the signed-in agents as accounts: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
+	})).catch(error => log(`Could not keep the signed-in agents as accounts: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 	for (const base of [...adapters]) {
 		const warn = (message: string): void => withScope(log, base.id)(message, 'warn');
 		const extras = extraAccounts(readAccounts(host.settings, base.id, warn), base.id);

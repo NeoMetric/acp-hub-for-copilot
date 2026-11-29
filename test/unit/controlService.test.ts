@@ -319,24 +319,24 @@ describe('ControlService accounts', () => {
 		const made = setup({ adapters, host, platform });
 		// The config reads what the service writes, as the hosts' configs do.
 		made.options.writeConfig = async (key, value) => { made.written.push({ key, value }); made.config.values.set(key, value); };
-		if (stored.length > 0) { made.config.values.set('accounts.base', stored); }
+		if (stored.length > 0) { made.config.values.set('agentAccounts.base', stored); }
 		return { ...made, base, calls };
 	}
 
-	const PERSONAL = { id: 'base', name: 'Personal' };
+	const PERSONAL = { id: 'base', name: 'Personal', prefix: 'base', aliases: [] };
 
 	it('adds the first account under the type id once it signed in, and the next one as an extra account', async () => {
 		const { service, written, host, state } = withAccount();
 		await service.addAccount('base', 'Personal');
 		expect(host.signIn).toHaveBeenCalledWith('base');
 		expect(host.accountAdded).not.toHaveBeenCalled();
-		expect(written).toContainEqual({ key: 'accounts.base', value: [PERSONAL] });
+		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [PERSONAL] });
 		expect(service.isAdded('base')).toBe(true);
 
 		await service.addAccount('base', 'Work');
 		expect(host.accountAdded).toHaveBeenCalledWith(expect.objectContaining({ id: 'base-work', accountName: 'Work' }));
 		expect(host.signIn).toHaveBeenCalledWith('base-work');
-		expect(written).toContainEqual({ key: 'accounts.base', value: [PERSONAL, { id: 'base-work', name: 'Work' }] });
+		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [PERSONAL, { id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] }] });
 		expect(host.refreshAgent).toHaveBeenCalledWith('base-work');
 		expect(state.get('signedIn.base-work')).toBe(true);
 		expect(service.addProgress('base')).toBeUndefined();
@@ -345,7 +345,7 @@ describe('ControlService accounts', () => {
 	it('adds nothing when the sign-in is not finished, removes the extra account, and keeps why for the page', async () => {
 		const { service, written, host } = withAccount('win32', [PERSONAL], {}, { signIn: vi.fn(async () => ({ ok: false, message: 'The browser was closed.' })) });
 		await expect(service.addAccount('base', 'Work')).rejects.toThrow('The browser was closed.');
-		expect(written.filter(entry => entry.key === 'accounts.base')).toEqual([]);
+		expect(written.filter(entry => entry.key === 'agentAccounts.base')).toEqual([]);
 		expect(host.accountRemoved).toHaveBeenCalledWith('base-work');
 		expect(service.addProgress('base')).toMatchObject({ name: 'Work', step: 'failed', message: 'The browser was closed.' });
 		await service.cancelAddAccount('base');
@@ -356,7 +356,7 @@ describe('ControlService accounts', () => {
 		const read = vi.fn(async () => { throw new Error('no answer'); });
 		const { service, written } = withAccount('win32', [], { usage: { read } });
 		await expect(service.addAccount('base', 'Personal')).rejects.toThrow(/usage could not be read/);
-		expect(written.filter(entry => entry.key === 'accounts.base')).toEqual([]);
+		expect(written.filter(entry => entry.key === 'agentAccounts.base')).toEqual([]);
 		expect(service.isAdded('base')).toBe(false);
 	});
 
@@ -365,7 +365,7 @@ describe('ControlService accounts', () => {
 		const { service, written, host } = withAccount('win32', [], { usage: { read } });
 		await service.addAccount('base', 'Personal');
 		expect(host.signIn).not.toHaveBeenCalled();
-		expect(written).toContainEqual({ key: 'accounts.base', value: [PERSONAL] });
+		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [PERSONAL] });
 	});
 
 	it('stops a sign-in that waits when the add is cancelled, and stores nothing', async () => {
@@ -381,7 +381,7 @@ describe('ControlService accounts', () => {
 		finish({ ok: true });
 		await adding;
 
-		expect(written.filter(entry => entry.key === 'accounts.base')).toEqual([]);
+		expect(written.filter(entry => entry.key === 'agentAccounts.base')).toEqual([]);
 		expect(service.addProgress('base')).toBeUndefined();
 		expect(host.accountRemoved).toHaveBeenCalledWith('base-work');
 	});
@@ -407,7 +407,7 @@ describe('ControlService accounts', () => {
 		expect(host.accountRemoved).not.toHaveBeenCalled();
 		expect(host.restartAgent).toHaveBeenCalledWith('base');
 		expect(state.get('signedIn.base')).toBeUndefined();
-		expect(written).toContainEqual({ key: 'accounts.base', value: [] });
+		expect(written).toContainEqual({ key: 'agentAccounts.base', value: [] });
 		expect(service.isAdded('base')).toBe(false);
 	});
 
@@ -416,7 +416,7 @@ describe('ControlService accounts', () => {
 		try {
 			const folder = path.join(root, 'base-work');
 			fs.mkdirSync(folder);
-			const record = { id: 'base-work', name: 'Work' };
+			const record = { id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] };
 			const { service, calls, state, secrets, written, host, base, options } = withAccount('win32', [record]);
 			(options.adapters as AgentAdapter[]).push(accountAdapter(base, record));
 			(options.install as { storageDir: string }).storageDir = root;
@@ -437,7 +437,7 @@ describe('ControlService accounts', () => {
 				expect(state.get(key)).toBeUndefined();
 			}
 			expect(written).toContainEqual({ key: 'agents.base-work', value: undefined });
-			expect(written).toContainEqual({ key: 'accounts.base', value: [] });
+			expect(written).toContainEqual({ key: 'agentAccounts.base', value: [] });
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
@@ -466,7 +466,7 @@ describe('ControlService accounts', () => {
 	});
 
 	it('switches every account of a type off at once', async () => {
-		const { service, written, host, config } = withAccount('win32', [{ id: 'base-work', name: 'Work' }]);
+		const { service, written, host, config } = withAccount('win32', [{ id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] }]);
 		await service.setAccountsEnabled('base', false);
 		config.values.set('agents.base.accountsEnabled', false);
 		expect(written).toEqual([{ key: 'agents.base.accountsEnabled', value: false }]);

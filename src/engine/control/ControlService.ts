@@ -327,7 +327,8 @@ export class ControlService implements ControlSurface {
 		if (await this.installState(typeId) !== 'installed') {
 			throw new Error(`Install ${base.displayName} first.`);
 		}
-		const record: AccountRecord = { id: primary ? typeId : accountId(typeId, name), name: name.trim() };
+		const id = primary ? typeId : accountId(typeId, name);
+		const record: AccountRecord = { id, name: name.trim(), prefix: id, aliases: [] };
 		const progress: AddAccountProgress & { cancelled?: boolean } = { accountId: record.id, name: record.name, step: 'signIn' };
 		this.adding.set(typeId, progress);
 		this.changed(typeId);
