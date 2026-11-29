@@ -78,6 +78,11 @@ export interface AddAccountProgress {
 	readonly message?: string;
 }
 
+/** The state key of the text shown while the account is signed out. */
+export function signInNoticeKey(agentId: string): string {
+	return `accounts.signInNotice.${agentId}`;
+}
+
 /** Every operation the page performs, as one surface both hosts can offer. */
 export interface ControlSurface {
 	agents(): readonly AgentAdapter[];
@@ -89,6 +94,8 @@ export interface ControlSurface {
 	/** Resolves to false when the user declines to uninstall. */
 	uninstall(agentId: string): Promise<boolean>;
 	isSignedIn(agentId: string): Promise<boolean | undefined>;
+	/** Why the account has to sign in again, when something stored a reason; cleared once it signs in. */
+	signInNotice(agentId: string): string | undefined;
 	signIn(agentId: string): Promise<SignInOutcome>;
 	/** Passes the code the user pasted to the sign-in that waits for one; false when none does. */
 	submitSignInCode(agentId: string, code: string): boolean;
@@ -187,6 +194,9 @@ export class ControlService implements ControlSurface {
 			if (signedIn !== undefined && options.state.get<boolean>(`signedIn.${agentId}`) !== signedIn) {
 				void options.state.update(`signedIn.${agentId}`, signedIn);
 			}
+			if (signedIn === true && options.state.get(signInNoticeKey(agentId)) !== undefined) {
+				void options.state.update(signInNoticeKey(agentId), undefined);
+			}
 			this.changed(agentId);
 		});
 	}
@@ -238,10 +248,15 @@ export class ControlService implements ControlSurface {
 		return this.options.state.get<boolean>(`signedIn.${agentId}`);
 	}
 
+	signInNotice(agentId: string): string | undefined {
+		return this.options.state.get<string>(signInNoticeKey(agentId));
+	}
+
 	async signIn(agentId: string): Promise<SignInOutcome> {
 		const outcome = await this.options.host.signIn(agentId);
 		if (outcome.ok) {
 			await this.options.state.update(`signedIn.${agentId}`, true);
+			await this.options.state.update(signInNoticeKey(agentId), undefined);
 			void this.refreshUsage(agentId);
 		}
 		return outcome;
@@ -524,7 +539,7 @@ export class ControlService implements ControlSurface {
 			await host.restartAgent?.(id);
 		}
 		await this.options.secrets.delete(id);
-		for (const key of [`signedIn.${id}`, `server.models.${id}`, `acpHub.savedSessions.${id}`, `acpHub.forkNotice.${id}`]) {
+		for (const key of [`signedIn.${id}`, signInNoticeKey(id), `server.models.${id}`, `acpHub.savedSessions.${id}`, `acpHub.forkNotice.${id}`]) {
 			await state.update(key, undefined);
 		}
 		await new ModelNames(state).forget(id);

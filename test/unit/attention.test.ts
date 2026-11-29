@@ -56,6 +56,12 @@ describe('attentionOf', () => {
 		});
 	});
 
+	it('says why a signed-out agent has to sign in when it carries a notice', () => {
+		const item = attentionOf([agent('a', { signedIn: 'no', signInNotice: 'Sign in once more.' })]);
+		expect(item?.text).toBe('Agent a needs you: Sign in once more.');
+		expect(item?.kind).toBe('signIn');
+	});
+
 	it('adds the account name on an account entry', () => {
 		const item = attentionOf([agent('a#2', { signedIn: 'no', accountOf: 'a', accountName: 'Work' })]);
 		expect(item?.name).toBe('Agent a#2 · Work');

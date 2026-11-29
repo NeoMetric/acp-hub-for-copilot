@@ -150,6 +150,7 @@ function fakeControl(overrides: Partial<ControlSurface> = {}) {
 		install: vi.fn(async (id: string) => { installed.set(id, 'installed'); }),
 		uninstall: vi.fn(async (id: string) => { installed.set(id, 'not-installed'); return true; }),
 		isSignedIn: async () => undefined,
+		signInNotice: () => undefined,
 		signIn: async () => ({ ok: true }),
 		submitSignInCode: () => false,
 		readSettings: () => ({}),

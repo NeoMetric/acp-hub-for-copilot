@@ -40,6 +40,8 @@ export interface AgentCardState {
 	/** Whether the extension installed the agent and so can uninstall it. */
 	removable: boolean;
 	signedIn: SignedInView;
+	/** Why the account has to sign in again; shown while it is signed out. */
+	signInNotice?: string;
 	enabled: boolean;
 	visible: boolean;
 	settings: SettingView[];

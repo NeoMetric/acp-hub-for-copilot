@@ -197,6 +197,33 @@ describe('ControlService', () => {
 		await vi.waitFor(() => expect(read).toHaveBeenCalled());
 	});
 
+	it('returns the notice stored for an account and clears it after a sign-in', async () => {
+		const { service, state } = setup();
+		expect(service.signInNotice('a')).toBeUndefined();
+		await state.update('accounts.signInNotice.a', 'Sign in again.');
+		expect(service.signInNotice('a')).toBe('Sign in again.');
+
+		await service.signIn('a');
+		expect(service.signInNotice('a')).toBeUndefined();
+		expect(state.get('accounts.signInNotice.a')).toBeUndefined();
+	});
+
+	it('keeps the notice when the sign-in fails', async () => {
+		const { service, state } = setup({ host: hostCallbacks({ signIn: async () => ({ ok: false, message: 'no' }) }) });
+		await state.update('accounts.signInNotice.a', 'Sign in again.');
+		await service.signIn('a');
+		expect(service.signInNotice('a')).toBe('Sign in again.');
+	});
+
+	it('clears the notice when a usage read proves the account signed in', async () => {
+		const read = vi.fn(async () => ({ windows: [{ label: '5h', usedPercent: 1 }] }));
+		const { service, state } = setup({ adapters: [adapter('u', { usage: { read } })] });
+		await state.update('accounts.signInNotice.u', 'Sign in again.');
+
+		await service.refreshUsage('u');
+		await vi.waitFor(() => expect(service.signInNotice('u')).toBeUndefined());
+	});
+
 	it('leaves the state alone when the sign-in fails, and passes on the URL an agent asks for', async () => {
 		const { service, state } = setup({ host: hostCallbacks({ signIn: async () => ({ ok: false, message: 'no' }) }) });
 		expect(await service.signIn('a')).toEqual({ ok: false, message: 'no' });

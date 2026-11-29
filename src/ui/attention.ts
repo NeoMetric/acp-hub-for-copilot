@@ -42,7 +42,7 @@ export function attentionOf(
 	const signedOut = agents.find((a) => isActive(a) && a.signedIn === 'no');
 	if (signedOut) {
 		const name = agentName(signedOut);
-		return { kind: 'signIn', targetId: signedOut.id, name, text: `${name} needs you: sign in` };
+		return { kind: 'signIn', targetId: signedOut.id, name, text: `${name} needs you: ${signedOut.signInNotice ?? 'sign in'}` };
 	}
 	const empty = agents.find(agent => needsAccount(agent, agents));
 	if (empty) {
