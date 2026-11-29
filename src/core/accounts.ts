@@ -42,7 +42,7 @@ export function typeIdOf(adapter: AgentAdapter): string {
 }
 
 export function accountsSupported(adapter: AgentAdapter, platform: NodeJS.Platform = process.platform): boolean {
-	return !!adapter.accounts && !adapter.accountName && platform === 'win32';
+	return !!adapter.accounts && !isExtraAccount(adapter) && platform === 'win32';
 }
 
 export function accountId(typeId: string, name: string): string {
@@ -65,31 +65,59 @@ export function validateAccountName(name: string, existing: readonly Pick<Accoun
 	return undefined;
 }
 
-export function accountVendor(typeVendor: string, name: string): string {
-	return `${typeVendor} · ${name}`;
+/** Whether the adapter is one more account of another agent: only then does it have an `installId` of its own. */
+export function isExtraAccount(adapter: AgentAdapter): boolean {
+	return adapter.installId !== undefined && adapter.installId !== adapter.id;
 }
 
-/** A copy of the adapter that runs as one more account of the same agent. */
-export function accountAdapter(base: AgentAdapter, account: Pick<AccountRecord, 'id' | 'name'>): AgentAdapter {
+/** The vendor of an account: the type's own for a blank name. */
+export function accountVendor(typeVendor: string, name: string): string {
+	return name === '' ? typeVendor : `${typeVendor} · ${name}`;
+}
+
+/** The display name of an account: the type's own for a blank name. */
+export function accountDisplayName(typeDisplayName: string, name: string): string {
+	return name === '' ? typeDisplayName : `${typeDisplayName} · ${name}`;
+}
+
+/** The registry adapter each live-named wrapper was made from, so an extra account is never built from a frozen name. */
+const originals = new WeakMap<AgentAdapter, AgentAdapter>();
+
+function nameLive(base: AgentAdapter, record: () => AccountRecord | undefined): Pick<AgentAdapter, 'accountName' | 'displayName' | 'vendor'> {
+	const nameOf = (): string => record()?.name ?? '';
 	return {
-		...base,
-		id: account.id,
-		installId: typeIdOf(base),
-		accountName: account.name,
-		displayName: `${base.displayName} · ${account.name}`,
-		vendor: accountVendor(base.vendor, account.name),
+		get accountName() { return nameOf(); },
+		get displayName() { return accountDisplayName(base.displayName, nameOf()); },
+		get vendor() { return accountVendor(base.vendor, nameOf()); },
+	};
+}
+
+/** The adapter of an agent's own sign-in, named by its stored record each time it is read. */
+export function namedAdapter(base: AgentAdapter, record: () => AccountRecord | undefined): AgentAdapter {
+	const original = originals.get(base) ?? base;
+	const named = Object.defineProperties({ ...original }, Object.getOwnPropertyDescriptors(nameLive(original, record)));
+	originals.set(named, original);
+	return named;
+}
+
+/** A copy of the adapter that runs as one more account of the same agent, named by its stored record each time it is read. */
+export function accountAdapter(base: AgentAdapter, key: string, record: () => AccountRecord | undefined): AgentAdapter {
+	const original = originals.get(base) ?? base;
+	return Object.defineProperties({
+		...original,
+		id: key,
+		installId: typeIdOf(original),
 		launch(ctx: LaunchContext): LaunchSpec {
-			const spec = base.launch(ctx);
-			const support = base.accounts;
+			const spec = original.launch(ctx);
+			const support = original.accounts;
 			if (!support) {
 				return spec;
 			}
 			const unsetEnv = [...(spec.unsetEnv ?? []), ...support.inheritedCredentials.filter(name => !(name in spec.env))];
 			return { ...spec, env: { ...spec.env, ...support.environment(ctx.storageDir) }, unsetEnv };
 		},
-	};
+	}, Object.getOwnPropertyDescriptors(nameLive(original, record)));
 }
-
 /** The stored records of a type; an entry that cannot be used is dropped and reported. */
 export function readAccounts(config: ConfigReader, typeId: string, warn: (message: string) => void = () => { }): AccountRecord[] {
 	const current = config.get<unknown>(accountsKey(typeId));
@@ -209,7 +237,7 @@ export function migratePrimaryAccounts(options: {
 	}
 	const writes: Promise<void>[] = [];
 	for (const adapter of adapters) {
-		if (adapter.accountName) {
+		if (isExtraAccount(adapter)) {
 			continue;
 		}
 		const records = readAccounts(config, adapter.id);

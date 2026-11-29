@@ -40,7 +40,7 @@ describe('readAgentSettings', () => {
 				{ key: 'enabled', type: 'boolean', label: 'Enabled', description: '', default: true },
 			],
 		} as unknown as AgentAdapter;
-		const copy = accountAdapter(base, { id: 'base-work', name: 'Work' });
+		const copy = accountAdapter(base, 'base-work', () => ({ id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] }));
 		const result = readAgentSettings(copy, configOf({ 'agents.base.level': 'high', 'agents.base-work.level': 'low', 'agents.base-work.enabled': false }));
 		expect(result.values).toEqual({ level: 'high', enabled: false });
 	});

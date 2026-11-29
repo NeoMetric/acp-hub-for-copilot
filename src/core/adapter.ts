@@ -212,7 +212,7 @@ export interface AgentAdapter {
 	vendor: string;
 	/** The id whose folder holds the program; absent means `id`. */
 	installId?: string;
-	/** Set only on the copy that stands for an extra account. */
+	/** The account's current name for display, blank for the default. It does not tell whether this is an extra account; `isExtraAccount` does. */
 	accountName?: string;
 	/** Present when the agent can run as several accounts. */
 	accounts?: AccountSupport;

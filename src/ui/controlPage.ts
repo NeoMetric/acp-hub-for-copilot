@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { AgentAdapter } from '../core/adapter';
-import { PER_ACCOUNT_SETTINGS, typeIdOf } from '../core/accounts';
+import { PER_ACCOUNT_SETTINGS, isExtraAccount, typeIdOf } from '../core/accounts';
 import { canUninstall } from '../core/installers';
 import type { UsageState } from '../engine/chat/usage';
 import type { ControlSurface } from '../engine/control/ControlService';
@@ -257,7 +257,7 @@ export class ControlPage {
 				return;
 			case 'uninstall':
 				// An account copy shares the program of its type, so it has nothing of its own to remove.
-				if (!adapter.accountName && !this.installing.has(adapter.id)) {
+				if (!isExtraAccount(adapter) && !this.installing.has(adapter.id)) {
 					await this.runBusy(adapter, 'Uninstalling...', async () => { await this.control.uninstall(adapter.id); });
 				}
 				return;
@@ -304,7 +304,7 @@ export class ControlPage {
 		const agents: AgentCardState[] = [];
 		for (const adapter of this.control.agents()) {
 			// An extra account that is still being added shows as the add panel of its type, not as a row.
-			if (adapter.accountName && !this.control.isAdded(adapter.id)) {
+			if (isExtraAccount(adapter) && !this.control.isAdded(adapter.id)) {
 				continue;
 			}
 			agents.push(await this.buildCard(adapter));
@@ -516,7 +516,7 @@ export class ControlPage {
 		const usage = this.control.usage(adapter.id);
 		const settings = this.control.readSettings(adapter.id);
 
-		const isAccount = !!adapter.accountName;
+		const isAccount = isExtraAccount(adapter);
 		const typeId = typeIdOf(adapter);
 		const settingViews: SettingView[] = adapter.settings
 			.filter(spec => !isAccount || PER_ACCOUNT_SETTINGS.has(spec.key))
@@ -575,7 +575,7 @@ export class ControlPage {
 		}
 		const installed: string[] = [];
 		for (const adapter of this.control.agents()) {
-			if (!adapter.accountName && await this.control.installState(adapter.id) === 'installed') {
+			if (!isExtraAccount(adapter) && await this.control.installState(adapter.id) === 'installed') {
 				installed.push(adapter.id);
 			}
 		}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../src/core/adapter';
-import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountId, accountsSupported, copyAccountsForward, extraAccounts, isServing, migratePrimaryAccounts, readAccounts, validateAccountName } from '../../src/core/accounts';
+import { PRIMARY_ACCOUNTS_MIGRATED, accountAdapter, accountId, accountVendor, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, namedAdapter, migratePrimaryAccounts, readAccounts, validateAccountName } from '../../src/core/accounts';
 
 function adapter(id: string, extra: Partial<AgentAdapter> = {}): AgentAdapter {
 	return {
@@ -47,16 +47,48 @@ describe('accounts', () => {
 
 	it('copies an adapter as an account', () => {
 		const base = adapter('claude', { accounts: { environment: dir => ({ CFG: `${dir}/cfg` }), inheritedCredentials: ['KEY'] } });
-		const copy = accountAdapter(base, { id: 'claude-work', name: 'Work' });
-		expect(copy).toMatchObject({ id: 'claude-work', installId: 'claude', accountName: 'Work', displayName: `${base.displayName} · Work`, vendor: `${base.vendor} · Work` });
+		const record = { id: 'claude-k1', name: 'Work', prefix: 'claude-work', aliases: [] as string[] };
+		const copy = accountAdapter(base, 'claude-k1', () => record);
+		expect(copy).toMatchObject({ id: 'claude-k1', installId: 'claude', accountName: 'Work', displayName: `${base.displayName} · Work`, vendor: `${base.vendor} · Work` });
 		const spec = copy.launch(ctx);
 		expect(spec.env.CFG).toBe('S/cfg');
 		expect(spec.unsetEnv).toEqual(['KEY']);
 	});
 
+	it('reads the name live, so a rename shows at once and a blank name gives the base names', () => {
+		const base = adapter('claude');
+		const record = { id: 'claude-k1', name: 'Work', prefix: 'claude-work', aliases: [] as string[] };
+		const copy = accountAdapter(base, 'claude-k1', () => record);
+		record.name = '';
+		expect(copy).toMatchObject({ accountName: '', displayName: base.displayName, vendor: base.vendor });
+		record.name = 'Home';
+		expect(copy.displayName).toBe(`${base.displayName} · Home`);
+		expect(accountVendor('v', '')).toBe('v');
+	});
+
+	it('flags an extra account explicitly, whatever its name', () => {
+		const base = adapter('claude');
+		const primary = { id: 'claude', name: '', prefix: 'claude', aliases: [] as string[] };
+		expect(isExtraAccount(base)).toBe(false);
+		expect(isExtraAccount(namedAdapter(base, () => primary))).toBe(false);
+		expect(isExtraAccount(accountAdapter(base, 'claude-k1', () => ({ ...primary, id: 'claude-k1', name: '' })))).toBe(true);
+	});
+
+	it('names the primary account live and keeps extras built from the original base', () => {
+		const base = adapter('claude', { accounts: { environment: () => ({}), inheritedCredentials: [] } });
+		const primary = { id: 'claude', name: 'Personal', prefix: 'claude', aliases: [] as string[] };
+		const named = namedAdapter(base, () => primary);
+		expect(named.displayName).toBe(`${base.displayName} · Personal`);
+		primary.name = '';
+		expect(named.displayName).toBe(base.displayName);
+		expect(accountsSupported(named, 'win32')).toBe(true);
+		primary.name = 'Personal';
+		expect(accountAdapter(named, 'claude-k1', () => ({ id: 'claude-k1', name: 'Work', prefix: 'claude-work', aliases: [] })).displayName).toBe(`${base.displayName} · Work`);
+	});
+
 	it('keeps a credential the account set itself', () => {
 		const base = adapter('claude', { launch: () => ({ command: 'c', args: [], env: { KEY: 'saved' } }), accounts: { environment: () => ({}), inheritedCredentials: ['KEY'] } });
-		const spec = accountAdapter(base, { id: 'claude-work', name: 'Work' }).launch(ctx);
+		const spec = accountAdapter(base, 'claude-work', () => ({ id: 'claude-work', name: 'Work', prefix: 'claude-work', aliases: [] })).launch(ctx);
 		expect(spec.env.KEY).toBe('saved');
 		expect(spec.unsetEnv ?? []).not.toContain('KEY');
 	});
@@ -66,12 +98,12 @@ describe('accounts', () => {
 		expect(accountsSupported(base, 'win32')).toBe(true);
 		expect(accountsSupported(base, 'darwin')).toBe(false);
 		expect(accountsSupported(adapter('google'), 'win32')).toBe(false);
-		expect(accountsSupported(accountAdapter(base, { id: 'claude-w', name: 'W' }), 'win32')).toBe(false);
+		expect(accountsSupported(accountAdapter(base, 'claude-w', () => ({ id: 'claude-w', name: 'W', prefix: 'claude-w', aliases: [] })), 'win32')).toBe(false);
 	});
 
 	it('serves only when the account was added and it and its type are both on', () => {
 		const base = adapter('claude');
-		const copy = accountAdapter(base, { id: 'claude-work', name: 'Work' });
+		const copy = accountAdapter(base, 'claude-work', () => ({ id: 'claude-work', name: 'Work', prefix: 'claude-work', aliases: [] }));
 		const added = { 'agentAccounts.claude': [rec('claude', 'Personal'), rec('claude-work', 'Work')] };
 		expect(isServing(copy, config(added))).toBe(true);
 		expect(isServing(base, config(added))).toBe(true);
@@ -84,7 +116,7 @@ describe('accounts', () => {
 	it('does not serve an account that is still being added', () => {
 		const base = adapter('claude');
 		expect(isServing(base, config({}))).toBe(false);
-		expect(isServing(accountAdapter(base, { id: 'claude-work', name: 'Work' }), config({ 'agentAccounts.claude': [rec('claude', 'Personal')] }))).toBe(false);
+		expect(isServing(accountAdapter(base, 'claude-work', () => ({ id: 'claude-work', name: 'Work', prefix: 'claude-work', aliases: [] })), config({ 'agentAccounts.claude': [rec('claude', 'Personal')] }))).toBe(false);
 	});
 
 	it('keeps an agent that was signed in as its first account, once', async () => {

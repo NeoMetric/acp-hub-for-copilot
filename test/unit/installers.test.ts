@@ -53,7 +53,7 @@ function fakeNpmCi(options: { withEntry: boolean }) {
 describe('account copies', () => {
 	it('installs an account copy into its type folder', async () => {
 		fakeNpmCi({ withEntry: true });
-		const copy = accountAdapter(npmAdapter(), { id: 'demo-work', name: 'Work' });
+		const copy = accountAdapter(npmAdapter(), 'demo-work', () => ({ id: 'demo-work', name: 'Work', prefix: 'demo-work', aliases: [] }));
 		await installAgent(copy, env);
 		const found = await findInstalled(copy, env);
 		expect(found?.installDir.startsWith(path.join(env.storageDir, 'demo'))).toBe(true);
@@ -83,7 +83,7 @@ describe('uninstallAgent', () => {
 	it('refuses to uninstall an account copy, which shares the type folder', async () => {
 		fakeNpmCi({ withEntry: true });
 		await installAgent(npmAdapter(), env);
-		const copy = accountAdapter(npmAdapter(), { id: 'demo-work', name: 'Work' });
+		const copy = accountAdapter(npmAdapter(), 'demo-work', () => ({ id: 'demo-work', name: 'Work', prefix: 'demo-work', aliases: [] }));
 		await expect(uninstallAgent(copy, env)).rejects.toThrow('account');
 		expect(fs.existsSync(path.join(env.storageDir, 'demo'))).toBe(true);
 	});

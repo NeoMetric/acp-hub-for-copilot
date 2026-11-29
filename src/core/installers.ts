@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { typeIdOf } from './accounts';
+import { isExtraAccount, typeIdOf } from './accounts';
 import type { AgentAdapter, AgentSettings, InstallContext } from './adapter';
 import type { Log } from './logging';
 import { NpmInstaller } from './npmInstaller';
@@ -109,7 +109,7 @@ export function canUninstall(adapter: AgentAdapter): boolean {
 
 /** Deletes the agent's folder in the extension's global storage, including its state. The caller stops the agent first. */
 export async function uninstallAgent(adapter: AgentAdapter, env: InstallEnvironment): Promise<void> {
-	if (adapter.accountName) {
+	if (isExtraAccount(adapter)) {
 		// An account copy shares the type's program folder, which this would delete.
 		throw new Error(`${adapter.displayName} is an account; remove the account instead of uninstalling.`);
 	}

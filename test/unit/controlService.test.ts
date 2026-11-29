@@ -418,7 +418,7 @@ describe('ControlService accounts', () => {
 			fs.mkdirSync(folder);
 			const record = { id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] };
 			const { service, calls, state, secrets, written, host, base, options } = withAccount('win32', [record]);
-			(options.adapters as AgentAdapter[]).push(accountAdapter(base, record));
+			(options.adapters as AgentAdapter[]).push(accountAdapter(base, record.id, () => record));
 			(options.install as { storageDir: string }).storageDir = root;
 			await secrets.set('base-work', 'k');
 			for (const key of ['signedIn.base-work', 'server.models.base-work', 'acpHub.savedSessions.base-work', 'acpHub.forkNotice.base-work']) {
@@ -450,13 +450,13 @@ describe('ControlService accounts', () => {
 
 	it('refuses to uninstall an account copy', async () => {
 		const { service, base, options } = withAccount();
-		(options.adapters as AgentAdapter[]).push(accountAdapter(base, { id: 'base-work', name: 'Work' }));
+		(options.adapters as AgentAdapter[]).push(accountAdapter(base, 'base-work', () => ({ id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] })));
 		await expect(service.uninstall('base-work')).rejects.toThrow();
 	});
 
 	it('writes a shared setting under the type', async () => {
 		const { service, base, options, written } = withAccount();
-		(options.adapters as AgentAdapter[]).push(accountAdapter(base, { id: 'base-work', name: 'Work' }));
+		(options.adapters as AgentAdapter[]).push(accountAdapter(base, 'base-work', () => ({ id: 'base-work', name: 'Work', prefix: 'base-work', aliases: [] })));
 		await service.writeSetting('base-work', 'level', 'high');
 		await service.writeSetting('base-work', 'enabled', false);
 		expect(written).toEqual([
@@ -489,7 +489,7 @@ describe('ControlService accounts', () => {
 			fs.mkdirSync(path.join(root, 'agents'));
 			const bad = 'base-..\\..\\..\\victim';
 			const { service, base, options } = withAccount();
-			(options.adapters as AgentAdapter[]).push(accountAdapter(base, { id: bad, name: 'Bad' }));
+			(options.adapters as AgentAdapter[]).push(accountAdapter(base, bad, () => ({ id: bad, name: 'Bad', prefix: bad, aliases: [] })));
 			(options.install as { storageDir: string }).storageDir = path.join(root, 'agents');
 			await expect(service.removeAccount(bad)).rejects.toThrow();
 			expect(fs.existsSync(victim)).toBe(true);

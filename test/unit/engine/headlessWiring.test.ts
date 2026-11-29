@@ -125,7 +125,7 @@ describe('headless composition wiring', () => {
 	it('adds and removes an account service at runtime in the same list', async () => {
 		const composition = accountGateway({}, 'win32');
 		const list = composition.adapters;
-		const added = accountAdapter(list[0], { id: 'mock-late', name: 'Late' });
+		const added = accountAdapter(list[0], 'mock-late', () => ({ id: 'mock-late', name: 'Late', prefix: 'mock-late', aliases: [] }));
 
 		composition.addAccountAdapter(added);
 		expect(composition.adapters).toBe(list);

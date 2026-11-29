@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountsSupported, copyAccountsForward, extraAccounts, isServing, migratePrimaryAccounts, readAccounts } from '../core/accounts';
+import { accountAdapter, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, migratePrimaryAccounts, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
 import { copyProvidersForward } from '../core/providerRecords';
 import { signIn } from '../core/auth';
@@ -117,8 +117,9 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 	const extensionDir = options.extensionDir ?? process.cwd();
 	const platform = options.platform ?? process.platform;
 	// One array, changed in place, so everything holding it sees accounts come and go.
-	const adapters: AgentAdapter[] = [...(options.adapters ?? ADAPTERS)];
 	const host = createHeadlessHost({ root, log, owner: options.owner });
+	const bases = options.adapters ?? ADAPTERS;
+	const adapters: AgentAdapter[] = bases.map(base => namedAdapter(base, () => readAccounts(host.settings, typeIdOf(base)).find(record => record.id === base.id)));
 	/** Writes started while the gateway is built; closing waits for them, so none lands in a folder being removed. */
 	const startup: Promise<void>[] = [];
 	startup.push(copyAccountsForward({
@@ -137,12 +138,12 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		write: (key, value) => host.writeSetting(key, value),
 		warn: message => log(message, 'warn'),
 	}).catch(error => log(`Could not copy the provider accounts to their new setting: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
-	for (const base of [...adapters]) {
+	for (const base of bases) {
 		const warn = (message: string): void => withScope(log, base.id)(message, 'warn');
 		const extras = extraAccounts(readAccounts(host.settings, base.id, warn), base.id);
 		if (accountsSupported(base, platform)) {
-			adapters.push(...extras.map(record => accountAdapter(base, record)));
-		} else if (!base.accountName && extras.length > 0) {
+			adapters.push(...extras.map(record => accountAdapter(base, record.id, () => readAccounts(host.settings, base.id).find(stored => stored.id === record.id))));
+		} else if (!isExtraAccount(base) && extras.length > 0) {
 			warn('Extra accounts are only available on Windows; the stored accounts are ignored.');
 		}
 	}
@@ -333,7 +334,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				}
 				const terminal = adapter.auth.find(method => method.kind === 'oauth-browser' && method.terminalCommand);
 				if (terminal?.kind === 'oauth-browser' && terminal.terminalCommand) {
-					const accountEnv = adapter.accountName && adapter.accounts ? adapter.accounts.environment(launch.storageDir) : {};
+					const accountEnv = isExtraAccount(adapter) && adapter.accounts ? adapter.accounts.environment(launch.storageDir) : {};
 					// A server has no terminal to open, so it runs the login program itself: the page shows the
 					// address the program prints and hands back the code that address ends in.
 					logins.get(adapter.id)?.cancel();
@@ -365,7 +366,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 					// The program could not start or printed no address, so the page hands over the command to run by hand.
 					let command = ['node', `"${launch.entryPath}"`, ...terminal.terminalCommand].join(' ');
 					let where = 'one';
-					if (adapter.accountName && adapter.accounts) {
+					if (isExtraAccount(adapter) && adapter.accounts) {
 						// The account keeps its own sign-in in a folder the variables name, so the command sets them first.
 						command = Object.entries(accountEnv)
 							.map(([name, value]) => `$env:${name}='${value.replace(/'/g, "''")}'; `)

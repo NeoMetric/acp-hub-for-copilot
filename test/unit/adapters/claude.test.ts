@@ -38,7 +38,7 @@ describe('claudeAdapter', () => {
 	});
 
 	it('points an extra account at its own config folder', () => {
-		const account = accountAdapter(claudeAdapter, { id: 'claude-work', name: 'Work' });
+		const account = accountAdapter(claudeAdapter, 'claude-work', () => ({ id: 'claude-work', name: 'Work', prefix: 'claude-work', aliases: [] }));
 		const ctx = { ...launchContext(), storageDir: 'C:/hub/agents/claude-work' };
 		expect(account.launch(ctx).env.CLAUDE_CONFIG_DIR).toBe(path.join('C:/hub/agents/claude-work', 'claude-config'));
 	});
@@ -48,7 +48,7 @@ describe('claudeAdapter', () => {
 	});
 
 	it('drops inherited Anthropic credentials for an extra account', () => {
-		const account = accountAdapter(claudeAdapter, { id: 'claude-work', name: 'Work' });
+		const account = accountAdapter(claudeAdapter, 'claude-work', () => ({ id: 'claude-work', name: 'Work', prefix: 'claude-work', aliases: [] }));
 		expect(account.launch(launchContext()).unsetEnv).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']);
 	});
 

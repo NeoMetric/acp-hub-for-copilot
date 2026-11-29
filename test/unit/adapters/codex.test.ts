@@ -31,7 +31,7 @@ const sessionInput: SessionParamsInput = { disableBuiltInTools: false, replaceSy
 
 describe('codexAdapter', () => {
 	it('drops inherited OpenAI credentials for an extra account', () => {
-		const spec = accountAdapter(codexAdapter, { id: 'codex-work', name: 'Work' }).launch(launchContext());
+		const spec = accountAdapter(codexAdapter, 'codex-work', () => ({ id: 'codex-work', name: 'Work', prefix: 'codex-work', aliases: [] })).launch(launchContext());
 		expect(spec.unsetEnv).toEqual(['CODEX_API_KEY', 'OPENAI_API_KEY']);
 		expect(spec.env.CODEX_HOME?.startsWith(storage)).toBe(true);
 	});

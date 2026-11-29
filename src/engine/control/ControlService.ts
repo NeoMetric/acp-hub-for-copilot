@@ -5,7 +5,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { ACCOUNTS_ENABLED_KEY, PER_ACCOUNT_SETTINGS, accountAdapter, accountId, accountsKey, accountsSupported, readAccounts, typeIdOf, validateAccountName, type AccountRecord } from '../../core/accounts';
+import { ACCOUNTS_ENABLED_KEY, PER_ACCOUNT_SETTINGS, accountAdapter, accountId, accountsKey, accountsSupported, isExtraAccount, readAccounts, typeIdOf, validateAccountName, type AccountRecord } from '../../core/accounts';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../../core/adapter';
 import { ModelNames } from '../models/modelNames';
 import { getInstallState, installAgent, uninstallAgent, type InstallEnvironment, type InstallState } from '../../core/installers';
@@ -209,7 +209,7 @@ export class ControlService implements ControlSurface {
 
 	async uninstall(agentId: string): Promise<boolean> {
 		const adapter = this.adapter(agentId);
-		if (adapter.accountName) {
+		if (isExtraAccount(adapter)) {
 			throw new Error(`${adapter.displayName} is an account; remove the account instead of uninstalling.`);
 		}
 		if (this.options.host.confirmUninstall && !await this.options.host.confirmUninstall(adapter)) {
@@ -295,7 +295,7 @@ export class ControlService implements ControlSurface {
 
 	canAddAccount(typeId: string): boolean {
 		const base = this.adapter(typeId);
-		if (base.accountName) {
+		if (isExtraAccount(base)) {
 			return false;
 		}
 		return !this.accounts(typeId).some(record => record.id === typeId) || accountsSupported(base, this.platform);
@@ -308,7 +308,7 @@ export class ControlService implements ControlSurface {
 
 	async addAccount(typeId: string, name: string): Promise<void> {
 		const base = this.adapter(typeId);
-		if (base.accountName) {
+		if (isExtraAccount(base)) {
 			throw new Error(`${base.displayName} is an account; add accounts to its agent.`);
 		}
 		if (this.adding.get(typeId) && this.adding.get(typeId)!.step !== 'failed') {
@@ -333,7 +333,7 @@ export class ControlService implements ControlSurface {
 		this.adding.set(typeId, progress);
 		this.changed(typeId);
 		if (!primary) {
-			this.options.host.accountAdded?.(accountAdapter(base, record));
+			this.options.host.accountAdded?.(accountAdapter(base, record.id, () => this.accounts(typeId).find(stored => stored.id === record.id) ?? record));
 		}
 		try {
 			await this.signInAndRead(record.id, primary, progress);
