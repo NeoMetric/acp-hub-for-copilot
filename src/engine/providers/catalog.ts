@@ -76,12 +76,20 @@ export class ProviderCatalog {
 	}
 
 	private wiresOf(id: string, entries: readonly ModelEntry[]): ModelWire[] {
+		const provider = this.deps.directory.find(id);
+		const prefix = provider?.prefix ?? id;
 		return entries.map(entry => ({
-			id: `${id}/${entry.value}`,
+			id: `${prefix}/${entry.value}`,
 			object: 'model',
 			created: this.deps.created,
-			owned_by: id,
-			acp: { ...entry.info, name: this.deps.names.modelName(id, entry.value, entry.info.name), efforts: Array.isArray(entry.info.efforts) ? entry.info.efforts : [] },
+			owned_by: prefix,
+			acp: {
+				...entry.info,
+				name: this.deps.names.modelName(id, entry.value, entry.info.name),
+				efforts: Array.isArray(entry.info.efforts) ? entry.info.efforts : [],
+				account: id,
+				accountName: provider?.record.label ?? '',
+			},
 		}));
 	}
 }

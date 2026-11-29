@@ -16,6 +16,7 @@ import { McpBridge } from '../../../src/engine/mcp/bridge';
 import type { Part } from '../../../src/engine/model/chat';
 import { createHeadlessHost, type HeadlessHost } from '../../../src/hosts/http/host';
 import { createServer, MODEL_CREATED } from '../../../src/hosts/http/server';
+import type { PrefixOwner } from '../../../src/core/accountNames';
 import type { ProviderAdapter } from '../../../src/core/provider';
 import type { ProviderRecord } from '../../../src/core/providerRecords';
 import { ModelNames } from '../../../src/engine/models/modelNames';
@@ -100,6 +101,19 @@ function signalOf(token: CancellationToken): AbortSignal {
 	return controller.signal;
 }
 
+/** The prefix lookups of a composition whose accounts all publish under their own key, unless `owners` says otherwise. */
+export function prefixesOf(adapters: readonly AgentAdapter[], directory?: ProviderDirectory, owners?: () => PrefixOwner[]): Pick<HeadlessComposition, 'prefixOwners' | 'prefixOf' | 'reservedBases'> {
+	const prefixOwners = owners ?? ((): PrefixOwner[] => [
+		...adapters.map((adapter): PrefixOwner => ({ key: adapter.id, kind: 'agent', group: adapter.id, base: adapter.id, name: '', displayName: adapter.displayName, prefix: adapter.id, aliases: [] })),
+		...(directory?.list() ?? []).map((provider): PrefixOwner => ({ key: provider.id, kind: 'provider', group: provider.record.type, base: provider.adapter.idPrefix, name: provider.record.label, displayName: provider.displayName, prefix: provider.prefix, aliases: provider.aliases })),
+	]);
+	return {
+		prefixOwners,
+		prefixOf: key => prefixOwners().find(owner => owner.key === key)?.prefix ?? key,
+		reservedBases: () => new Set([...adapters.map(adapter => adapter.id), ...(directory?.adapterList() ?? []).map(adapter => adapter.idPrefix)]),
+	};
+}
+
 /** One agent the server serves, and what it launches. */
 export interface HarnessAgent {
 	readonly adapter: AgentAdapter;
@@ -180,6 +194,7 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 	const composition: HeadlessComposition = {
 		host,
 		adapters: agents.map(agent => agent.adapter),
+		...prefixesOf(agents.map(agent => agent.adapter), providers?.directory),
 		providers,
 		serviceOf: id => services.get(id),
 		reportedWindowsOf: agentId => windowsOf(agentId),

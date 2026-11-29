@@ -6,8 +6,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, migratePrimaryAccounts, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
+import { accountAdapter, accountDisplayName, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, migratePrimaryAccounts, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
+import type { PrefixOwner } from '../core/accountNames';
 import { copyProvidersForward } from '../core/providerRecords';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
@@ -66,6 +67,12 @@ export interface HeadlessComposition {
 	reportedWindowsOf?(agentId: string): ReadonlyMap<string, number>;
 	/** The usage history the page charts; a composition without one simply offers no Usage view. */
 	readonly usageHistory?: UsageHistorySurface;
+	/** Every account and provider with the prefix its models publish under, whether or not it serves right now. Read live: accounts change while the server runs. */
+	prefixOwners(): PrefixOwner[];
+	/** The prefix the models of the account with this key publish under; the key itself when no account has it. */
+	prefixOf(key: string): string;
+	/** The names an account's prefix may not take: the agent type ids and the providers' id prefixes. */
+	reservedBases(): ReadonlySet<string>;
 	/** The key-based providers and their models; a composition without one serves agents alone. */
 	readonly providers?: ProviderRuntime;
 	/** Stops every agent and releases the sessions of every chat. */
@@ -183,6 +190,28 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		log,
 		usage,
 	});
+	const prefixOwners = (): PrefixOwner[] => [
+		...bases.flatMap(base => readAccounts(host.settings, typeIdOf(base)).map((record): PrefixOwner => ({
+			key: record.id,
+			kind: 'agent',
+			group: typeIdOf(base),
+			base: typeIdOf(base),
+			name: record.name,
+			displayName: accountDisplayName(base.displayName, record.name),
+			prefix: record.prefix,
+			aliases: record.aliases,
+		}))),
+		...directory.list().map((provider): PrefixOwner => ({
+			key: provider.id,
+			kind: 'provider',
+			group: provider.record.type,
+			base: provider.adapter.idPrefix,
+			name: provider.record.label,
+			displayName: provider.displayName,
+			prefix: provider.prefix,
+			aliases: provider.aliases,
+		})),
+	];
 	const usageHistory = createUsageHistorySurface({
 		ledger,
 		agents: () => [
@@ -420,6 +449,9 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		adapters,
 		providers,
 		serviceOf: agentId => services.get(agentId),
+		prefixOwners,
+		prefixOf: key => prefixOwners().find(owner => owner.key === key)?.prefix ?? key,
+		reservedBases: () => new Set([...bases.map(base => typeIdOf(base)), ...directory.adapterList().map(adapter => adapter.idPrefix)]),
 		addAccountAdapter,
 		removeAccountAdapter,
 		control,

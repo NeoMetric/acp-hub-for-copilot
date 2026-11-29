@@ -27,6 +27,9 @@ async function start(withPage = true): Promise<string> {
 		host: { log: () => undefined } as unknown as HostPort,
 		adapters: [],
 		serviceOf: () => undefined,
+		prefixOwners: () => [],
+		prefixOf: key => key,
+		reservedBases: () => new Set<string>(),
 		close: async () => { },
 	} as HeadlessComposition;
 	const server = createServer({

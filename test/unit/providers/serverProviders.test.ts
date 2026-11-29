@@ -146,6 +146,26 @@ describe('server with key-based providers', () => {
 		expect(body.refreshed).toContain('mock');
 	});
 
+	it('publishes and routes a provider under its prefix, and answers for it by key', async () => {
+		const server = await start([{ adapter: mockAdapter() }], {
+			providers: {
+				records: [{ id: 'opencode-k1', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [], baseUrl: upstream.url }],
+				keys: { 'opencode-k1': 'sk-a' },
+				adapters: [stubAdapter('opencode-go', 'opencode')],
+			},
+		});
+		const listed = await json(`${server.url}/v1/models`);
+		const entry = listed.body.data.find((model: { id: string }) => model.id === 'opencode/glm');
+		expect(entry).toMatchObject({ owned_by: 'opencode', acp: { account: 'opencode-k1' } });
+		const post = (body: Record<string, unknown>) => json(`${server.url}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], ...body }) });
+
+		expect((await post({ model: 'opencode/glm' })).status).toBe(200);
+		expect((await post({ model: 'opencode/glm', acp: { account: 'opencode-k1' } })).status).toBe(200);
+		expect((await post({ model: 'opencode/glm', acp: { account: 'opencode-gone' } })).status).toBe(404);
+		expect((await json(`${server.url}/v1/models/opencode%2Fglm`)).body.id).toBe('opencode/glm');
+		expect(upstream.bodies).toHaveLength(2);
+	});
+
 	it('leaves agent behaviour unchanged with no providers configured', async () => {
 		const server = await start();
 		const { body } = await json(`${server.url}/v1/models`);

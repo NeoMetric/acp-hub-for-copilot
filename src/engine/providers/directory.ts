@@ -9,6 +9,10 @@ import type { SecretStore } from '../ports/state';
 export interface ConfiguredProvider {
 	readonly id: string;
 	readonly record: ProviderRecord;
+	/** What the provider's model ids start with. */
+	readonly prefix: string;
+	/** Earlier prefixes that still reach the provider. */
+	readonly aliases: readonly string[];
 	readonly adapter: ProviderAdapter;
 	readonly displayName: string;
 	readonly baseUrl: string;
@@ -50,6 +54,8 @@ export class ProviderDirectory {
 				providers.push({
 					id: record.id,
 					record,
+					prefix: record.prefix,
+					aliases: record.aliases,
 					adapter,
 					displayName: providerDisplayName(adapter.displayName, record.label),
 					baseUrl: record.baseUrl ?? adapter.defaultBaseUrl,

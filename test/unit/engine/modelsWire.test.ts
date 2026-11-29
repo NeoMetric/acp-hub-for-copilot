@@ -81,6 +81,8 @@ describe('the model list', () => {
 			defaultEffort: 'medium',
 			effortTitle: 'Thinking Effort',
 			effortDescription: MOCK_POLICY.thinkingDescription,
+			account: adapter.id,
+			accountName: '',
 		});
 		expect(entry.acp!.maxInputTokens + entry.acp!.maxOutputTokens).toBe(MOCK_WINDOW);
 	});

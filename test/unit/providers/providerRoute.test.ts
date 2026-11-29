@@ -40,6 +40,33 @@ const adapter: ProviderAdapter = {
 	requestHeaders: turn => ({ 'x-opencode-session': turn.conversationId }),
 };
 
+describe('forwardProviderChat under a prefix', () => {
+	it('records the turn under the key, not the prefix', async () => {
+		const upstream = await listen((request, response) => { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ id: 'x', object: 'chat.completion', model: 'glm', choices: [{ index: 0, message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }], usage: { prompt_tokens: 3, completion_tokens: 2 } })); request.resume(); });
+		const recordTurn = vi.fn();
+		const client = await listen(async (request, response) => {
+			const body = await readJson(request);
+			const provider: ConfiguredProvider = {
+				id: 'opencode-k1',
+				record: { id: 'opencode-k1', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] },
+				prefix: 'opencode',
+				aliases: [],
+				adapter,
+				displayName: 'OpenCode Go',
+				baseUrl: upstream.url,
+				headers: {},
+			};
+			const runtime = { directory: { callOf: async () => ({ baseUrl: upstream.url, key: 'k', headers: {}, fetch: globalThis.fetch }) }, recordTurn } as unknown as ProviderRuntime;
+			await forwardProviderChat({ runtime, provider, model: 'glm', publicModel: 'opencode/glm', body, request, response, keepAliveMs: 10_000, version: '9.9.9', log: () => undefined });
+		});
+
+		const answer = await fetch(client.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'opencode/glm', messages: [{ role: 'user', content: 'hi' }] }) });
+
+		expect(answer.status).toBe(200);
+		expect(recordTurn.mock.calls[0][0]).toBe('opencode-k1');
+	});
+});
+
 describe('forwardProviderChat', () => {
 	let seen: Seen | undefined;
 	let upstreamHandler: Handler;
@@ -76,6 +103,8 @@ describe('forwardProviderChat', () => {
 			const provider: ConfiguredProvider = {
 				id: 'opencode-work',
 				record: { id: 'opencode-work', type: 'opencode-go', label: 'work', prefix: 'opencode-work', aliases: [] },
+				prefix: 'opencode-work',
+				aliases: [],
 				adapter: { ...adapter, ...adapterOverride },
 				displayName: 'OpenCode Go · work',
 				baseUrl: baseUrlOverride ?? upstreamUrl,

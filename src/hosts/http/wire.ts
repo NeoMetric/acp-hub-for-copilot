@@ -16,7 +16,7 @@ export const SERVER_NAME = 'acp-hub';
  * The version of this contract. A server that does not name a version is older
  * than this one and cannot be talked to.
  */
-export const API_VERSION = 2;
+export const API_VERSION = 3;
 
 /** `POST /shutdown`: asks a server that was given a way to stop to close, agents and all. */
 export const SHUTDOWN_ROUTE = '/shutdown';
@@ -64,6 +64,10 @@ export interface ModelInfoWire {
 	defaultEffort?: string;
 	effortTitle?: string;
 	effortDescription?: string;
+	/** The key of the account the model belongs to; it stays the same when the account is renamed. */
+	account?: string;
+	/** The name the user gave that account; blank for the account that has none. */
+	accountName?: string;
 }
 
 /** One entry of `GET /v1/models`, as a stock OpenAI client reads it. */
@@ -104,4 +108,6 @@ export interface AcpRequestExtras {
 	/** The older single-section form of `systemPrompt`: read as one section named `guidance`. */
 	systemGuidance?: string;
 	chatContext?: string;
+	/** The key of the account the chat is for; with it the model's prefix is ignored, and a key no account has is refused. */
+	account?: string;
 }

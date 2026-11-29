@@ -22,7 +22,8 @@ import type { StreamEvent } from '../../src/engine/model/stream';
 import { settingKey } from '../../src/core/settings';
 import { createHeadlessHost, type HeadlessHost } from '../../src/hosts/http/host';
 import { createServer } from '../../src/hosts/http/server';
-import { mockAdapter } from './engine/serverHarness';
+import type { PrefixOwner } from '../../src/core/accountNames';
+import { mockAdapter, prefixesOf } from './engine/serverHarness';
 
 const MOCK_AGENT = path.resolve(__dirname, '..', 'fixtures', 'mock-acp-agent.cjs');
 const NO_LOG = (): void => undefined;
@@ -79,6 +80,8 @@ interface BootOptions {
 	readonly service?: ChatService;
 	/** Sees every line the server logs. */
 	readonly log?: (message: string, level?: string) => void;
+	/** The accounts and prefixes the server knows; each agent under its own key otherwise. */
+	readonly owners?: PrefixOwner[];
 }
 
 /** Starts the server on a free port over the mock agent, with a store root of its own. */
@@ -103,6 +106,7 @@ async function boot(options: BootOptions = {}): Promise<{ url: string; host: Hea
 	const composition: HeadlessComposition = {
 		host,
 		adapters: [agent],
+		...prefixesOf([agent], undefined, options.owners && (() => options.owners!)),
 		serviceOf: id => id === agent.id ? service : undefined,
 		close: () => service.close(),
 	};
@@ -285,6 +289,47 @@ describe('the HTTP server', () => {
 		}
 	});
 
+	describe('the account prefix', () => {
+		const claude = (): AgentAdapter => mockAdapter({ id: 'claude' });
+		const owner = (): PrefixOwner => ({ key: 'claude', kind: 'agent', group: 'claude', base: 'claude', name: 'Work', displayName: 'Claude · Work', prefix: 'claude-work', aliases: ['claude'] });
+
+		it('lists the models under the prefix and names the account', async () => {
+			const { url } = await boot({ adapter: claude(), owners: [owner()] });
+
+			const body = await (await fetch(`${url}/v1/models`)).json() as { data: Array<{ id: string; owned_by: string; acp: { account: string; accountName: string } }> };
+
+			expect(body.data.length).toBeGreaterThan(0);
+			for (const entry of body.data) {
+				expect(entry.id.startsWith('claude-work/')).toBe(true);
+				expect(entry.owned_by).toBe('claude-work');
+				expect(entry.acp).toMatchObject({ account: 'claude', accountName: 'Work' });
+			}
+		});
+
+		it('reaches the account through its old prefix, and says so once', async () => {
+			const lines: string[] = [];
+			const { url } = await boot({ adapter: claude(), owners: [owner()], log: (message, level) => { if (level === 'info') { lines.push(message); } } });
+			const listed = await (await fetch(`${url}/v1/models`)).json() as { data: Array<{ id: string }> };
+			const old = `claude/${listed.data[0].id.slice('claude-work/'.length)}`;
+
+			expect((await post(`${url}/v1/chat/completions`, chat(old))).status).toBe(200);
+			expect((await post(`${url}/v1/chat/completions`, chat(old))).status).toBe(200);
+
+			const notes = lines.filter(line => /reached the account now named .*Work.* through its old prefix/.test(line));
+			expect(notes).toHaveLength(1);
+			expect(notes[0]).toContain(`\`${old}\``);
+		});
+
+		it('refuses a gone account even when its prefix is still used', async () => {
+			const { url } = await boot({ adapter: claude(), owners: [owner()] });
+
+			const response = await post(`${url}/v1/chat/completions`, { ...chat('claude-work/opus'), acp: { account: 'claude-gone' } });
+
+			expect(response.status).toBe(404);
+			expect(((await response.json()) as any).error.code).toBe('model_not_found');
+		});
+	});
+
 	it('reads the models again on request, and names the agent that answered', async () => {
 		const url = await start({ adapter: mockAdapter() });
 
@@ -394,7 +439,7 @@ describe('the HTTP server', () => {
 		const body = await response.json() as any;
 		expect(body.agents).toEqual([expect.objectContaining({ id: adapter.id, installed: true, openSessions: 0 })]);
 		expect(body.openSessions).toBe(0);
-		expect(body.apiVersion).toBe(2);
+		expect(body.apiVersion).toBe(3);
 	});
 
 	it('logs when a request arrives and when its prompt goes to the agent, once per request', async () => {

@@ -66,6 +66,13 @@ describe('provider directory and catalog', () => {
 		expect(wires[1].acp?.effortTitle).toBeUndefined();
 	});
 
+	it('publishes under the prefix and keeps the key as the account', async () => {
+		config = { providerAccounts: [{ id: 'opencode-k1', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] }] };
+		await store.secrets.set('opencode-k1', 'sk-secret');
+		const wires = await build().catalog.modelsOf('opencode-k1');
+		expect(wires[0]).toMatchObject({ id: 'opencode/glm-5.3', owned_by: 'opencode', acp: { account: 'opencode-k1', accountName: '' } });
+	});
+
 	it('applies the names chosen on the Models page', async () => {
 		const { catalog } = build();
 		await new ModelNames(store.state).setModel(ID, 'plain', 'Renamed', [{ value: 'plain', name: 'Plain' }]);

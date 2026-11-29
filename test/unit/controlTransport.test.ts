@@ -185,6 +185,9 @@ async function start(control: ControlSurface | undefined, token?: string): Promi
 		host: { log: () => undefined } as unknown as HostPort,
 		adapters: [],
 		serviceOf: () => undefined,
+		prefixOwners: () => [],
+		prefixOf: key => key,
+		reservedBases: () => new Set<string>(),
 		close: async () => { },
 	} as HeadlessComposition;
 	const server = createServer({

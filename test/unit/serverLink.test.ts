@@ -732,7 +732,7 @@ describe('a server that runs on its own', () => {
 			readyOf(await link.ensure());
 
 			const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json() as { apiVersion: number };
-			expect(health.apiVersion).toBe(2);
+			expect(health.apiVersion).toBe(API_VERSION);
 		} finally {
 			vi.unstubAllEnvs();
 		}
@@ -740,12 +740,12 @@ describe('a server that runs on its own', () => {
 
 	it('does not replace a server that speaks a higher API version', async () => {
 		const port = await freePort();
-		startStub({ port, env: { ACP_HUB_API_VERSION: '3' } });
+		startStub({ port, env: { ACP_HUB_API_VERSION: '4' } });
 		await waitForHealth(port);
 		const spawn = vi.fn();
 		const link = makeLink({ root: storeRoot(), port, detached: true, version: '0.0.2', spawn: spawn as unknown as ServerLinkDeps['spawn'] });
 
-		expect(reasonOf(await link.ensure())).toContain('apiVersion 3');
+		expect(reasonOf(await link.ensure())).toContain('apiVersion 4');
 		expect(spawn).not.toHaveBeenCalled();
 		expect(await answers(port)).toBe(true);
 	});

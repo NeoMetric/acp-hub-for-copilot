@@ -8,6 +8,7 @@ import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
 import type { HeadlessComposition } from '../../composition/headless';
+import { resolveModel } from '../../core/accountNames';
 import type { AgentAdapter } from '../../core/adapter';
 import { modelInfosOf, modelsStateKey, type ModelEntry } from '../../core/modelInfo';
 import { AdapterNotInstalledError } from '../../engine/acp/agentClient';
@@ -208,6 +209,7 @@ export function createServer(options: HttpServerOptions): http.Server {
 		page,
 		onShutdown: options.onShutdown,
 		keepAliveMs: options.streamKeepAliveMs ?? DEFAULT_KEEP_ALIVE_MS,
+		aliasNotes: new Set(),
 	};
 	const server = http.createServer((request, response) => {
 		void handle(context, request, response);
@@ -230,6 +232,8 @@ interface ServerContext {
 	readonly onShutdown: (() => void) | undefined;
 	/** How often an open stream writes a keep-alive comment. */
 	readonly keepAliveMs: number;
+	/** The old prefixes already reported in the log, as `<account key>/<prefix>`, so each is reported once per run. */
+	readonly aliasNotes: Set<string>;
 }
 
 async function handle(context: ServerContext, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
@@ -582,22 +586,22 @@ async function refreshProviders(composition: HeadlessComposition): Promise<strin
 /** `GET /v1/models/{id}`: one model, whose id may carry a `/` of its own, as `claude/sonnet` does. */
 async function sendModel(catalog: ModelCatalog, composition: HeadlessComposition, encodedId: string, response: http.ServerResponse): Promise<void> {
 	const id = decodePath(encodedId);
-	if (id !== undefined) {
-		for (const adapter of composition.adapters) {
-			if (!await offers(adapter, composition)) {
-				continue;
-			}
-			const found = (await publishedModelsOf(adapter, catalog)).find(model => model.id === id);
+	const hit = id === undefined ? undefined : resolveModel(composition.prefixOwners(), id);
+	if (hit) {
+		// An old prefix finds the model under the account's current one.
+		const published = `${hit.owner.prefix}/${hit.model}`;
+		const adapter = hit.owner.kind === 'agent' ? composition.adapters.find(item => item.id === hit.owner.key) : undefined;
+		if (adapter && await offers(adapter, composition)) {
+			const found = (await publishedModelsOf(adapter, catalog)).find(model => model.id === published);
 			if (found) {
 				sendJson(response, 200, found);
 				return;
 			}
 		}
 		const providers = composition.providers;
-		const target = splitModelId(id);
-		const provider = target && providers?.directory.find(target.agentId);
+		const provider = hit.owner.kind === 'provider' ? providers?.directory.find(hit.owner.key) : undefined;
 		if (providers && provider && providers.directory.isEnabled(provider.id)) {
-			const found = (await providers.catalog.modelsOf(provider.id).catch(() => [])).find(model => model.id === id);
+			const found = (await providers.catalog.modelsOf(provider.id).catch(() => [])).find(model => model.id === published);
 			if (found) {
 				sendJson(response, 200, found);
 				return;
@@ -617,7 +621,11 @@ async function offers(adapter: AgentAdapter, composition: HeadlessComposition): 
 /** The models of one agent, or the one entry an agent whose models cannot be read still answers to, since a client always sends a model. */
 async function publishedModelsOf(adapter: AgentAdapter, catalog: ModelCatalog): Promise<ModelWire[]> {
 	const models = await catalog.modelsOf(adapter);
-	return models.length > 0 ? models : [{ id: `${adapter.id}/${AGENT_DEFAULT_MODEL}`, object: 'model', created: MODEL_CREATED, owned_by: adapter.id }];
+	if (models.length > 0) {
+		return models;
+	}
+	const { prefix } = catalog.accountOf(adapter.id);
+	return [{ id: `${prefix}/${AGENT_DEFAULT_MODEL}`, object: 'model', created: MODEL_CREATED, owned_by: prefix }];
 }
 
 /** A path segment as its own text, or `undefined` when it is not valid percent-encoding. */
@@ -651,6 +659,12 @@ export class ModelCatalog {
 		}
 		const entries = await this.lookup(adapter);
 		return entries.map(entry => this.wireOf(adapter.id, entry));
+	}
+
+	/** What the account's models publish under, and the name its owner gave it. */
+	accountOf(key: string): { prefix: string; name: string } {
+		const owner = this.composition.prefixOwners().find(candidate => candidate.key === key);
+		return { prefix: owner?.prefix ?? key, name: owner?.name ?? '' };
 	}
 
 	/** Asks the agent for its models now, saving what it answers. */
@@ -713,12 +727,13 @@ export class ModelCatalog {
 		const { info } = entry;
 		const reported = this.composition.reportedWindowsOf?.(agentId)?.get(entry.value);
 		const window = reported !== undefined && reported > info.maxOutputTokens ? reported : info.maxInputTokens + info.maxOutputTokens;
+		const { prefix, name } = this.accountOf(agentId);
 		return {
-			id: `${agentId}/${entry.value}`,
+			id: `${prefix}/${entry.value}`,
 			object: 'model',
 			created: MODEL_CREATED,
-			owned_by: agentId,
-			acp: { ...info, name: this.names.modelName(agentId, entry.value, info.name), efforts: Array.isArray(info.efforts) ? info.efforts : [], maxInputTokens: window - info.maxOutputTokens },
+			owned_by: prefix,
+			acp: { ...info, name: this.names.modelName(agentId, entry.value, info.name), efforts: Array.isArray(info.efforts) ? info.efforts : [], maxInputTokens: window - info.maxOutputTokens, account: agentId, accountName: name },
 		};
 	}
 }
@@ -784,9 +799,21 @@ async function complete(context: ServerContext, request: http.IncomingMessage, r
 		return;
 	}
 	const model = typeof body.model === 'string' ? body.model.trim() : '';
-	const target = splitModelId(model);
+	const split = splitModelId(model);
+	const account = typeof body.acp === 'object' && body.acp !== null && typeof (body.acp as { account?: unknown }).account === 'string' && (body.acp as { account: string }).account.length > 0
+		? (body.acp as { account: string }).account
+		: undefined;
+	// With an account the key decides, so a key that no account has is refused rather than sent to the prefix's owner.
+	const target = split && resolveModel(composition.prefixOwners(), model, account);
+	if (split && target?.viaAlias) {
+		const note = `${target.owner.key}/${split.agentId}`;
+		if (!context.aliasNotes.has(note)) {
+			context.aliasNotes.add(note);
+			composition.host.log(`\`${model}\` reached the account now named ${target.owner.displayName} through its old prefix.`, 'info');
+		}
+	}
 	// A provider's chat branches off before any agent-path check; provider and agent ids never collide.
-	const provider = target && composition.providers?.directory.find(target.agentId);
+	const provider = target?.owner.kind === 'provider' ? composition.providers?.directory.find(target.owner.key) : undefined;
 	if (target && provider && composition.providers) {
 		if (!composition.providers.directory.isEnabled(provider.id)) {
 			sendError(response, 404, `The provider of model "${model}" is disabled; enable it on the control page.`, 'invalid_request_error', 'model_not_found');
@@ -813,13 +840,14 @@ async function complete(context: ServerContext, request: http.IncomingMessage, r
 		sendError(response, 400, unsupported, 'invalid_request_error', 'unsupported_parameter');
 		return;
 	}
-	if (!target) {
+	if (!split) {
 		sendError(response, 404, `Unknown model "${model}"; a model id looks like "<agentId>/<modelId>".`, 'invalid_request_error', 'model_not_found');
 		return;
 	}
-	const service = composition.serviceOf(target.agentId);
-	if (!service) {
-		sendError(response, 404, `Unknown agent "${target.agentId}" in model "${model}".`, 'invalid_request_error', 'model_not_found');
+	const service = target?.owner.kind === 'agent' ? composition.serviceOf(target.owner.key) : undefined;
+	if (!target || !service) {
+		const unknown = account === undefined ? `agent "${split.agentId}"` : `account "${account}"`;
+		sendError(response, 404, `Unknown ${unknown} in model "${model}".`, 'invalid_request_error', 'model_not_found');
 		return;
 	}
 	// A disabled agent is refused before its install is probed, so the user is told to enable it
@@ -919,6 +947,7 @@ function acpExtrasOf(value: unknown): AcpRequestExtras {
 	const text = (field: unknown): string | undefined => typeof field === 'string' && field.length > 0 ? field : undefined;
 	const folders = Array.isArray(value.workspaceFolders) ? value.workspaceFolders.filter((folder): folder is string => typeof folder === 'string') : undefined;
 	return {
+		account: text(value.account),
 		sessionKey: text(value.sessionKey),
 		chatId: text(value.chatId),
 		label: text(value.label),

@@ -98,6 +98,28 @@ describe('headless composition wiring', () => {
 		expect(composition.serviceOf('mock-work')).toBeDefined();
 	});
 
+	it('lists the prefixes of accounts that are not serving, and of the providers', () => {
+		const composition = accountGateway({
+			agentAccounts: { mock: [
+				{ id: 'mock', name: '', prefix: 'mock', aliases: [] },
+				{ id: 'mock-work', name: 'Work', prefix: 'mock-work', aliases: ['mock-old'] },
+			] },
+			agents: { mock: { enabled: false } },
+			providerAccounts: [{ id: 'opencode-k1', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] }],
+		}, 'linux');
+
+		expect(composition.adapters.map(a => a.id)).toEqual(['mock']);
+		const owners = composition.prefixOwners();
+		expect(owners.find(owner => owner.key === 'mock')).toMatchObject({ kind: 'agent', group: 'mock', base: 'mock', prefix: 'mock', displayName: 'Mock' });
+		expect(owners.find(owner => owner.key === 'mock-work')).toMatchObject({ kind: 'agent', group: 'mock', name: 'Work', displayName: 'Mock · Work', prefix: 'mock-work', aliases: ['mock-old'] });
+		expect(owners.find(owner => owner.key === 'opencode-k1')).toMatchObject({ kind: 'provider', prefix: 'opencode' });
+		expect(composition.prefixOf('mock-work')).toBe('mock-work');
+		expect(composition.prefixOf('opencode-k1')).toBe('opencode');
+		expect(composition.prefixOf('nobody')).toBe('nobody');
+		expect(composition.reservedBases().has('mock')).toBe(true);
+		expect(composition.reservedBases().has('opencode')).toBe(true);
+	});
+
 	it('ignores stored accounts off Windows', () => {
 		const logs: string[] = [];
 		const composition = accountGateway(WORK, 'linux', (message, level) => { if (level === 'warn') { logs.push(message); } });
