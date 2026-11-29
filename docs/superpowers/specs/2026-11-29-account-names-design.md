@@ -102,6 +102,7 @@ The records move to **new config keys**. The old keys (`acpHub.accounts.<typeId>
   - Keys never come from the name, so a key never suggests a name.
 - **Prefix.** A blank name gives the bare `<typeId>` (agents) or `<idPrefix>` (providers). A non-blank name gives `<base>-<slug(name)>`, where `slug` is today's slug.
 - **One reader for each record kind**, used by both the server and the extension. It reads the new key when it is present. Otherwise it reads the old key and converts it in memory, exactly as the migration does (see [Migration](#migration)). Before and after the migration, every reader therefore sees the same records.
+- **Future-proofing** *(owner's decision)*. A stored prefix only has to match `ID_SHAPE`; it is not tied to the type id. Uniqueness is checked on write. A later custom prefix per type or per account (`anthropic/…`, `ant/…`) can then be added without another migration.
 - **Validation.** `readProviders` stops requiring `id == providerIdOf(prefix, label)`. Instead it checks that the id and the prefix both match `ID_SHAPE`, and that the prefix is the type's base or starts with `<base>-`. `readAccounts` keeps its id checks and adds the same prefix check.
 
 ### Names and the default

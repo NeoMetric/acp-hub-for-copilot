@@ -22,6 +22,7 @@
   - The slug is `name.trim().toLowerCase().replace(/[ -]+/g, '-')` and must not start or end with `-`.
   - Names compare case-insensitively after trimming.
 - **Prefixes.** A blank name gives `<base>`. A name gives `<base>-<slug>`. `<base>` is the agent type id (`claude`) or the provider type's `idPrefix` (`opencode`, `openrouter`).
+- **Future-proofing.** A stored prefix is valid when it matches `ID_SHAPE` (`/^[a-z0-9]+(-[a-z0-9]+)*$/`), whatever its base. Readers never require it to start with the type id. Uniqueness is checked when a record is written (`nameProblem`), against the prefixes and aliases actually in use. This is so that a later per-type or per-account custom prefix (`anthropic/…`, `ant/…`) needs no further migration. Build no UI for custom prefixes now.
 - **New keys.**
   - The agent account on the agent's own sign-in keeps the key `<typeId>`.
   - Every other new account gets `<base>-<6 chars [a-z0-9]>`, checked against every existing key.
@@ -60,6 +61,8 @@
   export function prefixFor(base: string, name: string): string;
   /** Shape only; '' is allowed. */
   export function nameShapeProblem(name: string): string | undefined;
+  /** Whether a stored prefix or alias is usable: ID_SHAPE only, any base. */
+  export function isValidPrefix(prefix: string): boolean;
   export function newAccountKey(base: string, taken: ReadonlySet<string>, random?: () => string): string;
   export function isLegacyDefaultName(name: string): boolean;
   export interface PrefixOwner {
@@ -84,6 +87,7 @@
   - `nameShapeProblem('')` is `undefined`. It is defined for `'x'.repeat(21)`, `'a/b'`, `'-'` and `'-work'` (the slug starts with `-`).
   - `newAccountKey('claude', new Set(['claude-aaaaaa']), seq('aaaaaa', 'bbbbbb'))` is `'claude-bbbbbb'`. The result always matches `/^claude-[a-z0-9]{6}$/`.
   - `isLegacyDefaultName(' DEFAULT ')` is true; `isLegacyDefaultName('Defaults')` is false.
+  - `isValidPrefix('anthropic')` and `isValidPrefix('ant-work')` are true. `isValidPrefix('')`, `isValidPrefix('-a')`, `isValidPrefix('A')` and `isValidPrefix('a/b')` are false.
   - **`resolvePrefix`:** a current prefix wins over another owner's alias with the same value (`viaAlias: false`). An alias alone resolves with `viaAlias: true`. Unknown gives `undefined`.
   - **`resolveModel`:**
     - `(owners, 'claude-work/opus')` resolves the owner whose prefix is `claude-work`, with model `'opus'`.
@@ -139,7 +143,11 @@
   - **Fixture E:** a malformed entry (`{id: 5}`) is dropped with a warning that matches `/is not an account/`.
   - **Reader parity (Review Focus 1):** for each fixture, `readAccounts` on the un-migrated config equals what `copyAccountsForward` wrote.
   - **Idempotent:** when `agentAccounts.claude` already exists, `copyAccountsForward` writes nothing for `claude`. `readAccounts` returns the new key's records, even when the old key differs.
-  - **Validation of the new key:** a record whose `prefix` is not `claude` or `claude-…` is dropped with a warning. An alias not of that shape is dropped from `aliases` with a warning.
+  - **Validation of the new key:**
+    - A record with `prefix:'anthropic'` is accepted (future-proofing).
+    - A record whose `prefix` fails `isValidPrefix` is dropped with a warning.
+    - An alias that fails `isValidPrefix` is dropped from `aliases` with a warning.
+    - A record whose prefix duplicates an earlier record's prefix in the same list is dropped with a warning that it is listed twice.
 - [ ] **Step 2: Run the tests and see them fail.** `npx vitest run test/unit/accounts.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
   - `readAccounts` reads `accountsKey`. If that is `undefined`, it reads `legacyAccountsKey`, applies today's validation, and maps through `legacyAccount`.
@@ -173,11 +181,14 @@
     - The migration writes `providerAccounts`, with the first entry `label:''`, `prefix:'opencode'`, headers kept; the second `prefix:'opencode-work'`; the third `label:'Main'`, `prefix:'openrouter'`.
     - `providers` is never written.
   - **Reader parity:** `readProviders` on the un-migrated config equals the written records.
-  - **Validation of the new key:** `id:'opencode-x1y2z3'` with `prefix:'opencode-work'` is accepted, because the id no longer has to match the label. A `prefix:'other'` on an `opencode-go` record is dropped with a warning.
+  - **Validation of the new key:**
+    - `id:'opencode-x1y2z3'` with `prefix:'opencode-work'` is accepted, because the id no longer has to match the label.
+    - `prefix:'ocg'` is accepted (future-proofing).
+    - A `prefix:'Bad/One'` is dropped with a warning.
   - **`storedProviders`:** given only the legacy `providers` above, it returns vendors `OpenCode Go`, `OpenCode Go · Work` and `OpenRouter · Main`. Given `providerAccounts`, it reads that key and ignores `providers`.
 - [ ] **Step 2: Run the tests and see them fail.** `npx vitest run test/unit/providers/records.test.ts test/unit/providers/vscodeProviderGroups.test.ts`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
-  - The new-key validation checks that `id` and `prefix` match `ID_SHAPE` and that the prefix is `idPrefix` or starts with `` `${idPrefix}-` ``.
+  - The new-key validation checks that `id` matches `ID_SHAPE` and that `isValidPrefix(prefix)` holds. It doesn't tie the prefix to `idPrefix`.
   - `storedProviders` reads `providerAccounts`, or falls back to `providers` through `legacyProvider`, using `idPrefix` from `registry/providers.json`.
   - Startup pushes `copyProvidersForward({ config: host.settings, write: host.writeSetting, adapterOf: … })` onto `startup`.
 - [ ] **Step 4: Run the tests and see them pass.** Same command. Expected: PASS.
