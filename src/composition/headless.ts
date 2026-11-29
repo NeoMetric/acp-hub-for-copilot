@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
 import { accountAdapter, accountsSupported, copyAccountsForward, extraAccounts, isServing, migratePrimaryAccounts, readAccounts } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
+import { copyProvidersForward } from '../core/providerRecords';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
 import { findInstalled } from '../core/installers';
@@ -131,6 +132,11 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		state: host.state,
 		write: (key, value) => host.writeSetting(key, value),
 	})).catch(error => log(`Could not keep the signed-in agents as accounts: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
+	startup.push(copyProvidersForward({
+		config: host.settings,
+		write: (key, value) => host.writeSetting(key, value),
+		warn: message => log(message, 'warn'),
+	}).catch(error => log(`Could not copy the provider accounts to their new setting: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 	for (const base of [...adapters]) {
 		const warn = (message: string): void => withScope(log, base.id)(message, 'warn');
 		const extras = extraAccounts(readAccounts(host.settings, base.id, warn), base.id);

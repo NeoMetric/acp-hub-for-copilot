@@ -1,3 +1,4 @@
+import { isValidPrefix, legacyProvider } from './accountNames';
 import { providerIdOf, type ProviderAdapter } from './provider';
 import { findProviderAdapter } from './providers';
 import type { ConfigReader } from './settings';
@@ -9,12 +10,17 @@ export interface ProviderRecord {
 	id: string;
 	type: string;
 	label: string;
+	prefix: string;
+	aliases: string[];
 	baseUrl?: string;
 	headers?: Record<string, string>;
 }
 
 /** The key the records are stored under, without the `acpHub.` prefix. */
-export const PROVIDERS_KEY = 'providers';
+export const PROVIDERS_KEY = 'providerAccounts';
+
+/** The key the records were stored under before they had prefixes. Only read, never written. */
+export const LEGACY_PROVIDERS_KEY = 'providers';
 
 const MAX_LABEL_LENGTH = 20;
 
@@ -79,34 +85,82 @@ export function validateBaseUrl(url: string): string | undefined {
 
 /** The stored records; an entry that cannot be used is dropped and reported. */
 export function readProviders(config: ConfigReader, warn: (message: string) => void = () => { }, adapterOf: (type: string) => Pick<ProviderAdapter, 'idPrefix'> | undefined = findProviderAdapter): ProviderRecord[] {
-	const stored = config.get<unknown>(PROVIDERS_KEY);
+	const current = config.get<unknown>(PROVIDERS_KEY);
+	const legacy = current === undefined;
+	const key = legacy ? LEGACY_PROVIDERS_KEY : PROVIDERS_KEY;
+	const stored = legacy ? config.get<unknown>(key) : current;
 	if (!Array.isArray(stored)) {
 		return [];
 	}
 	const records: ProviderRecord[] = [];
-	const seen = new Set<string>();
+	const ids = new Set<string>();
+	const prefixes = new Set<string>();
 	for (const entry of stored) {
 		const record = entry as Partial<ProviderRecord> | null;
 		if (typeof record !== 'object' || record === null || typeof record.id !== 'string' || typeof record.type !== 'string' || typeof record.label !== 'string') {
-			warn(`An entry of acpHub.${PROVIDERS_KEY} is not a provider and was ignored.`);
+			warn(`An entry of acpHub.${key} is not a provider and was ignored.`);
 			continue;
 		}
 		const adapter = adapterOf(record.type);
 		if (!adapter) {
 			warn(`The provider "${record.id}" has an unknown type and was ignored.`);
-		// The first account of a type holds the bare prefix whatever its name; any other is `<prefix>-<name>`.
-		} else if (!ID_SHAPE.test(record.id) || (record.id !== adapter.idPrefix && record.id !== providerIdOf(adapter.idPrefix, record.label))) {
-			warn(`The provider "${record.id}" does not have a valid id and was ignored.`);
-		} else if (seen.has(record.id)) {
-			warn(`The provider "${record.id}" is listed twice; the later entry was ignored.`);
-		} else {
-			seen.add(record.id);
-			records.push({ id: record.id, type: record.type, label: record.label, ...optionalFields(record, warn) });
+			continue;
 		}
+		// Before the move, the first account of a type held the bare prefix whatever its name; any other was `<prefix>-<name>`.
+		if (!ID_SHAPE.test(record.id) || (legacy && record.id !== adapter.idPrefix && record.id !== providerIdOf(adapter.idPrefix, record.label))) {
+			warn(`The provider "${record.id}" does not have a valid id and was ignored.`);
+			continue;
+		}
+		if (ids.has(record.id)) {
+			warn(`The provider "${record.id}" is listed twice; the later entry was ignored.`);
+			continue;
+		}
+		const identity = { id: record.id, type: record.type, label: record.label };
+		const account = legacy ? legacyProvider(identity, adapter.idPrefix) : currentProvider({ ...record, ...identity }, warn);
+		if (!account) {
+			continue;
+		}
+		if (prefixes.has(account.prefix)) {
+			warn(`The prefix "${account.prefix}" of the provider "${record.id}" is listed twice; the later entry was ignored.`);
+			continue;
+		}
+		ids.add(record.id);
+		prefixes.add(account.prefix);
+		records.push({ ...account, ...optionalFields(record, warn) });
 	}
 	return records;
 }
 
+function currentProvider(record: Partial<ProviderRecord> & { id: string; type: string; label: string }, warn: (message: string) => void): Pick<ProviderRecord, 'id' | 'type' | 'label' | 'prefix' | 'aliases'> | undefined {
+	if (typeof record.prefix !== 'string' || !isValidPrefix(record.prefix)) {
+		warn(`The provider "${record.id}" does not have a valid prefix and was ignored.`);
+		return undefined;
+	}
+	const aliases: string[] = [];
+	for (const alias of Array.isArray(record.aliases) ? record.aliases as unknown[] : []) {
+		if (typeof alias === 'string' && isValidPrefix(alias)) {
+			aliases.push(alias);
+		} else {
+			warn(`An alias of the provider "${record.id}" is not valid and was ignored.`);
+		}
+	}
+	return { id: record.id, type: record.type, label: record.label, prefix: record.prefix, aliases };
+}
+
+/**
+ * Copies the records from the old key to the new one, where the new one is not set yet.
+ * The old key is left as it is. What it writes is what {@link readProviders} returns before it.
+ */
+export async function copyProvidersForward(options: {
+	readonly config: ConfigReader;
+	write(key: string, value: ProviderRecord[]): Promise<void>;
+	warn?: (message: string) => void;
+	adapterOf?: (type: string) => Pick<ProviderAdapter, 'idPrefix'> | undefined;
+}): Promise<void> {
+	if (options.config.get<unknown>(PROVIDERS_KEY) === undefined && Array.isArray(options.config.get<unknown>(LEGACY_PROVIDERS_KEY))) {
+		await options.write(PROVIDERS_KEY, readProviders(options.config, options.warn, options.adapterOf));
+	}
+}
 function optionalFields(record: Partial<ProviderRecord>, warn: (message: string) => void): Pick<ProviderRecord, 'baseUrl' | 'headers'> {
 	const fields: Pick<ProviderRecord, 'baseUrl' | 'headers'> = {};
 	if (record.baseUrl !== undefined) {

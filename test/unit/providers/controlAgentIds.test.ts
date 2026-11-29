@@ -58,7 +58,7 @@ describe('ProviderControl leaves agent ids alone', () => {
 		expect(await store.secrets.get('claude')).toBe('agent-secret');
 		expect(store.state.get(modelsStateKey('claude'))).toBeDefined();
 		expect(config[settingKey('claude', 'enabled')]).toBe(true);
-		expect(config.providers).toBeUndefined();
+		expect(config.providerAccounts).toBeUndefined();
 	});
 
 	it('does not switch an agent off', async () => {

@@ -166,7 +166,7 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 	}
 	let providers: ProviderRuntime | undefined;
 	if (options.providers) {
-		await host.writeSetting('providers', options.providers.records);
+		await host.writeSetting('providerAccounts', options.providers.records);
 		for (const [id, key] of Object.entries(options.providers.keys ?? {})) {
 			await host.secrets.set(id, key);
 		}

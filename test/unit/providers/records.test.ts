@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigReader } from '../../../src/core/settings';
-import { providerIdOf, readProviders, validateBaseUrl, validateHeader, validateHeaders, validateProviderLabel } from '../../../src/core/providerRecords';
+import { copyProvidersForward, providerIdOf, readProviders, validateBaseUrl, validateHeader, validateHeaders, validateProviderLabel } from '../../../src/core/providerRecords';
 
 function configOf(values: Record<string, unknown>): ConfigReader {
 	return { get: <T>(name: string) => values[name] as T | undefined };
@@ -13,11 +13,11 @@ describe('provider records', () => {
 
 	it('round-trips a default account alongside existing labelled records without renaming them', () => {
 		const stored = [
-			{ id: 'opencode', type: 'opencode-go', label: '' },
-			{ id: 'opencode-work', type: 'opencode-go', label: 'Work', baseUrl: 'https://work.test/v1' },
+			{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] },
+			{ id: 'opencode-work', type: 'opencode-go', label: 'Work', prefix: 'opencode-work', aliases: [], baseUrl: 'https://work.test/v1' },
 		];
 		const warnings: string[] = [];
-		expect(readProviders(configOf({ providers: stored }), message => warnings.push(message))).toEqual(stored);
+		expect(readProviders(configOf({ providerAccounts: stored }), message => warnings.push(message))).toEqual(stored);
 		expect(warnings).toEqual([]);
 	});
 
@@ -83,5 +83,63 @@ describe('provider records', () => {
 		}));
 		expect(records[0]).toMatchObject({ baseUrl: 'https://x.test/v1', headers: { 'X-Org': 'acme' } });
 		expect(readProviders(configOf({}))).toEqual([]);
+	});
+
+	describe('the new key', () => {
+		const LEGACY = [
+			{ id: 'opencode', type: 'opencode-go', label: 'Default', headers: { a: 'b' } },
+			{ id: 'opencode-work', type: 'opencode-go', label: 'Work' },
+			{ id: 'openrouter', type: 'openrouter', label: 'Main' },
+		];
+		const MIGRATED = [
+			{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [], headers: { a: 'b' } },
+			{ id: 'opencode-work', type: 'opencode-go', label: 'Work', prefix: 'opencode-work', aliases: [] },
+			{ id: 'openrouter', type: 'openrouter', label: 'Main', prefix: 'openrouter', aliases: [] },
+		];
+
+		it('reads the old key the way the migration writes it, before it has run', () => {
+			expect(readProviders(configOf({ providers: LEGACY }))).toEqual(MIGRATED);
+		});
+
+		it('copies forward to the new key only, and never writes the old one', async () => {
+			const writes: Array<[string, unknown]> = [];
+			await copyProvidersForward({ config: configOf({ providers: LEGACY }), write: async (key, value) => { writes.push([key, value]); } });
+			expect(writes).toEqual([['providerAccounts', MIGRATED]]);
+		});
+
+		it('does not copy when the new key is set or there is nothing to copy', async () => {
+			const writes: unknown[] = [];
+			const write = async (key: string): Promise<void> => { writes.push(key); };
+			await copyProvidersForward({ config: configOf({ providers: LEGACY, providerAccounts: [] }), write });
+			await copyProvidersForward({ config: configOf({}), write });
+			expect(writes).toEqual([]);
+		});
+
+		it('reads the new key and ignores the old one', () => {
+			const records = readProviders(configOf({ providerAccounts: [MIGRATED[2]], providers: LEGACY }));
+			expect(records.map(record => record.id)).toEqual(['openrouter']);
+		});
+
+		it('does not tie the id to the label, or the prefix to the type', () => {
+			const warns: string[] = [];
+			const records = readProviders(configOf({
+				providerAccounts: [
+					{ id: 'opencode-x1y2z3', type: 'opencode-go', label: 'Work', prefix: 'opencode-work', aliases: ['opencode-old'] },
+					{ id: 'openrouter-a1b2c3', type: 'openrouter', label: 'Main', prefix: 'ocg', aliases: [] },
+				],
+			}), m => warns.push(m));
+			expect(records.map(record => [record.id, record.prefix])).toEqual([['opencode-x1y2z3', 'opencode-work'], ['openrouter-a1b2c3', 'ocg']]);
+			expect(records[0].aliases).toEqual(['opencode-old']);
+			expect(warns).toEqual([]);
+		});
+
+		it('drops a record with a bad prefix, with a warning', () => {
+			const warns: string[] = [];
+			const records = readProviders(configOf({
+				providerAccounts: [{ id: 'opencode-x1y2z3', type: 'opencode-go', label: 'Work', prefix: 'Bad/One', aliases: [] }],
+			}), m => warns.push(m));
+			expect(records).toEqual([]);
+			expect(warns).toHaveLength(1);
+		});
 	});
 });

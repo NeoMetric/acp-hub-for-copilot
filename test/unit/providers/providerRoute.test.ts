@@ -75,7 +75,7 @@ describe('forwardProviderChat', () => {
 			const body = await readJson(request);
 			const provider: ConfiguredProvider = {
 				id: 'opencode-work',
-				record: { id: 'opencode-work', type: 'opencode-go', label: 'work' },
+				record: { id: 'opencode-work', type: 'opencode-go', label: 'work', prefix: 'opencode-work', aliases: [] },
 				adapter: { ...adapter, ...adapterOverride },
 				displayName: 'OpenCode Go · work',
 				baseUrl: baseUrlOverride ?? upstreamUrl,

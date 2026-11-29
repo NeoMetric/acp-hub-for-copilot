@@ -195,7 +195,7 @@ export class ProviderControl {
 			}
 			const id = idOf();
 			const record: ProviderRecord = {
-				id, type: adapter.type, label: name,
+				id, type: adapter.type, label: name, prefix: id, aliases: [],
 				...(baseUrl !== adapter.defaultBaseUrl ? { baseUrl } : {}),
 				...(Object.keys(headers).length ? { headers: { ...headers } } : {}),
 			};

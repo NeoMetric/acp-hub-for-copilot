@@ -370,24 +370,24 @@ describe('the extension is a client of the server', () => {
 	});
 
 	it('registers a stored key provider at activation and keeps its group in the manifest', async () => {
-		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providers: [{ id: 'opencode', type: 'opencode-go', label: 'Default' }] } }));
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providerAccounts: [{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] }] } }));
 		prepareExtensionFolder();
 
 		activateOnce(1);
 		await new Promise(resolve => setTimeout(resolve, 10));
 
-		expect(mocks.registered.map(entry => entry.vendor)).toContain('OpenCode Go · Default');
+		expect(mocks.registered.map(entry => entry.vendor)).toContain('OpenCode Go');
 		expect(mocks.providers.find(entry => entry.agentId === 'opencode')?.isOffered?.()).toBeUndefined();
 		const vendors = JSON.parse(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')).contributes.languageModelChatProviders.map((entry: { vendor: string }) => entry.vendor);
-		expect(vendors).toContain('OpenCode Go · Default');
+		expect(vendors).toContain('OpenCode Go');
 	});
 
 	it('asks a window that loaded without a group to reload, even when the manifest already has it', async () => {
-		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providers: [{ id: 'opencode', type: 'opencode-go', label: 'Default' }] } }));
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providerAccounts: [{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] }] } }));
 		prepareExtensionFolder({});
 		const manifest = path.join(extensionDir, 'package.json');
 		const written = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go · Default', displayName: 'OpenCode Go · Default' });
+		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go', displayName: 'OpenCode Go' });
 		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
 		const before = fs.readFileSync(manifest, 'utf8');
 
@@ -399,11 +399,11 @@ describe('the extension is a client of the server', () => {
 	});
 
 	it('does not ask a window that loaded the group to reload', async () => {
-		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providers: [{ id: 'opencode', type: 'opencode-go', label: 'Default' }] } }));
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providerAccounts: [{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] }] } }));
 		prepareExtensionFolder({});
 		const manifest = path.join(extensionDir, 'package.json');
 		const written = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go · Default', displayName: 'OpenCode Go · Default' });
+		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go', displayName: 'OpenCode Go' });
 		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
 
 		activate(contextOf(1, written));

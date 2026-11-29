@@ -59,8 +59,8 @@ describe('server with key-based providers', () => {
 	});
 
 	const records = (): ProviderRecord[] => [
-		{ id: 'opencode-work', type: 'opencode-go', label: 'work', baseUrl: upstream.url },
-		{ id: 'openrouter-main', type: 'openrouter', label: 'main', baseUrl: upstream.url },
+		{ id: 'opencode-work', type: 'opencode-go', label: 'work', prefix: 'opencode-work', aliases: [], baseUrl: upstream.url },
+		{ id: 'openrouter-main', type: 'openrouter', label: 'main', prefix: 'openrouter-main', aliases: [], baseUrl: upstream.url },
 	];
 
 	function boot(options: { listModels?: ProviderAdapter['listModels']; listTimeoutMs?: number; keys?: Record<string, string> } = {}): Promise<RunningServer> {

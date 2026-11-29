@@ -106,7 +106,7 @@ describe('ProviderControl', () => {
 		const { control } = build();
 		const outcome = await control.add('opencode-go', 'work', KEY);
 		expect(outcome.ok).toBe(true);
-		expect(config.providers).toEqual([{ id: ID, type: 'opencode-go', label: 'work' }]);
+		expect(config.providerAccounts).toEqual([{ id: ID, type: 'opencode-go', label: 'work', prefix: ID, aliases: [] }]);
 		expect(await store.secrets.get(ID)).toBe(KEY);
 		expect(config[settingKey(ID, 'enabled')]).toBe(true);
 		expect(control.modelCount(ID)).toBeGreaterThan(0);
@@ -120,7 +120,7 @@ describe('ProviderControl', () => {
 		const outcome = await control.add('opencode-go', 'work', KEY);
 		expect(outcome.ok).toBe(false);
 		expect(outcome.message).toMatch(/rejected/i);
-		expect(config.providers).toBeUndefined();
+		expect(config.providerAccounts).toBeUndefined();
 		expect(await store.secrets.get(ID)).toBeUndefined();
 	});
 
@@ -128,7 +128,7 @@ describe('ProviderControl', () => {
 		const { control, directory } = build();
 		expect((await control.add('opencode-go', '', KEY)).ok).toBe(false);
 		expect((await control.add('opencode-go', 'Personal', KEY)).ok).toBe(true);
-		expect(config.providers).toEqual([{ id: 'opencode', type: 'opencode-go', label: 'Personal' }]);
+		expect(config.providerAccounts).toEqual([{ id: 'opencode', type: 'opencode-go', label: 'Personal', prefix: 'opencode', aliases: [] }]);
 		expect(await store.secrets.get('opencode')).toBe(KEY);
 		expect(control.modelCount('opencode')).toBe(1);
 		expect((await control.add('opencode-go', 'Work', 'sk-work')).ok).toBe(true);
@@ -168,7 +168,7 @@ describe('ProviderControl', () => {
 		expect((await control.add('opencode-go', 'work', KEY)).message).toMatch(/rejected/);
 		listModels = async () => { throw new ProviderHttpError(500, 'down'); };
 		expect((await control.add('opencode-go', 'work', KEY)).message).toMatch(/could not be reached/);
-		expect(config.providers).toBeUndefined();
+		expect(config.providerAccounts).toBeUndefined();
 		expect(await store.secrets.get(ID)).toBeUndefined();
 	});
 
@@ -178,7 +178,7 @@ describe('ProviderControl', () => {
 		const outcome = await control.add('opencode-go', 'work', KEY);
 		expect(outcome.ok).toBe(false);
 		expect(outcome.message).toMatch(/usage could not be read/);
-		expect(config.providers).toBeUndefined();
+		expect(config.providerAccounts).toBeUndefined();
 		expect(await store.secrets.get(ID)).toBeUndefined();
 		expect(control.addProgress('opencode-go')).toMatchObject({ name: 'work', step: 'failed' });
 		control.dismissAdd('opencode-go');
@@ -200,7 +200,7 @@ describe('ProviderControl', () => {
 		expect((await control.add('nope', 'work', KEY)).ok).toBe(false);
 		expect((await control.add('opencode-go', 'bad!', KEY)).ok).toBe(false);
 		expect((await control.add('opencode-go', 'work', 'sk- a b')).ok).toBe(false);
-		expect(config.providers).toBeUndefined();
+		expect(config.providerAccounts).toBeUndefined();
 	});
 
 	it('keeps the old key when a replacement is rejected', async () => {
@@ -229,7 +229,7 @@ describe('ProviderControl', () => {
 		const outcomes = await Promise.all([first, second]);
 		expect(outcomes.filter(outcome => outcome.ok)).toHaveLength(1);
 		expect(outcomes.find(outcome => !outcome.ok)?.message).toMatch(/already/);
-		expect(config.providers).toEqual([{ id: ID, type: 'opencode-go', label: 'work' }]);
+		expect(config.providerAccounts).toEqual([{ id: ID, type: 'opencode-go', label: 'work', prefix: ID, aliases: [] }]);
 		expect(await store.secrets.get(ID)).toBe(KEY);
 	});
 
@@ -252,14 +252,14 @@ describe('ProviderControl', () => {
 		const { control } = build();
 		await control.add('opencode-go', 'work', KEY);
 		await Promise.all([control.setBaseUrl(ID, 'https://other.test/v1'), control.setHeaders(ID, { 'X-Team': 'a' })]);
-		expect((config.providers as unknown[])[0]).toMatchObject({ baseUrl: 'https://other.test/v1', headers: { 'X-Team': 'a' } });
+		expect((config.providerAccounts as unknown[])[0]).toMatchObject({ baseUrl: 'https://other.test/v1', headers: { 'X-Team': 'a' } });
 	});
 
 	it('removes record, key, saved models and enabled setting', async () => {
 		const { control } = build();
 		await control.add('opencode-go', 'work', KEY);
 		await control.remove(ID);
-		expect(config.providers).toEqual([]);
+		expect(config.providerAccounts).toEqual([]);
 		expect(await store.secrets.get(ID)).toBeUndefined();
 		expect(store.state.get(modelsStateKey(ID))).toBeUndefined();
 		expect(config[settingKey(ID, 'enabled')]).toBeUndefined();
@@ -283,12 +283,12 @@ describe('ProviderControl', () => {
 		await control.add('opencode-go', 'work', KEY);
 		expect((await control.setBaseUrl(ID, 'ftp://x')).ok).toBe(false);
 		expect((await control.setHeaders(ID, { Authorization: 'x' })).ok).toBe(false);
-		expect((config.providers as unknown[])[0]).toEqual({ id: ID, type: 'opencode-go', label: 'work' });
+		expect((config.providerAccounts as unknown[])[0]).toEqual({ id: ID, type: 'opencode-go', label: 'work', prefix: ID, aliases: [] });
 		expect((await control.setBaseUrl(ID, 'https://other.test/v1')).ok).toBe(true);
 		expect((await control.setHeaders(ID, { 'X-Team': 'a' })).ok).toBe(true);
-		expect((config.providers as unknown[])[0]).toMatchObject({ baseUrl: 'https://other.test/v1', headers: { 'X-Team': 'a' } });
+		expect((config.providerAccounts as unknown[])[0]).toMatchObject({ baseUrl: 'https://other.test/v1', headers: { 'X-Team': 'a' } });
 		await control.setBaseUrl(ID, '');
-		expect((config.providers as Array<Record<string, unknown>>)[0]).not.toHaveProperty('baseUrl');
+		expect((config.providerAccounts as Array<Record<string, unknown>>)[0]).not.toHaveProperty('baseUrl');
 	});
 
 	it('toggles enabled', async () => {
