@@ -12,6 +12,9 @@
  * output of a shell or an agent) and the agent host tools VS Code marks
  * read-only itself. A tool missing from it is only run on its own, so the list
  * leaves out anything that writes, runs a command, asks the user or drives a page.
+ *
+ * Sub-agents are the one exception: they may write, but Claude Code runs its
+ * own side by side, and each works in a context of its own.
  */
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 	// The Copilot SDK of the agent host.
@@ -25,6 +28,8 @@ const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
 	'get_changed_files', 'read_project_structure', 'copilot_getNotebookSummary', 'read_notebook_cell_output',
 	'fetch_webpage', 'test_search', 'github_repo', 'github_text_search', 'get_vscode_api', 'get_terminal_output',
 	'terminal_last_command', 'terminal_selection', 'get_task_output', 'search_subagent', 'explore_subagent', 'tool_search',
+	// Sub-agents of either, as Claude Code runs its own.
+	'task', 'runSubagent', 'execution_subagent',
 ]);
 
 /** The names of the offered tools that only read, in the order they were offered. */

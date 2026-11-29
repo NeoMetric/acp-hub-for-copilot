@@ -19,6 +19,8 @@ nothing may run alongside other such tools; any other tool runs on its own.
   VS Code host keeps the list (`src/hosts/vscode/readOnlyTools.ts`): what Claude
   Code runs side by side of its own tools, and the agent host tools VS Code marks
   read-only itself.
+- Sub-agents (`task`, `runSubagent`, `execution_subagent`) are on the list too,
+  though they may write: Claude Code runs its own side by side.
 
 ## Approaches
 
@@ -33,4 +35,3 @@ nothing may run alongside other such tools; any other tool runs on its own.
   command, so `powershell` stays on its own.
 - Codex. Its only switch, `supports_parallel_tool_calls`, holds for a whole MCP
   server, so it cannot tell a read from a write. Codex stays sequential.
-- General sub-agents such as `task`, which may write, stay on their own.

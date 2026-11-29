@@ -185,10 +185,10 @@ describe('bodyOf', () => {
 	});
 
 	it('names the offered tools that only read, and leaves the rest out', () => {
-		const tools = ['view', 'powershell', 'read_file', 'edit', 'list_sessions'].map(name => ({ name, description: '', inputSchema: { type: 'object' } }));
+		const tools = ['view', 'powershell', 'read_file', 'edit', 'list_sessions', 'task'].map(name => ({ name, description: '', inputSchema: { type: 'object' } }));
 		const body = bodyOf(MODEL, 'claude', [user('hi')], optionsOf({}, tools), 'c:\\window', PROMPT) as Body;
 
-		expect(body.acp.readOnlyTools).toEqual(['view', 'read_file', 'list_sessions']);
+		expect(body.acp.readOnlyTools).toEqual(['view', 'read_file', 'list_sessions', 'task']);
 	});
 
 	it('sends no read-only tool list when no offered tool only reads', () => {
