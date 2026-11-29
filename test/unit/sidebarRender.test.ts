@@ -448,6 +448,42 @@ describe('account cards', () => {
 		expect(first).toContain('>base/&lt;model&gt;');
 	});
 
+	it('prefills Default for the first account and previews the short prefix with example models', () => {
+		const html = renderCards([{ ...base(), added: false, exampleModels: ['sonnet', 'opus'] }], new Set(), [], { addOpen: new Set(['base']) });
+		expect(html).toMatch(/data-account-name[^>]*value="Default"/);
+		expect(html).toContain('<code>base/sonnet</code>');
+		expect(html).toContain('<code>base/opus</code>');
+		expect(html).toContain('keeps the short');
+		expect(html).not.toContain('aria-invalid');
+	});
+
+	it('previews the prefixed example ids of a second account', () => {
+		const html = renderCards([{ ...base(), exampleModels: ['sonnet', 'opus'] }], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'Team A']]) });
+		expect(html).toContain('<code>base-team-a/sonnet</code>');
+		expect(html).not.toContain('keeps the short');
+	});
+
+	it('flags a name that is already used and disables Sign in', () => {
+		const html = renderCards([base(), work()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'work']]) });
+		expect(html).toMatch(/data-account-name[^>]*aria-invalid="true"/);
+		expect(html).toContain('“Work” is already used by another Base account.');
+		expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
+		const bySlug = renderCards([base(), { ...work(), accountName: 'My Work' }], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'my-work']]) });
+		expect(bySlug).toContain('“My Work” is already used by another Base account.');
+	});
+
+	it('disables Sign in for an empty name without showing an error', () => {
+		const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']) });
+		expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
+		expect(html).not.toContain('fld-error');
+	});
+
+	it('does not flag the name of a failed attempt as used', () => {
+		const html = renderCards([{ ...base(), adding: { name: 'Work 2', accountId: 'base-work-2', step: 'failed', message: 'Cancelled.' } }, work()]);
+		expect(html).toMatch(/data-account-name[^>]*value="Work 2"/);
+		expect(html).not.toContain('aria-invalid');
+	});
+
 	it('shows the two checks while an account is being added, then why it was not', () => {
 		const signingIn = renderCards([{ ...base(), adding: { name: 'Work 2', accountId: 'base-work-2', step: 'signIn', signInUrl: { url: 'https://login.test/', message: 'Sign in' } } }]);
 		expect(signingIn).toContain('Adding Work 2');
@@ -538,6 +574,50 @@ describe('the account controls of the page', () => {
 		deliver({ agents: [type, extra, card({ id: 'base-work-2', accountOf: 'base', accountName: 'Work 2', removable: false })] });
 		expect(root.innerHTML).not.toContain('value="Work 2"');
 		expect(root.innerHTML).not.toContain('data-account-name');
+	});
+
+	it('sends Default for a first account whose name was left as prefilled', () => {
+		const { sent, click, deliver } = mount();
+		deliver({ agents: [{ ...type, added: false }] });
+		click('openAddAccount', 'base');
+		click('addAccount', 'base');
+		expect(sent).toEqual([{ type: 'addAccount', agentId: 'base', name: 'Default' }]);
+	});
+
+	it('does not send a name that is already used', () => {
+		const { sent, click, listeners } = mount();
+		click('openAddAccount', 'base');
+		listeners.get('input')?.({ target: { dataset: { accountName: 'true', agent: 'base' }, value: 'WORK' } });
+		click('addAccount', 'base');
+		expect(sent).toEqual([]);
+	});
+
+	it('checks the name and updates the example ids as it is typed, without a redraw', () => {
+		const attributes = new Map<string, string>();
+		const check = { innerHTML: '' };
+		const button = { disabled: false };
+		const found = new Map<string, unknown>([['[data-name-check="agent:base"]', check], ['[data-action="addAccount"][data-agent="base"]', button]]);
+		const sent: ControlAction[] = [];
+		let deliver: (state: ControlState) => void = () => undefined;
+		const transport = {
+			send: (action: ControlAction) => { sent.push(action); },
+			onState: (listener: (state: ControlState) => void) => { deliver = listener; return () => undefined; },
+		} as ControlTransport;
+		const listeners = new Map<string, (event: unknown) => void>();
+		const root = { innerHTML: '', addEventListener: (name: string, fn: (event: unknown) => void) => { listeners.set(name, fn); }, querySelector: (selector: string) => found.get(selector) ?? null };
+		mountPage(transport, root as unknown as HTMLElement);
+		deliver({ agents: [{ ...type, exampleModels: ['sonnet'] }, extra] });
+		const input = { dataset: { accountName: 'true', agent: 'base' }, value: '', setAttribute: (name: string, value: string) => attributes.set(name, value), removeAttribute: (name: string) => attributes.delete(name) };
+
+		listeners.get('input')?.({ target: { ...input, value: 'work' } });
+		expect(attributes.get('aria-invalid')).toBe('true');
+		expect(check.innerHTML).toContain('“Work” is already used by another Agent One account.');
+		expect(button.disabled).toBe(true);
+
+		listeners.get('input')?.({ target: { ...input, value: 'Team A' } });
+		expect(attributes.has('aria-invalid')).toBe(false);
+		expect(check.innerHTML).toContain('<code>base-team-a/sonnet</code>');
+		expect(button.disabled).toBe(false);
 	});
 
 	it('cancels an add that runs, and only closes one that has not started', () => {

@@ -1318,8 +1318,56 @@ main {
 	margin-top: 20px;
 }
 
-.preview {
+/* The account name check: a message under the field, then example ids. Errors use Signal Ink. */
+.field[aria-invalid="true"],
+.field[aria-invalid="true"]:hover {
+	border-color: var(--sig-ink);
+}
+
+.field[aria-invalid="true"]:focus-visible {
+	outline-color: var(--sig-ink);
+}
+
+.fld-error {
+	display: flex;
+	align-items: flex-start;
+	gap: 6px;
 	margin-top: 4px;
+	color: var(--sig-ink);
+	font-size: 12px;
+	line-height: 16px;
+}
+
+.fld-error .i {
+	width: 14px;
+	height: 14px;
+	margin-top: 1px;
+}
+
+.name-check > .caption:first-child,
+.fld-error + .caption {
+	margin-top: 4px;
+}
+
+.ids {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+	margin-top: 4px;
+}
+
+.ids .eg {
+	color: var(--mute);
+	font-size: 12px;
+}
+
+.ids code {
+	border: 1px solid var(--line);
+	background: var(--panel);
+	padding: 0 6px;
+	line-height: 20px;
+	overflow-wrap: anywhere;
 }
 
 .empty {

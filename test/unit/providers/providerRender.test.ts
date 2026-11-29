@@ -82,6 +82,20 @@ describe('renderProviders', () => {
 		expect(failed).toMatch(/data-action="addProvider"[^>]*>Try again/);
 	});
 
+	it('prefills Default for the first account of a type and previews its example ids', () => {
+		const html = renderProviders([], [{ ...TYPES[1], exampleModels: ['vendor/model-a'] }], { adding: new Set(['type-two']) });
+		expect(html).toMatch(/data-provider-add="label"[^>]*value="Default"/);
+		expect(html).toContain('<code>two/vendor/model-a</code>');
+		expect(html).toContain('keeps the short');
+	});
+
+	it('flags a provider account name that is already used and disables Add account', () => {
+		const html = renderProviders([provider()], TYPES, { addOpen: new Set(['type-one']), addDrafts: new Map([['type-one', 'WORK']]) });
+		expect(html).toMatch(/data-provider-add="label"[^>]*aria-invalid="true"/);
+		expect(html).toContain('“work” is already used by another Type One account.');
+		expect(html).toMatch(/data-action="addProvider" data-provider-type="type-one" disabled/);
+	});
+
 	it('shows the add notice and the card error', () => {
 		const html = renderProviders([provider({ error: 'Old key kept.' })], TYPES, { notice: 'Key rejected.' });
 		expect(html).toContain('Key rejected.');
@@ -149,7 +163,6 @@ describe('the Providers section in the page', () => {
 		const { root, sent, click, input, deliver } = mount(STATE);
 		click('selectProviderType', { providerType: 'type-two' });
 		expect(root.innerHTML).toContain('data-provider-card="type-two"');
-		input({ providerAdd: 'key', providerType: 'type-two' }, 'first-key');
 		click('addProvider', { providerType: 'type-two' });
 		expect(sent.some(action => action.type === 'addProvider')).toBe(false);
 		expect(root.innerHTML).toContain('Enter an account name and a key.');
@@ -185,6 +198,23 @@ describe('the Providers section in the page', () => {
 		deliver({ ...STATE, providerNotice: 'An account with this name already exists.' });
 		expect(root.innerHTML).toContain('value="work"');
 		expect(root.innerHTML).toContain('An account with this name already exists.');
+	});
+
+	it('sends Default for the first account of a type when the name was left as prefilled', () => {
+		const { sent, click, input } = mount(STATE);
+		click('selectProviderType', { providerType: 'type-two' });
+		input({ providerAdd: 'key', providerType: 'type-two' }, 'first-key');
+		click('addProvider', { providerType: 'type-two' });
+		expect(sent).toContainEqual({ type: 'addProvider', providerType: 'type-two', label: 'Default', key: 'first-key' });
+	});
+
+	it('does not send a provider account name that is already used', () => {
+		const { sent, click, input } = mount(STATE);
+		click('openProviderAdd', { providerType: 'type-one' });
+		input({ providerAdd: 'label', providerType: 'type-one' }, 'Work');
+		input({ providerAdd: 'key', providerType: 'type-one' }, 'sk-abc');
+		click('addProvider', { providerType: 'type-one' });
+		expect(sent.some(action => action.type === 'addProvider')).toBe(false);
 	});
 
 	it('applies shared URL and headers and model refresh only to accounts of the chosen type', () => {

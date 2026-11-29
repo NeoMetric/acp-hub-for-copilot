@@ -8,7 +8,7 @@
 import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
 import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { accountIdPreview, providerIdPreview, renderAttention, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { accountDisabled, agentNameCheck, defaultAccountName, defaultProviderName, providerNameCheck, renderAttention, renderNameCheck, usedAccountNames, usedProviderNames, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -106,9 +106,47 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		}
 	}
 
+	function agentCheckOf(typeId: string, name: string): NameCheck | undefined {
+		const type = agents.find(agent => agent.id === typeId);
+		return type && agentNameCheck(type, usedAccountNames(type, agents.filter(agent => agent.accountOf === typeId)), name);
+	}
+
+	function providerCheckOf(providerType: string, name: string): NameCheck | undefined {
+		const type = providerTypes.find(item => item.type === providerType);
+		if (!type) {
+			return undefined;
+		}
+		const accounts = providers?.filter(provider => provider.type === providerType) ?? [];
+		const bareTaken = type.idPrefix !== undefined && accounts.some(account => account.id === type.idPrefix);
+		return providerNameCheck(type, bareTaken, usedProviderNames(accounts), name);
+	}
+
+	/** Checks a name as it is typed: the field, its message and ids, and the button that adds the account. No redraw, so the field keeps its focus. */
+	function showNameCheck(input: HTMLInputElement, checkId: string, check: NameCheck | undefined, button: string, busy: boolean): void {
+		if (!check) {
+			return;
+		}
+		if (input.value.trim() && check.problem) {
+			input.setAttribute?.('aria-invalid', 'true');
+		} else {
+			input.removeAttribute?.('aria-invalid');
+		}
+		const box = root.querySelector?.(`[data-name-check="${checkId}"]`);
+		if (box) {
+			box.innerHTML = renderNameCheck(check, input.value);
+		}
+		const submit = root.querySelector?.(button) as HTMLButtonElement | null | undefined;
+		if (submit) {
+			submit.disabled = busy || check.problem !== undefined;
+		}
+	}
+
 	function addAccount(agentId: string): void {
 		const type = agents.find(agent => agent.id === agentId);
-		const name = (nameDrafts.get(agentId) ?? type?.adding?.name ?? '').trim();
+		const name = (nameDrafts.get(agentId) ?? type?.adding?.name ?? (type ? defaultAccountName(type) : '')).trim();
+		if (agentCheckOf(agentId, name)?.problem) {
+			return;
+		}
 		// The draft stays until the state shows the account, so a refused name is not lost.
 		pendingAdds.set(agentId, name.toLowerCase());
 		transport.send({ type: 'addAccount', agentId, name });
@@ -162,11 +200,15 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			return;
 		}
 		const failedName = providerTypes.find(type => type.type === providerType)?.adding?.name;
-		const label = (providerLabels.get(providerType) ?? failedName ?? '').trim();
+		const used = usedProviderNames(providers?.filter(provider => provider.type === providerType) ?? []);
+		const label = (providerLabels.get(providerType) ?? failedName ?? defaultProviderName(used)).trim();
 		const key = (providerAddKeys.get(providerType) ?? '').trim();
 		if (!key || !label) {
 			localProviderNotice = 'Enter an account name and a key.';
 			draw();
+			return;
+		}
+		if (providerCheckOf(providerType, label)?.problem) {
 			return;
 		}
 		localProviderNotice = undefined;
@@ -545,12 +587,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		const providerType = target.dataset?.providerType ?? '';
 		if (target.dataset?.providerAdd === 'label') {
 			providerLabels.set(providerType, target.value);
-			const type = providerTypes.find(type => type.type === providerType);
-			const preview = root.querySelector?.(`[data-provider-preview="${providerType}"]`);
-			if (preview && type?.idPrefix) {
-				const bareTaken = providers?.some(provider => provider.id === type.idPrefix) === true;
-				preview.textContent = `${providerIdPreview(type.idPrefix, bareTaken, target.value)}/<model>`;
-			}
+			showNameCheck(target, `provider:${providerType}`, providerCheckOf(providerType, target.value),
+				`[data-action="addProvider"][data-provider-type="${providerType}"]`, pendingProviderAdds.has(providerType));
 		} else if (target.dataset?.providerAdd === 'key') {
 			providerAddKeys.set(providerType, target.value);
 		} else if (providerField === 'key') {
@@ -570,10 +608,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			const typeId = target.dataset.agent;
 			nameDrafts.set(typeId, target.value);
 			const type = agents.find(agent => agent.id === typeId);
-			const preview = root.querySelector?.(`[data-account-preview="${typeId}"]`);
-			if (preview && type) {
-				preview.textContent = `${accountIdPreview(type.id, type.added, target.value)}/<model>`;
-			}
+			showNameCheck(target, `agent:${typeId}`, agentCheckOf(typeId, target.value),
+				`[data-action="addAccount"][data-agent="${typeId}"]`, type !== undefined && accountDisabled(type) !== '');
 		}
 		if (target.dataset?.serverPort !== undefined) {
 			draftPort = target.value;
