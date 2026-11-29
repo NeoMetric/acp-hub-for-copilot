@@ -62,7 +62,7 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 		claudeCodeOptions.model = input.model;
 	}
 	if (input.ephemeral) {
-		// Otherwise every session, even a `/usage` read, leaves a transcript under ~/.claude/projects.
+		// Otherwise every session, even a `/usage` read, leaves a transcript under `projects/` in the account's config folder (its CLAUDE_CONFIG_DIR).
 		claudeCodeOptions.persistSession = false;
 	} else if (booleanSetting(input.settings ?? {}, 'showThinking', true)) {
 		// Recent models leave the thinking text out of the stream unless asked, so the chat would show none.

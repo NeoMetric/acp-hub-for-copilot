@@ -86,12 +86,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
 	// The composition reads the accounts when it is built, so the store is brought up to date first.
 	const migrated = await migrateStore({ root, log: stderrLog });
 	if (migrated.failed) {
-		stderrLog(`The store was not fully migrated; starting with what was done: ${migrated.failed.id}`, 'warn');
+		stderrLog(`The store was not fully migrated; starting with what was done. ${migrated.failed.id} failed (${failureMessage(migrated.failed.error)}); it will be retried on the next start.`, 'warn');
 	}
 	// Server migrations may move files an agent reads, so they run before any agent can start.
 	const serverMigrated = await migrateServerFiles({ root, log: stderrLog });
 	if (serverMigrated.failed) {
-		stderrLog(`The server files were not fully migrated; starting with what was done: ${serverMigrated.failed.id}`, 'warn');
+		stderrLog(`The server files were not fully migrated; starting with what was done. ${serverMigrated.failed.id} failed (${failureMessage(serverMigrated.failed.error)}); it will be retried on the next start.`, 'warn');
 	}
 	const config = loadConfig(root, stderrLog);
 	const port = portOf(env.ACP_HUB_PORT, serverPortOf(config));
@@ -169,6 +169,10 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
 	}
 
 	return server;
+}
+
+function failureMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 startServer().catch(error => {

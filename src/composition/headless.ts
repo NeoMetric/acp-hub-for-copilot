@@ -4,7 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
+import { SERVER_MIGRATIONS } from '../../migrations/server';
+import type { ServerMigrationContext } from '../../migrations/server/context';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
 import { accountAdapter, accountDisplayName, accountEnvironment, accountsSupported, extraAccounts, isExtraAccount, isServing, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
@@ -12,6 +15,8 @@ import type { PrefixOwner } from '../core/accountNames';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
 import { findInstalled } from '../core/installers';
+import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
+import { killStrayAgents } from '../core/processes';
 import { readAgentSettings } from '../core/settings';
 import { ChatService } from '../engine/chat/ChatService';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
@@ -33,11 +38,6 @@ import type { HostPort, Log } from '../engine/ports/host';
 import { accountFolder, accountsRoot, agentsRoot } from '../engine/store/paths';
 import { defaultWorkspaceOf } from '../hosts/http/config';
 import { createHeadlessHost, openStoreFiles, stderrLog, type HeadlessHost } from '../hosts/http/host';
-import * as os from 'node:os';
-import { SERVER_MIGRATIONS } from '../../migrations/server';
-import type { ServerMigrationContext } from '../../migrations/server/context';
-import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
-import { killStrayAgents } from '../core/processes';
 
 /**
  * Runs the server migrations over the files under the store root. The server

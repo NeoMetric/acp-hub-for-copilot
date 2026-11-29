@@ -37,7 +37,8 @@ const migration: Migration<VscodeMigrationContext> = {
 				context.log(`Could not remove the old acp-hub entry from ${file}: ${error instanceof Error ? error.message : String(error)}; the file was left as it is.`, 'warn');
 			}
 			return;
-		}		const providers = arrayOf(config.providers);
+		}
+		const providers = arrayOf(config.providers);
 		const models = arrayOf(config.models);
 		const keptProviders = providers.filter(entry => String((entry as JsonObject)?.name) !== LEGACY_PROVIDER);
 		const keptModels = models.filter(entry => String((entry as JsonObject)?.provider) !== LEGACY_PROVIDER);

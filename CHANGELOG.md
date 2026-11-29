@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Every account has its own folder.** Each account runs from `accounts/<key>/` in the store, with its own sign-in (`claude-config` for Claude, `codex-home` for Codex), workspace, logs and chats. The hub no longer uses `~/.claude`, so it cannot sign you out of, or be signed out by, other Claude apps.
+- **Every account has its own folder.** Each account runs from `accounts/<key>/` in the store, with its own sign-in (`claude-config` for Claude, `codex-home` for Codex), workspace, logs and chats. The hub no longer uses `~/.claude` (the update reads it once, read-only, to copy your saved chats), so it cannot sign you out of, or be signed out by, other Claude apps.
 - **Sign in to Claude once after updating.** The default Claude account is signed out one time and the control page says why. Your chats are kept: saved Claude sessions are copied into the account's folder. Codex and Google keep their sign-ins; they move with the account.
 - **Upgrade code lives in `migrations/`.** One-time upgrades are small dated migrations, run once and recorded in state, with the rules in `migrations/README.md`.
 - API version 4. The extension requires a server that reports 4, so update both together.

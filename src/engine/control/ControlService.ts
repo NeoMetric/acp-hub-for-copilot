@@ -517,8 +517,9 @@ export class ControlService implements ControlSurface {
 	}
 
 	/**
-	 * Drops what the hub keeps for an account. An extra account's folder holds its sign-in and
-	 * goes too; the primary account's sign-in is the agent's own, which is never deleted.
+	 * Drops what the hub keeps for an account. Every account's folder holds its sign-in and
+	 * chats and is removed, the default account's included; an extra account's config entries
+	 * are cleared as well.
 	 */
 	private async forgetAccount(id: string, extra: boolean): Promise<void> {
 		const { host, state } = this.options;

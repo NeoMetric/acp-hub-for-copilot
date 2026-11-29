@@ -87,11 +87,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		log,
 	});
 	if (vscodeMigrated.failed) {
-		log(`The extension's storage was not fully migrated; continuing with what was done: ${vscodeMigrated.failed.id}`, 'warn');
+		log(`The extension's storage was not fully migrated; continuing with what was done. ${vscodeMigrated.failed.id} failed (${messageOf(vscodeMigrated.failed.error)}); it will be retried on the next start.`, 'warn');
 	}
 	const migrated = await runStoreMigrations({ root: shared.root, config, state: shared.store.state, log });
 	if (migrated.failed) {
-		log(`The store was not fully migrated; continuing with what was done: ${migrated.failed.id}`, 'warn');
+		log(`The store was not fully migrated; continuing with what was done. ${migrated.failed.id} failed (${messageOf(migrated.failed.error)}); it will be retried on the next start.`, 'warn');
 	}
 	// The uninstall hook deletes the agents with the extension.
 	recordStoragePath(extensionDir, agentsDir);
