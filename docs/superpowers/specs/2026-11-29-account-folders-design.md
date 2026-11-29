@@ -209,10 +209,12 @@ extra record), unless it has already been moved:
    `false` and store the sign-in notice for the account (see below). If the
    default Claude account was not signed in, nothing is written.
 
-The migration is idempotent: an account whose entries are all already in
-`accounts/` is skipped, and a re-run after a partial run finishes the job. If
-it fails, the runner records nothing and tries again on the next start; the
-server still starts.
+The migration is idempotent. Each account is one unit (steps 1-5) and the
+migration marks it done in the store (`accounts.folderMoved.<key>`); a marked
+account is skipped entirely on a re-run, so a sign-in made after the move is
+never signed out or replaced. A failing account is logged and the others
+continue; the migration then fails, the runner records nothing and tries again
+on the next start (marked accounts are skipped); the server still starts.
 
 ### The sign-in notice
 

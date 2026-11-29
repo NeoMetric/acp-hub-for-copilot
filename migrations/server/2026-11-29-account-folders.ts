@@ -28,22 +28,47 @@ export const accountFolders: Migration<ServerMigrationContext> = {
 	id: '2026-11-29-account-folders',
 	description: 'Moves every account into its own folder under accounts/, and keeps the saved Claude chats resumable.',
 	up: async context => {
+		const failed: string[] = [];
+		const run = async (key: string, unit: () => Promise<void> | void): Promise<void> => {
+			if (context.state.get<boolean>(markerKey(key)) === true) {
+				return;
+			}
+			try {
+				await unit();
+				await context.state.update(markerKey(key), true);
+			} catch (error) {
+				failed.push(key);
+				context.log(`Moving account ${key} failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
+			}
+		};
 		for (const type of context.agentTypes) {
 			const extras = (context.config.get<readonly AccountRecord[]>(`agentAccounts.${type}`) ?? []).filter(record => record.id !== type);
-			moveDefault(context, type);
-			if (type === CLAUDE_TYPE) {
-				copyDefaultTranscripts(context);
-				await signOutDefault(context);
-			}
-			for (const { id } of extras) {
-				moveExtra(context, id);
+			await run(type, async () => {
+				moveDefault(context, type);
 				if (type === CLAUDE_TYPE) {
-					renameExtraProject(context, id);
+					copyDefaultTranscripts(context);
+					await signOutDefault(context);
 				}
+			});
+			for (const { id } of extras) {
+				await run(id, () => {
+					moveExtra(context, id);
+					if (type === CLAUDE_TYPE) {
+						renameExtraProject(context, id);
+					}
+				});
 			}
+		}
+		if (failed.length > 0) {
+			throw new Error(`Accounts not moved: ${failed.join(', ')}`);
 		}
 	},
 };
+
+/** Progress marker of this migration only: an account that has it is never touched again. */
+function markerKey(key: string): string {
+	return `accounts.folderMoved.${key}`;
+}
 
 function oldFolder(context: ServerMigrationContext, key: string): string {
 	return path.join(context.root, 'agents', key);
@@ -179,10 +204,19 @@ function findChild(parent: string, name: string, ignoreCase: boolean): string | 
 	return match === undefined ? undefined : path.join(parent, match);
 }
 
-/** Copies a file or folder unless the target is already there, so a re-run adds nothing. */
+/** Copies a file or folder unless the target is there; it lands under its name only once complete. */
 function copyMissing(from: string, to: string): void {
-	if (exists(from) && !exists(to)) {
-		fs.cpSync(from, to, { recursive: true, errorOnExist: true });
+	if (!exists(from) || exists(to)) {
+		return;
+	}
+	const partial = `${to}.partial`;
+	fs.rmSync(partial, { recursive: true, force: true });
+	try {
+		fs.cpSync(from, partial, { recursive: true });
+		fs.renameSync(partial, to);
+	} catch (error) {
+		fs.rmSync(partial, { recursive: true, force: true });
+		throw error;
 	}
 }
 

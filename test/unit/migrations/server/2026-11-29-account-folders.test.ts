@@ -236,7 +236,58 @@ describe('account folders migration', () => {
 			await accountFolders.up(context());
 
 			expect(fs.readFileSync(path.join(root, 'accounts', 'codex', 'codex-home', 'auth.json'), 'utf8')).toBe('token');
+			expect(fs.existsSync(path.join(root, 'agents', 'codex', 'codex-home'))).toBe(false);
 		});
+	});
+
+	it('does not sign out or replace a sign-in when re-run after the user signed in again', async () => {
+		write(path.join(root, 'agents', 'claude', 'workspace', 'f.txt'));
+		values.set('signedIn.claude', true);
+		await accountFolders.up(context());
+		values.set('signedIn.claude', true);
+		values.delete('accounts.signInNotice.claude');
+		write(path.join(root, 'accounts', 'claude', 'claude-config', 'fresh.json'), 'fresh');
+		write(path.join(root, 'agents', 'claude', 'claude-config', 'leftover.json'), 'old');
+
+		await accountFolders.up(context());
+
+		expect(values.get('signedIn.claude')).toBe(true);
+		expect(values.has('accounts.signInNotice.claude')).toBe(false);
+		expect(snapshot(path.join(root, 'accounts', 'claude', 'claude-config'))).toEqual({ 'fresh.json': 'fresh' });
+	});
+
+	it('moves the other accounts when one fails, then finishes on the next run', async () => {
+		config.set('agentAccounts.claude', [{ id: 'claude-k1', name: 'K1', prefix: 'a', aliases: [] }, { id: 'claude-k2', name: 'K2', prefix: 'b', aliases: [] }]);
+		write(path.join(root, 'agents', 'claude-k1', 'workspace', 'w.txt'), 'one');
+		write(path.join(root, 'agents', 'claude-k2', 'workspace', 'w.txt'), 'two');
+		write(path.join(root, 'agents', 'claude-k2', 'agents', 'p.json'), '{}');
+		write(path.join(root, 'accounts', 'claude-k1'), 'in the way');
+
+		await expect(accountFolders.up(context())).rejects.toThrow('claude-k1');
+
+		expect(fs.readFileSync(path.join(root, 'accounts', 'claude-k2', 'workspace', 'w.txt'), 'utf8')).toBe('two');
+		expect(values.get('accounts.folderMoved.claude-k2')).toBe(true);
+		expect(values.has('accounts.folderMoved.claude-k1')).toBe(false);
+		expect(stopped).toContain(path.join(root, 'agents', 'claude-k2', 'agents'));
+
+		fs.rmSync(path.join(root, 'accounts', 'claude-k1'));
+		await accountFolders.up(context());
+
+		expect(fs.readFileSync(path.join(root, 'accounts', 'claude-k1', 'workspace', 'w.txt'), 'utf8')).toBe('one');
+		expect(values.get('accounts.folderMoved.claude-k1')).toBe(true);
+	});
+
+	it('replaces a half-copied transcript', async () => {
+		const oldWork = path.join(root, 'agents', 'claude', 'workspace');
+		write(path.join(oldWork, 'keep.txt'));
+		write(path.join(home, '.claude', 'projects', encode(oldWork), 's1.jsonl'), 'complete');
+		values.set('acpHub.savedSessions.claude', [{ sessionId: 's1' }]);
+		const target = path.join(root, 'accounts', 'claude', 'claude-config', 'projects', encode(path.join(root, 'accounts', 'claude', 'workspace')));
+		write(path.join(target, 's1.jsonl.partial'), 'comp');
+
+		await accountFolders.up(context());
+
+		expect(snapshot(target)).toEqual({ 's1.jsonl': 'complete' });
 	});
 
 	it('changes nothing when run a second time', async () => {
