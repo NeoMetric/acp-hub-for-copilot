@@ -111,6 +111,7 @@ The records move to **new config keys**. The old keys (`acpHub.accounts.<typeId>
 - A non-blank name must be unique within its type (ignoring case, as today).
 - The resulting prefix must not equal another account's current prefix, or another agent type's id or provider type's base. It may equal a key, because keys are routed only through the `account` field (see [Routing](#routing)). It may also equal an alias, but only through the explicit claim described below.
 - **Removing or renaming the default** leaves the type without one. Nothing else changes.
+- **A named account becomes the default only when the user clears its name.** For example, an account named `Personal` or `Test` has its name cleared. If the type has no nameless account, it becomes the default (`claude/`, group `Claude`, shown as `Default` on the dashboard). If one already exists, clearing is refused.
 
 ### Aliases
 
