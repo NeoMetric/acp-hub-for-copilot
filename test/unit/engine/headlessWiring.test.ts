@@ -37,7 +37,7 @@ const cleanups: Array<() => Promise<void>> = [];
 /** The gateway as the server builds it, over the mock agent, whose account was added, and a store of its own. */
 function gateway(mode = 'normal', usage?: AgentAdapter['usage']): HeadlessGateways {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-wiring-'));
-	fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { accounts: { mock: [{ id: 'mock', name: 'Default' }] } } }));
+	fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { agentAccounts: { mock: [{ id: 'mock', name: '', prefix: 'mock', aliases: [] }] } } }));
 	const composition = createHeadlessComposition({
 		root,
 		log: () => undefined,
@@ -77,7 +77,7 @@ function accountGateway(acpHub: Record<string, unknown>, platform: NodeJS.Platfo
 	return composition;
 }
 
-const WORK = { accounts: { mock: [{ id: 'mock-work', name: 'Work' }] } };
+const WORK = { agentAccounts: { mock: [{ id: 'mock-work', name: 'Work', prefix: 'mock-work', aliases: [] }] } };
 
 function request(chatId: string, text = 'hi'): ChatRequest {
 	return { chatId, cwd: process.cwd(), messages: [{ role: 'user', parts: [{ type: 'text', text }] }], tools: [], model: 'mock-model' };
@@ -131,7 +131,7 @@ describe('headless composition wiring', () => {
 	it('skips account records it cannot use', () => {
 		const warnings: string[] = [];
 		const composition = accountGateway({
-			accounts: { mock: [{ id: 'mock/x', name: 'X' }, { id: 'mock-y' }, { id: 'mock-work', name: 'Work' }, { id: 'mock-work', name: 'Again' }] },
+			agentAccounts: { mock: [{ id: 'mock/x', name: 'X', prefix: 'mock-x', aliases: [] }, { id: 'mock-y' }, { id: 'mock-work', name: 'Work', prefix: 'mock-work', aliases: [] }, { id: 'mock-work', name: 'Again', prefix: 'mock-again', aliases: [] }] },
 		}, 'win32', (message, level) => { if (level === 'warn') { warnings.push(message); } });
 
 		expect(composition.adapters.map(a => a.id)).toEqual(['mock', 'mock-work']);

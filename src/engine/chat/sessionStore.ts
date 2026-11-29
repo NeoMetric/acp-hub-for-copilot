@@ -15,7 +15,7 @@ const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CHECKPOINTS_PER_SESSION = 50;
 /** Across all sessions; the oldest sessions give up their oldest checkpoints first. */
 const MAX_CHECKPOINTS = 400;
-/** The layout of {@link SavedSession} that is written now; an entry without a version is the first one, with no checkpoints. */
+/** The layout of {@link SavedSession} that is written now. */
 export const SAVED_SESSION_VERSION = 2;
 
 /**
@@ -42,7 +42,6 @@ export interface Checkpoint {
  * transcript on disk; only the way back to it is stored here.
  */
 export interface SavedSession {
-	/** Absent in entries written before checkpoints existed. */
 	readonly version?: number;
 	readonly key: string;
 	/** The agent's id of the session, which names its transcript. */
@@ -167,12 +166,9 @@ function isCheckpoint(value: unknown): value is Checkpoint {
 	return typeof checkpoint?.messages === 'number' && typeof checkpoint.messageId === 'string' && typeof checkpoint.fingerprint === 'string' && typeof checkpoint.occurrence === 'number';
 }
 
-/** An entry in the current layout; an older one has no checkpoints. */
-function upgraded(entry: SavedSession): SavedSession {
-	if (entry.version === SAVED_SESSION_VERSION) {
-		return entry;
-	}
-	return { ...entry, version: SAVED_SESSION_VERSION, checkpoints: Array.isArray(entry.checkpoints) ? entry.checkpoints.filter(isCheckpoint) : [] };
+/** The entry with only its valid checkpoints; one whose checkpoints are not a list has none. */
+function validated(entry: SavedSession): SavedSession {
+	return { ...entry, checkpoints: Array.isArray(entry.checkpoints) ? entry.checkpoints.filter(isCheckpoint) : [] };
 }
 
 /** Keeps the newest checkpoints of each session and `MAX_CHECKPOINTS` in all, taking from the oldest sessions first. */
@@ -204,12 +200,12 @@ export class SavedSessionStore {
 		return `${this.storeKey}.deletions`;
 	}
 
-	/** The entries that have not expired, in the current layout; the first read of an older layout writes it back. */
+	/** The entries that have not expired; the first read after some expired writes the rest back. */
 	all(): SavedSession[] {
 		const now = Date.now();
 		const stored = this.state?.get<SavedSession[]>(this.storeKey) ?? [];
-		const entries = stored.filter(entry => now - entry.savedAt < MAX_AGE_MS).map(upgraded);
-		if (stored.some(entry => entry.version !== SAVED_SESSION_VERSION) || entries.length !== stored.length) {
+		const entries = stored.filter(entry => now - entry.savedAt < MAX_AGE_MS).map(validated);
+		if (entries.length !== stored.length) {
 			this.write(entries, stored);
 		}
 		return entries;
@@ -222,7 +218,7 @@ export class SavedSessionStore {
 	save(entry: SavedSession): void {
 		const all = this.all();
 		const others = all.filter(existing => existing.key !== entry.key);
-		this.write(trimCheckpoints([...others, upgraded(entry)].slice(-MAX_SAVED_SESSIONS)), all);
+		this.write(trimCheckpoints([...others, validated(entry)].slice(-MAX_SAVED_SESSIONS)), all);
 	}
 
 	/** Points the entries of session `from` at `to`, a copy the extension made of it. */

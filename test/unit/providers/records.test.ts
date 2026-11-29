@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigReader } from '../../../src/core/settings';
-import { copyProvidersForward, readProviders, validateBaseUrl, validateHeader, validateHeaders } from '../../../src/core/providerRecords';
+import { readProviders, validateBaseUrl, validateHeader, validateHeaders } from '../../../src/core/providerRecords';
 
 function configOf(values: Record<string, unknown>): ConfigReader {
 	return { get: <T>(name: string) => values[name] as T | undefined };
@@ -39,11 +39,11 @@ describe('provider records', () => {
 	it('reads records defensively', () => {
 		const warns: string[] = [];
 		const records = readProviders(configOf({
-			providers: [
-				{ id: 'opencode-work', type: 'opencode-go', label: 'work' },
-				{ id: 'opencode-work', type: 'opencode-go', label: 'work' },
-				{ id: 'openrouter-x', type: 'opencode-go', label: 'x' },
-				{ id: 'zz-a', type: 'nope', label: 'a' },
+			providerAccounts: [
+				{ id: 'opencode-work', type: 'opencode-go', label: 'work', prefix: 'opencode-work', aliases: [] },
+				{ id: 'opencode-work', type: 'opencode-go', label: 'work', prefix: 'opencode-work', aliases: [] },
+				{ id: 'Bad_Id', type: 'opencode-go', label: 'x', prefix: 'opencode-x', aliases: [] },
+				{ id: 'zz-a', type: 'nope', label: 'a', prefix: 'zz-a', aliases: [] },
 				'junk',
 			],
 		}), m => warns.push(m));
@@ -54,7 +54,7 @@ describe('provider records', () => {
 	it('drops stored headers that fail validation, keeping the record', () => {
 		const warns: string[] = [];
 		const records = readProviders(configOf({
-			providers: [{ id: 'opencode-work', type: 'opencode-go', label: 'work', headers: { authorization: 'x' } }],
+			providerAccounts: [{ id: 'opencode-work', type: 'opencode-go', label: 'work', prefix: 'opencode-work', aliases: [], headers: { authorization: 'x' } }],
 		}), m => warns.push(m));
 		expect(records).toHaveLength(1);
 		expect(records[0].headers).toBeUndefined();
@@ -63,44 +63,21 @@ describe('provider records', () => {
 
 	it('keeps valid headers and base url, and returns nothing without an array', () => {
 		const records = readProviders(configOf({
-			providers: [{ id: 'openrouter-a', type: 'openrouter', label: 'a', baseUrl: 'https://x.test/v1', headers: { 'X-Org': 'acme' } }],
+			providerAccounts: [{ id: 'openrouter-a', type: 'openrouter', label: 'a', prefix: 'openrouter-a', aliases: [], baseUrl: 'https://x.test/v1', headers: { 'X-Org': 'acme' } }],
 		}));
 		expect(records[0]).toMatchObject({ baseUrl: 'https://x.test/v1', headers: { 'X-Org': 'acme' } });
 		expect(readProviders(configOf({}))).toEqual([]);
 	});
 
-	describe('the new key', () => {
-		const LEGACY = [
-			{ id: 'opencode', type: 'opencode-go', label: 'Default', headers: { a: 'b' } },
-			{ id: 'opencode-work', type: 'opencode-go', label: 'Work' },
-			{ id: 'openrouter', type: 'openrouter', label: 'Main' },
-		];
+	describe('the stored key', () => {
 		const MIGRATED = [
 			{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [], headers: { a: 'b' } },
 			{ id: 'opencode-work', type: 'opencode-go', label: 'Work', prefix: 'opencode-work', aliases: [] },
 			{ id: 'openrouter', type: 'openrouter', label: 'Main', prefix: 'openrouter', aliases: [] },
 		];
 
-		it('reads the old key the way the migration writes it, before it has run', () => {
-			expect(readProviders(configOf({ providers: LEGACY }))).toEqual(MIGRATED);
-		});
-
-		it('copies forward to the new key only, and never writes the old one', async () => {
-			const writes: Array<[string, unknown]> = [];
-			await copyProvidersForward({ config: configOf({ providers: LEGACY }), write: async (key, value) => { writes.push([key, value]); } });
-			expect(writes).toEqual([['providerAccounts', MIGRATED]]);
-		});
-
-		it('does not copy when the new key is set or there is nothing to copy', async () => {
-			const writes: unknown[] = [];
-			const write = async (key: string): Promise<void> => { writes.push(key); };
-			await copyProvidersForward({ config: configOf({ providers: LEGACY, providerAccounts: [] }), write });
-			await copyProvidersForward({ config: configOf({}), write });
-			expect(writes).toEqual([]);
-		});
-
 		it('reads the new key and ignores the old one', () => {
-			const records = readProviders(configOf({ providerAccounts: [MIGRATED[2]], providers: LEGACY }));
+			const records = readProviders(configOf({ providerAccounts: [MIGRATED[2]], providers: [{ id: 'opencode', type: 'opencode-go', label: 'Main' }] }));
 			expect(records.map(record => record.id)).toEqual(['openrouter']);
 		});
 

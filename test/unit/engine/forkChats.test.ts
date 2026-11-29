@@ -759,7 +759,7 @@ describe('forking a chat at a checkpoint', () => {
 		expect(agent.prompts.at(-1)).toEqual({ sessionId: 's1', texts: ['question 2'] });
 	});
 
-	it('forks a session saved before checkpoints existed only at its end', async () => {
+	it('forks a session saved without checkpoints only at its end', async () => {
 		const { agent, send, state, storeKey } = harness();
 		await send(chat(1));
 		await send(chat(2));
@@ -769,8 +769,6 @@ describe('forking a chat at a checkpoint', () => {
 		await send(chat(3), 'c2');
 
 		expect(agent.forks).toEqual([{ source: 's1', id: 'f2', point: undefined }]);
-		const entries = state.values.get(storeKey) as SavedSession[];
-		expect(entries.every(entry => entry.version === 2)).toBe(true);
 	});
 
 	it('deletes a forked session that no entry names any more, but not the one a chat still uses', async () => {

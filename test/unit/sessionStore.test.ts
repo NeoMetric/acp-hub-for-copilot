@@ -186,17 +186,6 @@ describe('SavedSessionStore', () => {
 		expect(store.all()).toHaveLength(0);
 	});
 
-	it('reads an entry saved before checkpoints existed and upgrades it in place', () => {
-		const state = memento();
-		void state.update('test.savedSessions', [{ ...saved('k', ['u1']), savedAt: Date.now() }]);
-		const store = new SavedSessionStore(state, 'test.savedSessions');
-
-		const [entry] = store.all();
-
-		expect(entry).toMatchObject({ version: 2, key: 'k', sessionId: 's-k', checkpoints: [] });
-		expect((state.get<SavedSession[]>('test.savedSessions') ?? [])[0]).toMatchObject({ version: 2, checkpoints: [] });
-	});
-
 	it('drops checkpoints that are malformed', () => {
 		const state = memento();
 		const good = { messages: 3, messageId: 'm', fingerprint: 'sha256:x', occurrence: 1 };

@@ -141,7 +141,7 @@ afterEach(async () => {
 
 describe('the agent storage root', () => {
 	it('installs an agent at <root>/agents/<id> in the extension and in the headless composition alike', async () => {
-		activate({
+		await activate({
 			subscriptions: [],
 			globalStorageUri: { fsPath: path.join(root, 'vscode-storage') },
 			extensionUri: { fsPath: extensionDir },

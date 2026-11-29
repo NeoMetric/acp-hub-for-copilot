@@ -6,10 +6,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../core/adapter';
-import { accountAdapter, accountDisplayName, accountsSupported, copyAccountsForward, extraAccounts, isExtraAccount, isServing, migratePrimaryAccounts, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
+import { accountAdapter, accountDisplayName, accountsSupported, extraAccounts, isExtraAccount, isServing, namedAdapter, readAccounts, typeIdOf } from '../core/accounts';
 import { ADAPTERS } from '../core/agents';
 import type { PrefixOwner } from '../core/accountNames';
-import { copyProvidersForward } from '../core/providerRecords';
 import { signIn } from '../core/auth';
 import { startCliLogin, type CliLogin } from '../core/cliLogin';
 import { findInstalled } from '../core/installers';
@@ -123,28 +122,13 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 	const log = options.log ?? stderrLog;
 	const extensionDir = options.extensionDir ?? process.cwd();
 	const platform = options.platform ?? process.platform;
-	// One array, changed in place, so everything holding it sees accounts come and go.
+	// The caller migrates the store first (see `migrateStore`), so every read below sees the current shape.
 	const host = createHeadlessHost({ root, log, owner: options.owner });
+	// One array, changed in place, so everything holding it sees accounts come and go.
 	const bases = options.adapters ?? ADAPTERS;
 	const adapters: AgentAdapter[] = bases.map(base => namedAdapter(base, () => readAccounts(host.settings, typeIdOf(base)).find(record => record.id === base.id)));
 	/** Writes started while the gateway is built; closing waits for them, so none lands in a folder being removed. */
 	const startup: Promise<void>[] = [];
-	startup.push(copyAccountsForward({
-		typeIds: adapters.map(adapter => adapter.id),
-		config: host.settings,
-		write: (key, value) => host.writeSetting(key, value),
-		warn: message => log(message, 'warn'),
-	}).then(() => migratePrimaryAccounts({
-		adapters,
-		config: host.settings,
-		state: host.state,
-		write: (key, value) => host.writeSetting(key, value),
-	})).catch(error => log(`Could not keep the signed-in agents as accounts: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
-	startup.push(copyProvidersForward({
-		config: host.settings,
-		write: (key, value) => host.writeSetting(key, value),
-		warn: message => log(message, 'warn'),
-	}).catch(error => log(`Could not copy the provider accounts to their new setting: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 	for (const base of bases) {
 		const warn = (message: string): void => withScope(log, base.id)(message, 'warn');
 		const extras = extraAccounts(readAccounts(host.settings, base.id, warn), base.id);

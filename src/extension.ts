@@ -11,6 +11,7 @@ import { resolveNode } from './core/nodeRuntime';
 import { REGISTRY } from './core/registry';
 import { migrateSettingsOnce } from './core/settingsMigration';
 import { loadConfig } from './hosts/http/config';
+import { runStoreMigrations } from './hosts/http/host';
 import { migrateInstallsOnce, migrateState, openSharedStore } from './core/sharedStore';
 import { stateStoreOf } from './core/stateStore';
 import { recordStoragePath } from './core/storageCleanup';
@@ -46,7 +47,7 @@ let link: ServerLink | undefined;
  * settings and their sign-in live in the server; nothing here knows which
  * agent is which beyond the registry's ids and display names.
  */
-export function activate(context: vscode.ExtensionContext): void {
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const output = vscode.window.createOutputChannel('ACP Hub', { log: true });
 	const log = scopedLog(output);
 	// The server's own lines live in a channel of their own, so the window's channel shows only what the window did.
@@ -65,7 +66,8 @@ export function activate(context: vscode.ExtensionContext): void {
 	log(`The shared store is in ${shared.root}.`, 'debug');
 	const legacyState = stateStoreOf(context.globalState);
 	if (legacyState) {
-		void migrateState(legacyState, shared.store.state).catch(error => log(`Could not copy the extension's saved state into the shared store: ${messageOf(error)}`, 'warn'));
+		// Awaited: the store migrations below read the signed-in marks this copies.
+		await migrateState(legacyState, shared.store.state).catch(error => log(`Could not copy the extension's saved state into the shared store: ${messageOf(error)}`, 'warn'));
 	}
 	// An agent the previous version installed under the extension's own folder moves into the shared root once, so an upgrade does not make it look missing.
 	void migrateInstallsOnce({
@@ -83,6 +85,11 @@ export function activate(context: vscode.ExtensionContext): void {
 		state: shared.store.state,
 		log,
 	}).catch(error => log(`Could not carry the previous settings into the shared store: ${messageOf(error)}`, 'warn'));
+	// The migration scopes run here, in order, before the first read of the accounts or the providers below.
+	const migrated = await runStoreMigrations({ root: shared.root, config, state: shared.store.state, log });
+	if (migrated.failed) {
+		log(`The store was not fully migrated; continuing with what was done: ${migrated.failed.id}`, 'warn');
+	}
 	// The uninstall hook deletes the agents with the extension.
 	recordStoragePath(extensionDir, agentsDir);
 

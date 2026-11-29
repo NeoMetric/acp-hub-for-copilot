@@ -55,10 +55,6 @@ export function newAccountKey(base: string, taken: ReadonlySet<string>, random: 
 	}
 }
 
-export function isLegacyDefaultName(name: string): boolean {
-	return name.trim().toLowerCase() === 'default';
-}
-
 export interface PrefixOwner {
 	readonly key: string;
 	readonly kind: 'agent' | 'provider';
@@ -145,14 +141,4 @@ export function aliasesAfterRename(current: { prefix: string; aliases: readonly 
 		aliases.push(current.prefix);
 	}
 	return aliases;
-}
-
-export function legacyAccount(record: { id: string; name: string }, typeId: string): { id: string; name: string; prefix: string; aliases: string[] } {
-	const blank = record.id === typeId && isLegacyDefaultName(record.name);
-	return { ...record, name: blank ? '' : record.name, prefix: record.id, aliases: [] };
-}
-
-export function legacyProvider<T extends { id: string; label: string }>(record: T, idPrefix: string): T & { prefix: string; aliases: string[] } {
-	const blank = record.id === idPrefix && isLegacyDefaultName(record.label);
-	return { ...record, label: blank ? '' : record.label, prefix: record.id, aliases: [] };
 }

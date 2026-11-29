@@ -10,7 +10,7 @@ import { McpBridge, type McpToolResult } from '../engine/mcp/bridge';
 import type { Part } from '../engine/model/chat';
 import { storageRoot } from '../engine/store/paths';
 import { loadConfig, serverPortOf } from '../hosts/http/config';
-import { ownerOfToken, stderrLog } from '../hosts/http/host';
+import { migrateStore, ownerOfToken, stderrLog } from '../hosts/http/host';
 import { createServer } from '../hosts/http/server';
 import { idleMsOf, watchIdle } from './idle';
 import { exitWithParent } from './parent';
@@ -80,9 +80,14 @@ function portOf(value: string | undefined, saved: number): number {
  * Starts the headless gateway: the engine over the store, the HTTP surface, the
  * loopback binding, and the shutdown that stops the agents on the way out.
  */
-export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<typeof createServer> {
+export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise<ReturnType<typeof createServer>> {
 	// The same root the extension uses, so an agent installed in one gateway is installed in both.
 	const root = storageRoot(env);
+	// The composition reads the accounts when it is built, so the store is brought up to date first.
+	const migrated = await migrateStore({ root, log: stderrLog });
+	if (migrated.failed) {
+		stderrLog(`The store was not fully migrated; starting with what was done: ${migrated.failed.id}`, 'warn');
+	}
 	const config = loadConfig(root, stderrLog);
 	const port = portOf(env.ACP_HUB_PORT, serverPortOf(config));
 	// The token both the extension and any other client send: the operator's, or the stored one,
@@ -161,4 +166,7 @@ export function startServer(env: NodeJS.ProcessEnv = process.env): ReturnType<ty
 	return server;
 }
 
-startServer();
+startServer().catch(error => {
+	stderrLog(`The server could not start: ${error instanceof Error ? error.message : String(error)}`, 'error');
+	process.exit(1);
+});

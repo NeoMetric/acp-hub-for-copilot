@@ -288,8 +288,8 @@ function contextOf(extensionMode = 2, packageJSON: unknown = { version: '1' }) {
 	} as never;
 }
 
-function activateOnce(extensionMode?: number): void {
-	activate(contextOf(extensionMode));
+function activateOnce(extensionMode?: number): Promise<void> {
+	return activate(contextOf(extensionMode));
 }
 
 /** Stores one extra Claude account the way the server's config keeps it. */
@@ -325,8 +325,8 @@ function source(): string {
 }
 
 describe('the extension is a client of the server', () => {
-	it('registers one provider per agent, under the vendor names of main', () => {
-		activateOnce();
+	it('registers one provider per agent, under the vendor names of main', async () => {
+		await activateOnce();
 
 		expect(mocks.registered.map(entry => entry.vendor)).toEqual(['Claude Agent', 'Codex Agent', 'Google Agent']);
 		expect(mocks.registered.map(entry => entry.vendor)).toEqual(packageJson.contributes.languageModelChatProviders.map(contribution => contribution.vendor));
@@ -336,11 +336,11 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.published).toBe(3);
 	});
 
-	it('registers a provider for each stored account', () => {
+	it('registers a provider for each stored account', async () => {
 		onWindows();
 		storeWorkAccount();
 
-		activateOnce();
+		await activateOnce();
 
 		expect(mocks.registered.map(entry => entry.vendor)).toContain('Claude Agent · Work');
 		const deps = mocks.providers.find(entry => entry.agentId === 'claude-work');
@@ -348,11 +348,11 @@ describe('the extension is a client of the server', () => {
 		expect(deps?.isOffered?.()).toBeUndefined();
 	});
 
-	it('ignores stored accounts off Windows', () => {
+	it('ignores stored accounts off Windows', async () => {
 		Object.defineProperty(process, 'platform', { ...realPlatform, value: 'linux' });
 		storeWorkAccount();
 
-		activateOnce();
+		await activateOnce();
 
 		expect(mocks.registered.map(entry => entry.vendor)).toEqual(['Claude Agent', 'Codex Agent', 'Google Agent']);
 	});
@@ -363,7 +363,7 @@ describe('the extension is a client of the server', () => {
 		prepareExtensionFolder();
 		mocks.answer = 'Reload Window';
 
-		activateOnce(1);
+		await activateOnce(1);
 		await new Promise(resolve => setTimeout(resolve, 10));
 
 		const vendors = JSON.parse(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')).contributes.languageModelChatProviders.map((entry: { vendor: string }) => entry.vendor);
@@ -376,7 +376,7 @@ describe('the extension is a client of the server', () => {
 		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { providerAccounts: [{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] }] } }));
 		prepareExtensionFolder();
 
-		activateOnce(1);
+		await activateOnce(1);
 		await new Promise(resolve => setTimeout(resolve, 10));
 
 		expect(mocks.registered.map(entry => entry.vendor)).toContain('OpenCode Go');
@@ -394,7 +394,7 @@ describe('the extension is a client of the server', () => {
 		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
 		const before = fs.readFileSync(manifest, 'utf8');
 
-		activateOnce(1);
+		await activateOnce(1);
 		await new Promise(resolve => setTimeout(resolve, 10));
 
 		expect(fs.readFileSync(manifest, 'utf8')).toBe(before);
@@ -409,38 +409,38 @@ describe('the extension is a client of the server', () => {
 		written.contributes.languageModelChatProviders.push({ vendor: 'OpenCode Go', displayName: 'OpenCode Go' });
 		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
 
-		activate(contextOf(1, written));
+		await activate(contextOf(1, written));
 		await new Promise(resolve => setTimeout(resolve, 10));
 
 		expect(mocks.info).toEqual([]);
 	});
 
-	it('leaves the manifest alone unless the extension is installed', () => {
+	it('leaves the manifest alone unless the extension is installed', async () => {
 		onWindows();
 		storeWorkAccount();
 		prepareExtensionFolder();
 		const before = fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8');
 
-		activateOnce(2);
+		await activateOnce(2);
 
 		expect(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')).toBe(before);
 		expect(mocks.info).toEqual([]);
 	});
 
-	it('a failed provider registration is logged, not thrown', () => {
+	it('a failed provider registration is logged, not thrown', async () => {
 		onWindows();
 		storeWorkAccount();
 		mocks.failVendor = 'Claude Agent · Work';
 
-		expect(() => activateOnce()).not.toThrow();
+		await expect(activateOnce()).resolves.toBeUndefined();
 
 		expect(mocks.logged.some(entry => entry.level === 'warn' && entry.message.includes('claude-work'))).toBe(true);
 		expect(mocks.providersDisposed).toEqual(['claude-work']);
 	});
 
-	it('registers a provider for an account the server reports later, once', () => {
+	it('registers a provider for an account the server reports later, once', async () => {
 		onWindows();
-		activateOnce();
+		await activateOnce();
 		const draw = (): void => {
 			for (const listener of mocks.relayListeners) {
 				listener({ agents: [
@@ -472,7 +472,7 @@ describe('the extension is a client of the server', () => {
 
 		it('moves a renamed primary to its new group, and syncs that group into the manifest', async () => {
 			prepareExtensionFolder();
-			activateOnce(1);
+			await activateOnce(1);
 			await new Promise(resolve => setTimeout(resolve, 10));
 
 			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent · Work', displayName: 'Claude Agent · Work', accountName: 'Work' })] });
@@ -486,9 +486,9 @@ describe('the extension is a client of the server', () => {
 			expect(manifestVendors()).toContain('Claude Agent · Work');
 		});
 
-		it('registers an extra that is the default in the base group', () => {
+		it('registers an extra that is the default in the base group', async () => {
 			onWindows();
-			activateOnce();
+			await activateOnce();
 
 			draw({ agents: [
 				card({ id: 'claude', vendor: 'Claude Agent · Main', displayName: 'Claude Agent · Main', accountName: 'Main' }),
@@ -500,9 +500,9 @@ describe('the extension is a client of the server', () => {
 			expect(mocks.providersDisposed).toContain('claude');
 		});
 
-		it('re-registers a renamed primary off Windows too', () => {
+		it('re-registers a renamed primary off Windows too', async () => {
 			Object.defineProperty(process, 'platform', { ...realPlatform, value: 'linux' });
-			activateOnce();
+			await activateOnce();
 
 			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent · Work', displayName: 'Claude Agent · Work', accountName: 'Work' })] });
 
@@ -510,17 +510,17 @@ describe('the extension is a client of the server', () => {
 			expect(live()).not.toContain('Claude Agent');
 		});
 
-		it('leaves a base group unregistered when no account is added under it', () => {
-			activateOnce();
+		it('leaves a base group unregistered when no account is added under it', async () => {
+			await activateOnce();
 
 			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent', added: true }), card({ id: 'codex', vendor: 'Codex Agent', displayName: 'Codex Agent', added: false })] });
 
 			expect(live()).toEqual(['Claude Agent']);
 		});
 
-		it('drops a registration whose group now belongs to another account', () => {
+		it('drops a registration whose group now belongs to another account', async () => {
 			onWindows();
-			activateOnce();
+			await activateOnce();
 
 			draw({ agents: [card({ id: 'claude', vendor: 'Claude Agent' })] });
 			draw({ agents: [
@@ -533,10 +533,10 @@ describe('the extension is a client of the server', () => {
 			expect(mocks.registered.filter(entry => entry.vendor === 'Claude Agent').length - mocks.disposedVendors.filter(vendor => vendor === 'Claude Agent').length).toBe(1);
 		});
 
-		it('registers the primary under its stored name before the server answers', () => {
+		it('registers the primary under its stored name before the server answers', async () => {
 			fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: { agentAccounts: { claude: [{ id: 'claude', name: 'Work', prefix: 'claude-work', aliases: [] }] } } }));
 
-			activateOnce();
+			await activateOnce();
 
 			expect(mocks.registered.map(entry => entry.vendor)).toEqual(['Claude Agent · Work', 'Codex Agent', 'Google Agent']);
 			expect(mocks.providers[0].agentId).toBe('claude');
@@ -548,7 +548,7 @@ describe('the extension is a client of the server', () => {
 		storeWorkAccount();
 		prepareExtensionFolder();
 		mocks.answer = 'Reload Window';
-		activateOnce(1);
+		await activateOnce(1);
 		await new Promise(resolve => setTimeout(resolve, 10));
 		const manifest = path.join(extensionDir, 'package.json');
 		const before = fs.readFileSync(manifest, 'utf8');
@@ -570,7 +570,7 @@ describe('the extension is a client of the server', () => {
 		onWindows();
 		prepareExtensionFolder();
 		mocks.answer = 'Reload Window';
-		activateOnce(1);
+		await activateOnce(1);
 		await new Promise(resolve => setTimeout(resolve, 10));
 		const prompts = mocks.info.length;
 		const state = { agents: [
@@ -588,7 +588,7 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.info).toHaveLength(prompts + 1);
 	});
 
-	it('does not build an in-host ChatService', () => {
+	it('does not build an in-host ChatService', async () => {
 		const text = source();
 		expect(text).not.toMatch(/engine\/chat/);
 		expect(text).not.toMatch(/core\/provider/);
@@ -598,8 +598,8 @@ describe('the extension is a client of the server', () => {
 		expect(text).toMatch(/sidebar\/relay/);
 	});
 
-	it('starts or attaches to the server the settings name', () => {
-		activateOnce();
+	it('starts or attaches to the server the settings name', async () => {
+		await activateOnce();
 
 		const deps = mocks.linkDeps[0];
 		expect(deps.root).toBe(root);
@@ -612,8 +612,8 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.ensured).toBeGreaterThan(0);
 	});
 
-	it('gives the link a channel for the server\'s lines apart from the window\'s own', () => {
-		activateOnce();
+	it('gives the link a channel for the server\'s lines apart from the window\'s own', async () => {
+		await activateOnce();
 		const deps = mocks.linkDeps[0];
 
 		deps.log('a line the window wrote');
@@ -623,27 +623,27 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.logged.find(entry => entry.message === 'a line the server wrote')).toMatchObject({ channel: 'ACP Hub Server', level: 'warn' });
 	});
 
-	it('reads how long the server lives and whether it is detached from its own settings', () => {
+	it('reads how long the server lives and whether it is detached from its own settings', async () => {
 		mocks.config['server.idleTimeoutMinutes'] = 5;
 		mocks.config['server.detached'] = false;
-		activateOnce();
+		await activateOnce();
 
 		expect(mocks.linkDeps[0].idleMinutes).toBe(5);
 		expect(mocks.linkDeps[0].detached).toBe(false);
 	});
 
-	it('reads whether a window may start the server by itself, and starts one unless it may not', () => {
-		activateOnce();
+	it('reads whether a window may start the server by itself, and starts one unless it may not', async () => {
+		await activateOnce();
 		expect(mocks.linkDeps[0].autoStart, 'a window starts the server when the setting says nothing').toBe(true);
 
 		mocks.linkDeps.length = 0;
 		mocks.config['server.autoStart'] = false;
-		activateOnce();
+		await activateOnce();
 		expect(mocks.linkDeps[0].autoStart).toBe(false);
 	});
 
-	it('writes the reason a server cannot be used to the output channel', () => {
-		activateOnce();
+	it('writes the reason a server cannot be used to the output channel', async () => {
+		await activateOnce();
 		const reason = `The ACP Hub server on port 8791 rejected the token; check ${path.join(root, 'server.token')}.`;
 
 		for (const listener of mocks.linkListeners) {
@@ -655,8 +655,8 @@ describe('the extension is a client of the server', () => {
 		expect(line?.level).toBe('warn');
 	});
 
-	it('gives each provider the window folder, or the agents folder when the window has none', () => {
-		activateOnce();
+	it('gives each provider the window folder, or the agents folder when the window has none', async () => {
+		await activateOnce();
 		expect(mocks.providers[0].windowFolder()).toBe(agentsRoot(root));
 
 		const folder = path.join(root, 'my repo');
@@ -664,8 +664,8 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.providers[0].windowFolder()).toBe(folder);
 	});
 
-	it('registers the sidebar view over the relay', () => {
-		activateOnce();
+	it('registers the sidebar view over the relay', async () => {
+		await activateOnce();
 
 		expect(mocks.views.map(view => view.id)).toEqual(['acpHub.agents']);
 		const host = mocks.hosts[0];
@@ -675,7 +675,7 @@ describe('the extension is a client of the server', () => {
 	});
 
 	it('hands the sidebar the window parts its relay needs', async () => {
-		activateOnce();
+		await activateOnce();
 		const relay = mocks.relayDeps[0];
 
 		await relay.openExternal('https://example.test/device');
@@ -687,7 +687,7 @@ describe('the extension is a client of the server', () => {
 	});
 
 	it('confirms an uninstall in a modal dialog before the server is asked', async () => {
-		activateOnce();
+		await activateOnce();
 
 		const confirmed = await mocks.relayDeps[0].confirmUninstall('Claude Agent');
 
@@ -700,7 +700,7 @@ describe('the extension is a client of the server', () => {
 
 	it('registers the commands the manifest contributes, and runs them through the relay', async () => {
 		mocks.pick = 1;
-		activateOnce();
+		await activateOnce();
 
 		expect([...mocks.commands.keys()].sort()).toEqual(['acpHub.install', 'acpHub.refreshUsage', 'acpHub.showLogs', 'acpHub.showServerLogs', 'acpHub.signIn', 'acpHub.stopServer', 'acpHub.syncModels']);
 
@@ -722,7 +722,7 @@ describe('the extension is a client of the server', () => {
 
 	it('warns instead of syncing when the server is unavailable', async () => {
 		mocks.linkReady = false;
-		activateOnce();
+		await activateOnce();
 
 		await mocks.commands.get('acpHub.syncModels')?.();
 
@@ -733,7 +733,7 @@ describe('the extension is a client of the server', () => {
 	it('re-lists every provider after a sync, and says what it wrote', async () => {
 		prepareExtensionFolder();
 		stubServerModels();
-		activateOnce();
+		await activateOnce();
 
 		await mocks.commands.get('acpHub.syncModels')?.();
 
@@ -745,7 +745,7 @@ describe('the extension is a client of the server', () => {
 		prepareExtensionFolder({ 'Claude Agent': 'Old Claude' });
 		stubServerModels();
 		mocks.answer = 'Reload Window';
-		activateOnce();
+		await activateOnce();
 
 		await mocks.commands.get('acpHub.syncModels')?.();
 
@@ -759,7 +759,7 @@ describe('the extension is a client of the server', () => {
 		fs.writeFileSync(process.env.COPILOT_PROVIDERS_CONFIG ?? '', 'not json');
 		stubServerModels();
 		mocks.answer = 'Reload Window';
-		activateOnce();
+		await activateOnce();
 
 		await mocks.commands.get('acpHub.syncModels')?.();
 
@@ -769,7 +769,7 @@ describe('the extension is a client of the server', () => {
 	});
 
 	it('drops a cancelled sign-in, and nothing else', async () => {
-		activateOnce();
+		await activateOnce();
 
 		await mocks.commands.get('acpHub.signIn')?.();
 
@@ -777,15 +777,15 @@ describe('the extension is a client of the server', () => {
 	});
 
 	it('deactivate stops the server this window owns', async () => {
-		activateOnce();
+		await activateOnce();
 
 		await deactivate();
 
 		expect(mocks.disposed).toBe(1);
 	});
 
-	it('asks the provider of an agent whose card changed to list its models again', () => {
-		activateOnce();
+	it('asks the provider of an agent whose card changed to list its models again', async () => {
+		await activateOnce();
 		const card = (overrides: Record<string, unknown> = {}) => ({
 			id: 'claude',
 			displayName: 'Claude Agent',
@@ -824,12 +824,12 @@ describe('the extension is a client of the server', () => {
 });
 
 describe('the upgrade paths the extension still owns', () => {
-	it('moves an agent the previous version installed in global storage into the shared root', () => {
+	it('moves an agent the previous version installed in global storage into the shared root', async () => {
 		const legacy = path.join(globalStorage, 'claude');
 		fs.mkdirSync(legacy, { recursive: true });
 		fs.writeFileSync(path.join(legacy, 'entry.js'), 'claude');
 
-		activateOnce();
+		await activateOnce();
 
 		// The move runs before activation returns, so the server's first install check already finds the agent.
 		expect(fs.readFileSync(path.join(root, 'agents', 'claude', 'entry.js'), 'utf8')).toBe('claude');

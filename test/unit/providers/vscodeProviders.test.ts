@@ -105,8 +105,8 @@ afterEach(async () => {
 	fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
-function activateOnce(extensionMode = 2): void {
-	activate({
+function activateOnce(extensionMode = 2): Promise<void> {
+	return activate({
 		extensionMode,
 		subscriptions: [],
 		globalStorageUri: { fsPath: path.join(root, 'global-storage') },
@@ -127,8 +127,8 @@ const draw = (...providers: unknown[]): void => {
 };
 
 describe('providers from the relayed state', () => {
-	it('registers one picker group per provider, once, with a body of its own', () => {
-		activateOnce();
+	it('registers one picker group per provider, once, with a body of its own', async () => {
+		await activateOnce();
 
 		draw(provider());
 		draw(provider());
@@ -140,8 +140,8 @@ describe('providers from the relayed state', () => {
 		expect(deps?.isOffered?.()).toBe(true);
 	});
 
-	it('does not register a provider that is off or has no key, and stops offering one that went', () => {
-		activateOnce();
+	it('does not register a provider that is off or has no key, and stops offering one that went', async () => {
+		await activateOnce();
 
 		draw(provider({ id: 'opencode-off', vendor: 'OpenCode Go · Off', enabled: false }), provider({ id: 'opencode-bare', vendor: 'OpenCode Go · Bare', hasKey: false }));
 		expect(mocks.registered).not.toContain('OpenCode Go · Off');
@@ -155,7 +155,7 @@ describe('providers from the relayed state', () => {
 	});
 
 	it('lists a provider in the manifest groups of an installed extension', async () => {
-		activateOnce(1);
+		await activateOnce(1);
 		draw(provider());
 		await new Promise(resolve => setTimeout(resolve, 10));
 
