@@ -1198,20 +1198,9 @@ main {
 }
 
 /* Agents view */
-.tog {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	color: var(--mute);
-}
-
 .plan {
 	margin-top: -4px;
 	color: var(--mute);
-}
-
-.plan.needs {
-	color: var(--sig-ink);
 }
 
 .foot {
@@ -1379,24 +1368,92 @@ main {
 	text-align: center;
 }
 
+/* The card switch covers every account; its power icon and label set it apart from the small account switches. */
+.scope {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--mute);
+	font-size: 12px;
+}
+
+.scope .i {
+	width: 14px;
+	height: 14px;
+}
+
+/* Accounts sit in one bordered list; each row leads with its own small switch. */
+.alist {
+	border: 1px solid var(--line);
+	border-radius: 6px;
+}
+
+.alist-head {
+	display: flex;
+	justify-content: space-between;
+	padding: 2px 10px;
+	border-bottom: 1px solid var(--line);
+	border-radius: 6px 6px 0 0;
+	background: var(--ground);
+	color: var(--mute);
+	font-size: 12px;
+	line-height: 20px;
+}
+
 .acct {
-	margin-top: 12px;
-	padding-top: 12px;
+	padding: 6px 10px 8px;
+}
+
+.acct + .acct {
 	border-top: 1px solid var(--line);
 }
 
-.acct-head {
+.acct-line {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
 	gap: 8px;
+	min-height: 28px;
 }
 
-/* The first account sits right under the card head; later ones are divided by a line. */
-.panel-head + .acct {
-	margin-top: 0;
-	padding-top: 0;
-	border-top: 0;
+.acct-line .who {
+	display: flex;
+	flex: 1;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0 6px;
+	min-width: 0;
+}
+
+.acct-line .who .name {
+	font-weight: 500;
+}
+
+.acct-line .acts {
+	gap: 2px;
+	flex: none;
+}
+
+.st {
+	color: var(--mute);
+	font-size: 12px;
+}
+
+.st.needs {
+	color: var(--sig-ink);
+}
+
+.switch.sm {
+	width: 26px;
+	height: 15px;
+}
+
+.switch.sm::after {
+	width: 11px;
+	height: 11px;
+}
+
+.switch.sm:checked::after {
+	left: 13px;
 }
 
 .no-acct {

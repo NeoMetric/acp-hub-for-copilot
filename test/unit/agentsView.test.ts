@@ -77,7 +77,7 @@ describe('the Agents view', () => {
 
 	it('toggles an agent with a switch that keeps its action and agent hooks', () => {
 		const html = renderCards([card()]);
-		expect(html).toMatch(/<input class="switch" type="checkbox" data-action="setEnabled" data-agent="one" checked>/);
+		expect(html).toMatch(/<input class="switch sm" type="checkbox" aria-label="Use Default" data-action="setEnabled" data-agent="one" checked>/);
 	});
 
 	it('draws the settings and refresh buttons as inline svg, never as glyphs', () => {

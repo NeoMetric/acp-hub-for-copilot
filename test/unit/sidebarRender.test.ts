@@ -399,10 +399,31 @@ describe('account cards', () => {
 		expect(html.match(/<section class="panel"/g)).toHaveLength(1);
 		expect(html).toContain('<section class="panel" data-agent="base" tabindex="-1">');
 		expect(html).toMatch(/data-action="setAccountsEnabled" data-agent="base"/);
-		expect(html).toMatch(/data-account="base"[^]*Default[^]*data-action="setEnabled" data-agent="base"/);
-		expect(html).toMatch(/data-account="base-work"[^]*Work[^]*data-action="setEnabled" data-agent="base-work"/);
+		expect(html).toMatch(/data-account="base"[^]*data-action="setEnabled" data-agent="base"[^]*Default/);
+		expect(html).toMatch(/data-account="base-work"[^]*data-action="setEnabled" data-agent="base-work"[^]*Work/);
 		expect(html.indexOf('data-account="base"')).toBeLessThan(html.indexOf('data-account="base-work"'));
 		expect(html).not.toContain('data-action="uninstall"');
+	});
+
+	it('labels the card switch Agent and lists the accounts, each with its own switch first', () => {
+		const html = renderCards([base(), work()]);
+		expect(html).toMatch(/<label class="scope"[^>]*>[^]*Agent<input class="switch" type="checkbox" data-action="setAccountsEnabled"/);
+		expect(html).toContain('<div class="alist">');
+		expect(html).toMatch(/<div class="alist-head"><span>Accounts<\/span><span class="num">2<\/span><\/div>/);
+		expect(html).toMatch(/<div class="acct-line"><input class="switch sm" type="checkbox" aria-label="Use Work" data-action="setEnabled" data-agent="base-work"/);
+		expect(html).not.toContain('>Enabled<');
+		expect(renderCards([base()])).not.toContain('alist-head');
+	});
+
+	it('shows Off for an account that is switched off', () => {
+		const html = renderCards([base(), { ...work(), enabled: false }]);
+		expect(html).toMatch(/data-account="base-work"[^]*<span class="st">Off<\/span>/);
+	});
+
+	it('keeps both switches when the agent is off and has one account', () => {
+		const html = renderCards([{ ...base(), accountsEnabled: false }]);
+		expect(html).toContain('data-action="setAccountsEnabled" data-agent="base"');
+		expect(html).toContain('data-action="setEnabled" data-agent="base"');
 	});
 
 	it('offers Add account in the footer and Remove account in each row, with only shared settings behind the gear', () => {

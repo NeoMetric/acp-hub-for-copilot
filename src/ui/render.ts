@@ -147,15 +147,40 @@ function renderInstallButton(agent: AgentCardState): string {
 		: '';
 }
 
-/** What the entry's account is, in one line; a signed-out account is the thing that needs the user. */
-function renderAccountLine(agent: AgentCardState): string {
+/** The status beside an account's name; a signed-out account is the thing that needs the user. */
+function accountStatus(agent: AgentCardState): string {
+	if (!agent.enabled) {
+		return '<span class="st">Off</span>';
+	}
 	if (agent.signedIn === 'yes') {
-		return '<p class="plan">Signed in</p>';
+		return '<span class="st">Signed in</span>';
 	}
 	if (agent.signedIn === 'unknown') {
-		return '<p class="plan">Account status unknown</p>';
+		return '<span class="st">Account status unknown</span>';
 	}
-	return '<p class="plan needs">Signed out</p>';
+	return '<span class="st needs">Signed out</span>';
+}
+
+/** The first line of an account: its own switch, its name and status, then its actions. */
+function renderAccountLineOf(options: { name: string; hook: string; enabled: boolean; disabled?: string; status: string; actions: string }): string {
+	const { name, hook, enabled, disabled = '', status, actions } = options;
+	return `<div class="acct-line"><input class="switch sm" type="checkbox" aria-label="Use ${escapeHtml(name)}" ${hook}${enabled ? ' checked' : ''}${disabled}>`
+		+ `<span class="who"><span class="name">${escapeHtml(name)}</span>${status}</span>`
+		+ `<span class="acts rel">${actions}</span></div>`;
+}
+
+/** The accounts of a card in one bordered list, headed by their count once there is more than one. */
+function renderAccountList(rows: string[]): string {
+	if (rows.length === 0) {
+		return '';
+	}
+	const head = rows.length > 1 ? `<div class="alist-head"><span>Accounts</span><span class="num">${rows.length}</span></div>` : '';
+	return `<div class="alist">${head}${rows.join('')}</div>`;
+}
+
+/** The card switch, which turns every account of the type on or off. */
+function renderScopeSwitch(label: string, title: string, hook: string, checked: boolean, disabled = ''): string {
+	return `<label class="scope" title="${escapeHtml(title)}">${icon('power')}${label}<input class="switch" type="checkbox" ${hook}${checked ? ' checked' : ''}${disabled}></label>`;
 }
 
 export function accountDisabled(agent: AgentCardState): string {
@@ -324,15 +349,14 @@ function renderAccountRow(entry: AgentCardState, ui: AccountUi): string {
 			+ `<div class="row"><button class="btn" data-action="confirmRemoveAccount" data-agent="${id}"${entry.busy ? ' disabled' : ''}>Yes, remove</button>`
 			+ `<button class="btn" data-action="cancelRemoveAccount" data-agent="${id}">Keep</button></div>`
 		: '';
+	const signIn = renderSignIn(entry);
 	return `<div class="acct" data-account="${id}" tabindex="-1">`
-		+ `<div class="acct-head"><span class="name">${escapeHtml(name)}</span>`
-		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setEnabled" data-agent="${id}"${entry.enabled ? ' checked' : ''}></label></div>`
-		+ renderAccountLine(entry)
+		+ renderAccountLineOf({ name, hook: `data-action="setEnabled" data-agent="${id}"`, enabled: entry.enabled, status: accountStatus(entry), actions: refresh + menu })
 		// The type entry's error comes from adding or removing an account, so the card shows it.
 		+ renderStatus(entry, entry.accountOf !== undefined)
+		+ (signIn ? `<div class="row">${signIn}</div>` : '')
 		+ renderUsage(entry)
 		+ confirm
-		+ `<div class="foot"><span class="acts">${renderSignIn(entry)}</span><span class="acts rel">${refresh}${menu}</span></div>`
 		+ `</div>`;
 }
 
@@ -383,7 +407,7 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], setting
 	const installed = type.install === 'installed';
 	const panelOpen = installed && (type.adding !== undefined || ui.addOpen?.has(type.id) === true);
 	const toggle = rows.length > 0
-		? `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setAccountsEnabled" data-agent="${id}"${type.accountsEnabled !== false ? ' checked' : ''}></label>`
+		? renderScopeSwitch('Agent', `Turns every account of ${type.displayName} on or off`, `data-action="setAccountsEnabled" data-agent="${id}"`, type.accountsEnabled !== false)
 		: '';
 	const empty = installed && rows.length === 0 && !panelOpen
 		? `<div class="no-acct"><p>No account yet.</p><p class="caption">Sign in to use your ${escapeHtml(type.displayName)} plan here.</p></div>`
@@ -397,7 +421,7 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], setting
 		+ (type.install === 'not-installed' ? '<p class="plan">Not installed</p>' : '')
 		+ (type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '')
 		+ empty
-		+ rows.map(row => renderAccountRow(row, ui)).join('')
+		+ renderAccountList(rows.map(row => renderAccountRow(row, ui)))
 		+ (panelOpen ? renderAddAccountPanel(type, usedAccountNames(type, extras), ui) : '')
 		+ `<div class="foot card-foot"><span class="acts">${renderInstallButton(type)}${add}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
 		+ (settingsOpen ? renderAgentSettings(type, extras.length) : '')
@@ -813,20 +837,21 @@ function renderProviderAccount(provider: ProviderCardState, ui: ProviderUi, type
 			+ `<div class="row"><button class="btn" data-action="confirmRemoveProvider" data-provider="${id}"${disabled}>Yes, remove</button>`
 			+ `<button class="btn" data-action="cancelRemoveProvider" data-provider="${id}">Keep</button></div>`
 		: '';
+	const status = provider.enabled
+		? `<span class="st${provider.hasKey && provider.keyStatus !== 'rejected' ? '' : ' needs'}">${escapeHtml(keyText)}${provider.hasKey ? ` · ${provider.modelCount} models` : ''}</span>`
+		: '<span class="st">Off</span>';
+	const menu = renderMore(name, [
+		`<button role="menuitem" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace API key</button>`,
+		`<button role="menuitem" data-action="removeProvider" data-provider="${id}"${disabled}>Remove account</button>`,
+	]);
 	return `<div class="acct" data-provider-account="${id}" tabindex="-1">`
-		+ `<div class="acct-head"><span class="name">${escapeHtml(name)}</span>`
-		+ `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderEnabled" data-provider="${id}"${provider.enabled ? ' checked' : ''}${disabled}></label></div>`
-		+ `<p class="plan${provider.hasKey && provider.keyStatus !== 'rejected' ? '' : ' needs'}">${escapeHtml(keyText)}${provider.hasKey ? ` · ${provider.modelCount} models` : ''}</p>`
+		+ renderAccountLineOf({ name, hook: `data-action="setProviderEnabled" data-provider="${id}"`, enabled: provider.enabled, disabled, status, actions: refreshUsage + menu })
 		+ renderProviderKey(provider, ui, type)
 		+ (provider.busy ? `<p class="caption">${escapeHtml(provider.busy)}</p>` : '')
 		+ (provider.error ? `<div class="error">${escapeHtml(provider.error)}</div>` : '')
 		+ meters
 		+ confirm
-		+ `<div class="foot"><span class="acts"></span><span class="acts rel">${refreshUsage}`
-		+ renderMore(name, [
-			`<button role="menuitem" data-action="showProviderKey" data-provider="${id}"${disabled}>Replace API key</button>`,
-			`<button role="menuitem" data-action="removeProvider" data-provider="${id}"${disabled}>Remove account</button>`,
-		]) + `</span></div></div>`;
+		+ `</div>`;
 }
 
 /**
@@ -856,9 +881,9 @@ function renderProviderGroup(type: ProviderTypeView, accounts: ProviderCardState
 		: '';
 	return `<section class="panel" data-provider-card="${escapeHtml(first?.id ?? type.type)}" tabindex="-1">`
 		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>`
-		+ (first ? `<label class="tog">Enabled<input class="switch" type="checkbox" data-action="setProviderTypeEnabled" data-provider-type="${id}"${enabled ? ' checked' : ''}${busy}></label>` : '') + `</div>`
+		+ (first ? renderScopeSwitch('Provider', `Turns every account of ${type.displayName} on or off`, `data-action="setProviderTypeEnabled" data-provider-type="${id}"`, enabled, busy) : '') + `</div>`
 		+ empty
-		+ accounts.map(account => renderProviderAccount(account, ui, type)).join('')
+		+ renderAccountList(accounts.map(account => renderProviderAccount(account, ui, type)))
 		+ (panelOpen ? renderProviderAdd(type, ui, bareTaken, usedProviderNames(accounts)) : '')
 		+ `<div class="foot card-foot"><span class="acts">${add}${refresh}</span><span class="acts">${settingsButton}</span></div>`
 		+ settings + `</section>`;

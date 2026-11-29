@@ -96,6 +96,15 @@ describe('renderProviders', () => {
 		expect(html).toMatch(/data-action="addProvider" data-provider-type="type-one" disabled/);
 	});
 
+	it('labels the card switch Provider and lists the accounts, each with its own switch first', () => {
+		const html = renderProviders([provider(), provider({ id: 'one-home', label: 'home', enabled: false })], TYPES, {});
+		expect(html).toMatch(/<label class="scope"[^>]*>[^]*Provider<input class="switch" type="checkbox" data-action="setProviderTypeEnabled"/);
+		expect(html).toContain('<div class="alist">');
+		expect(html).toMatch(/<div class="acct-line"><input class="switch sm" type="checkbox" aria-label="Use home" data-action="setProviderEnabled" data-provider="one-home"/);
+		expect(html).toMatch(/data-provider-account="one-home"[^]*<span class="st">Off<\/span>/);
+		expect(html).not.toContain('>Enabled<');
+	});
+
 	it('shows the add notice and the card error', () => {
 		const html = renderProviders([provider({ error: 'Old key kept.' })], TYPES, { notice: 'Key rejected.' });
 		expect(html).toContain('Key rejected.');
