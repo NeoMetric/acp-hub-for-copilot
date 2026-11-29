@@ -2,6 +2,12 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
+/** Only the composition roots run migrations; the rest of src/ must not reach into them. */
+const NO_MIGRATIONS = {
+	group: ['**/migrations/**'],
+	message: 'Only src/extension.ts, src/hosts/http/host.ts and src/composition/headless.ts import migrations/.',
+};
+
 export default tseslint.config(
 	{
 		ignores: ['dist/**', 'out/**', 'node_modules/**', '.vscode-test/**', 'adapter/**', '*.vsix'],
@@ -9,7 +15,7 @@ export default tseslint.config(
 	js.configs.recommended,
 	...tseslint.configs.recommended,
 	{
-		files: ['src/**/*.ts', 'test/**/*.ts'],
+		files: ['src/**/*.ts', 'migrations/**/*.ts', 'test/**/*.ts'],
 		languageOptions: {
 			parserOptions: {
 				projectService: true,
@@ -46,21 +52,42 @@ export default tseslint.config(
 		},
 	},
 	{
+		// A migration is frozen: only Node built-ins, the runner's types, its own scope and shared/.
+		files: ['migrations/**/*.ts'],
+		rules: {
+			'no-restricted-imports': [
+				'error',
+				{
+					patterns: [
+						{
+							regex: '(^|/)src/(?!core/migrations$)',
+							message: 'A migration never imports from src/, so source changes cannot alter it. Copy what it needs into the file; only src/core/migrations (types) is allowed.',
+						},
+					],
+				},
+			],
+		},
+	},
+	{
+		files: ['src/**/*.ts'],
+		ignores: ['src/extension.ts', 'src/hosts/http/host.ts', 'src/composition/headless.ts'],
+		rules: {
+			'no-restricted-imports': ['error', { patterns: [NO_MIGRATIONS] }],
+		},
+	},
+	{
+		// Repeats the migrations pattern: flat config blocks for one rule replace each other, they do not merge.
 		files: ['src/adapters/**/*.ts'],
 		rules: {
 			'no-restricted-imports': [
 				'error',
 				{
-					name: '../core/sessionStore',
-					message: 'Use sessionFingerprint instead',
-				},
-				{
-					name: '../core/processes',
-					message: 'Use processHost instead',
-				},
-				{
-					name: '../core/rpc',
-					message: 'Use protocol instead',
+					paths: [
+						{ name: '../core/sessionStore', message: 'Use sessionFingerprint instead' },
+						{ name: '../core/processes', message: 'Use processHost instead' },
+						{ name: '../core/rpc', message: 'Use protocol instead' },
+					],
+					patterns: [NO_MIGRATIONS],
 				},
 			],
 		},
