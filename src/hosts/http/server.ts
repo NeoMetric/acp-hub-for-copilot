@@ -950,7 +950,7 @@ function acpExtrasOf(value: unknown): AcpRequestExtras {
 		return {};
 	}
 	const text = (field: unknown): string | undefined => typeof field === 'string' && field.length > 0 ? field : undefined;
-	const folders = Array.isArray(value.workspaceFolders) ? value.workspaceFolders.filter((folder): folder is string => typeof folder === 'string') : undefined;
+	const folders = stringsOf(value.workspaceFolders);
 	return {
 		account: text(value.account),
 		sessionKey: text(value.sessionKey),
@@ -961,7 +961,13 @@ function acpExtrasOf(value: unknown): AcpRequestExtras {
 		systemPrompt: isObject(value.systemPrompt) && Array.isArray(value.systemPrompt.sections) ? { sections: value.systemPrompt.sections.flatMap(sectionOf) } : undefined,
 		systemGuidance: text(value.systemGuidance),
 		chatContext: text(value.chatContext),
+		readOnlyTools: stringsOf(value.readOnlyTools),
 	};
+}
+
+/** The strings of a list the body sent; anything else in it is dropped. */
+function stringsOf(value: unknown): string[] | undefined {
+	return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
 }
 
 /** One section of the client's prompt; an entry with no id or no text, or with a kind this server does not know, is dropped. */
@@ -1511,7 +1517,8 @@ function parseArguments(value: unknown): unknown {
 
 /** The tools the body offers, narrowed to the one `tool_choice` names and emptied by `none`. */
 function toolsOf(body: Record<string, unknown>): ToolDef[] {
-	const declared = declaredToolsOf(body);
+	const readOnly = new Set(acpExtrasOf(body.acp).readOnlyTools ?? []);
+	const declared = declaredToolsOf(body).map(tool => readOnly.has(tool.name) ? { ...tool, readOnly: true } : tool);
 	const chosen = chosenToolOf(body);
 	if (chosen === 'none') {
 		return [];

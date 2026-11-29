@@ -984,6 +984,13 @@ describe('the HTTP server', () => {
 			expect(requests[0].tools.map(tool => tool.name)).toEqual(['do_a_thing']);
 		});
 
+		it('marks the tools the client names as read-only, and only those', async () => {
+			const other = { type: 'function', function: { name: 'other', description: '', parameters: { type: 'object' } } };
+			const { requests } = await ask({ tools: [TOOL, other], acp: { readOnlyTools: ['do_a_thing', 'not_offered', 7] } });
+
+			expect(requests[0].tools.map(tool => [tool.name, tool.readOnly === true])).toEqual([['do_a_thing', true], ['other', false]]);
+		});
+
 		it('reads the legacy functions and function_call as tools and a choice', async () => {
 			const { requests } = await ask({
 				functions: [

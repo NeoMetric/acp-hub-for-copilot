@@ -108,4 +108,16 @@ describe('a session that lists its tools directly', () => {
 
 		expect(listed.map((tool: ToolDef) => tool.name)).toEqual(['read_file', 'run_shell']);
 	});
+
+	it('marks a read-only tool with readOnlyHint, so an agent may run it alongside others', async () => {
+		bridge = new McpBridge(NO_LOG, 60_000);
+		const endpoint = await bridge.registerSession([{ ...tools[1], readOnly: true }, tools[0]], async () => undefined);
+
+		const { tools: listed } = await rpc(endpoint, 'tools/list');
+
+		expect(listed.map((tool: { name: string; annotations?: unknown }) => [tool.name, tool.annotations])).toEqual([
+			['read_file', { readOnlyHint: true }],
+			['run_shell', undefined],
+		]);
+	});
 });
