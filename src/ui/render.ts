@@ -673,21 +673,24 @@ export function renderModels(models: ModelsView, notice?: string, options: { ref
 		const open = editing === agent.agentId;
 		const empty = agent.models.length === 0 ? '<p class="more">No models yet; press Refresh to load them.</p>' : '';
 		const rows = agent.models.map(model => {
-			const modelId = `<span class="sub mono">${escapeHtml(model.value)}</span>`;
+			// The id a client sends, the same one the server lists.
+			const fullId = escapeHtml(`${agent.agentId}/${model.value}`);
+			const modelId = `<span class="sub mono" title="${fullId}">${fullId}</span>`;
 			return open
-				? `<li>${nameInput(`name of ${model.default}`, `data-models="model" data-agent="${id}" data-model="${escapeHtml(model.value)}"`, model.name, model.default)}${modelId}</li>`
-				: `<li><span class="nm">${nameText(model.name, model.default)}</span>${modelId}</li>`;
+				? `<li class="editing">${nameInput(`name of ${model.default}`, `data-models="model" data-agent="${id}" data-model="${escapeHtml(model.value)}"`, model.name, model.default)}${modelId}</li>`
+				: `<li><span class="nm">${nameText(model.name, model.default)}</span>${modelId}`
+					+ `<button class="cp" type="button" data-action="copyModelId" data-id="${fullId}" aria-label="Copy ${fullId}" title="Copy ${fullId}">${icon('copy')}</button></li>`;
 		}).join('');
 		const table = agent.models.length === 0 ? '' : `<ul class="models">${rows}</ul>`;
 		const count = agent.models.length === 0 ? '' : `<span class="count">${agent.models.length} ${agent.models.length === 1 ? 'model' : 'models'}</span>`;
 		const head = open
 			? `<div class="group-head">${nameInput('provider name', `data-models="provider" data-agent="${id}"`, agent.provider.name, agent.provider.default)}`
 				+ `<span class="acts"><button class="btn sm" data-action="cancelNames" data-agent="${id}">Cancel</button><button class="btn primary sm" data-action="saveNames" data-agent="${id}">Save</button></span></div>`
-			: `<div class="group-head"><div class="group-title"><h2 class="name">${nameText(agent.provider.name, agent.provider.default)}</h2>${count}</div>`
+			: `<div class="group-head"><div class="group-title"><h2 class="name">${nameText(agent.provider.name, agent.provider.default)}</h2><span class="pfx mono">${id}/</span>${count}</div>`
 				+ `<span class="acts"><button class="btn sm" data-action="editNames" data-agent="${id}" aria-label="Rename ${escapeHtml(agent.provider.name)} and its models">Rename</button>${refresh}</span></div>`;
 		return `<section class="panel group" data-agent="${id}" tabindex="-1">${head}${table}${empty}</section>`;
 	}).join('');
-	return `<div class="page-head"><div><h1>Models</h1><p class="subtitle">Names shown in the model pickers. Use Rename to change a provider and its models; clearing a name restores the agent's own.</p></div></div>`
+	return `<div class="page-head"><div><h1>Models</h1><p class="subtitle">Rename changes the names in model pickers; ids stay fixed.</p></div></div>`
 		+ status
 		+ sections;
 }

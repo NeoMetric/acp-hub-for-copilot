@@ -159,6 +159,23 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		pendingAdds.delete(agentId);
 	}
 
+	/** Copies on the page itself; the button says Copied for a moment. A page without clipboard access copies nothing. */
+	function copyModelId(button: HTMLButtonElement): void {
+		const id = button.dataset.id;
+		if (!id || typeof navigator === 'undefined' || !navigator.clipboard) {
+			return;
+		}
+		const label = button.title;
+		navigator.clipboard.writeText(id).then(() => {
+			button.title = 'Copied';
+			button.setAttribute?.('aria-label', 'Copied');
+			setTimeout(() => {
+				button.title = label;
+				button.setAttribute?.('aria-label', label);
+			}, 1500);
+		}, () => undefined);
+	}
+
 	function focusField(selector: string): void {
 		(root.querySelector?.(selector) as HTMLInputElement | null | undefined)?.focus();
 	}
@@ -515,6 +532,10 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		}
 		if (action === 'refreshModels') {
 			transport.send({ type: 'refreshModels' });
+			return;
+		}
+		if (action === 'copyModelId') {
+			copyModelId(target);
 			return;
 		}
 		if (action === 'editNames') {

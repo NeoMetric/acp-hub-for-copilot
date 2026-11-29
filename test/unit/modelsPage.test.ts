@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ControlAction, ControlState, ModelsView } from '../../src/ui/messages';
 import { mountPage } from '../../src/ui/page';
 import { renderModels } from '../../src/ui/render';
@@ -32,20 +32,33 @@ describe('renderModels', () => {
 		expect(html).not.toContain('was Sonnet 5.5');
 	});
 
-	it('lists each model as its name with the id in mono underneath, without column labels', () => {
+	it('lists each model on one line as its name and the full id a client sends, with a copy button', () => {
 		const html = renderModels(VIEW);
 
-		expect(html).toContain('<li><span class="nm">Sonnet 5.5</span><span class="sub mono">sonnet</span></li>');
+		expect(html).toContain('<li><span class="nm">Sonnet 5.5</span><span class="sub mono" title="claude/sonnet">claude/sonnet</span>'
+			+ '<button class="cp" type="button" data-action="copyModelId" data-id="claude/sonnet" aria-label="Copy claude/sonnet" title="Copy claude/sonnet">');
 		expect(html).toContain('<span class="count">2 models</span>');
 		expect(html).not.toContain('Model id');
 		expect(html).not.toContain('Display name');
 		expect(html).not.toContain('<table');
 	});
 
-	it('keeps the model id visible under each input while editing', () => {
+	it('shows the prefix of the account beside its name', () => {
+		const html = renderModels({ agents: [{ ...VIEW.agents[0], agentId: 'claude-work' }] });
+
+		expect(html).toMatch(/<h2 class="name">[^]*<\/h2><span class="pfx mono">claude-work\/<\/span>/);
+		expect(html).toContain('claude-work/opus');
+	});
+
+	it('keeps the full id visible under each input while editing, without copy buttons', () => {
 		const html = renderModels(VIEW, undefined, { editing: 'claude' });
 
-		expect(html).toMatch(/data-model="sonnet"[^>]*>\s*<span class="sub mono">sonnet<\/span>/);
+		expect(html).toMatch(/data-model="sonnet"[^>]*>\s*<span class="sub mono" title="claude\/sonnet">claude\/sonnet<\/span>/);
+		expect(html).not.toContain('copyModelId');
+	});
+
+	it('explains Rename in one line', () => {
+		expect(renderModels(VIEW)).toContain('<p class="subtitle">Rename changes the names in model pickers; ids stay fixed.</p>');
 	});
 
 	it('turns the provider name and every model name of the agent into inputs, holding only chosen names', () => {
@@ -194,6 +207,25 @@ describe('the Models view of the page', () => {
 		expect(sent).toHaveLength(2);
 		expect(root.innerHTML).not.toContain('<input');
 	});
+	it('copies a model id on the page itself, sending nothing to the host', async () => {
+		const copied: string[] = [];
+		vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => { copied.push(text); } } });
+		try {
+			const { root, sent, button } = mount(STATE);
+			root.fire('click', button('showModels'));
+			sent.length = 0;
+			const copy = button('copyModelId', { id: 'claude/opus' });
+
+			root.fire('click', copy);
+			await Promise.resolve();
+
+			expect(copied).toEqual(['claude/opus']);
+			expect(sent).toEqual([]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('shows the progress bar while the host reports that it is refreshing', () => {
 		const { root, button, deliver } = mount(STATE);
 		root.fire('click', button('showModels'));

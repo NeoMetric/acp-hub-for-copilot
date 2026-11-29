@@ -33,8 +33,8 @@ describe('the Models view', () => {
 		expect(html.match(/<li>/g)).toHaveLength(3);
 	});
 
-	it('sets the model id in mono under the name', () => {
-		expect(html).toContain('<span class="sub mono">sonnet</span>');
+	it('sets the full model id in mono beside the name', () => {
+		expect(html).toContain('<span class="sub mono" title="claude/sonnet">claude/sonnet</span>');
 	});
 
 	it('puts Rename and an icon Refresh models in the group header', () => {

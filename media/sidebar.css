@@ -1012,12 +1012,108 @@ main {
 	margin: 0;
 }
 
+/* One line per model: its name, then the full id, cut with an ellipsis (the whole id is in its title), then copy. */
 .models > li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 32px;
+	padding: 4px 6px 4px 12px;
+	border-top: 1px solid var(--line);
+}
+
+.models > li > .nm,
+.models > li > .sub {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.models > li > .nm {
+	flex: 1 1 auto;
+}
+
+.models > li > .sub {
+	flex: 0 1 auto;
+	font-size: 12px;
+}
+
+.models > li.editing {
 	display: grid;
 	gap: 2px;
-	padding: 10px 16px;
-	border-top: 1px solid var(--line);
+	padding: 6px 12px;
+}
+
+.models > li.editing > .sub {
+	white-space: normal;
 	overflow-wrap: anywhere;
+}
+
+.group-title .pfx {
+	color: var(--mute);
+	font-size: 12px;
+}
+
+/* Out of rename, the head stays one line: a long account name is cut, never the buttons pushed below. */
+.group-head:has(> .group-title) {
+	flex-wrap: nowrap;
+}
+
+.group-head > .group-title {
+	flex-wrap: nowrap;
+	min-width: 0;
+}
+
+.group-title > .name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.group-title > .pfx,
+.group-title > .count,
+.group-head > .acts {
+	flex: none;
+	white-space: nowrap;
+}
+
+.cp {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--mute);
+	cursor: pointer;
+	opacity: 0;
+}
+
+.cp .i {
+	width: 14px;
+	height: 14px;
+}
+
+.cp:hover {
+	background: var(--hover);
+	color: var(--ink);
+}
+
+.models > li:hover .cp,
+.cp:focus-visible {
+	opacity: 1;
+}
+
+@media (hover: none) {
+	.cp {
+		opacity: 1;
+	}
 }
 
 .models > li:first-child {
