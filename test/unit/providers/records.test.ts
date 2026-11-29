@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigReader } from '../../../src/core/settings';
-import { copyProvidersForward, providerIdOf, readProviders, validateBaseUrl, validateHeader, validateHeaders, validateProviderLabel } from '../../../src/core/providerRecords';
+import { copyProvidersForward, readProviders, validateBaseUrl, validateHeader, validateHeaders } from '../../../src/core/providerRecords';
 
 function configOf(values: Record<string, unknown>): ConfigReader {
 	return { get: <T>(name: string) => values[name] as T | undefined };
 }
 
 describe('provider records', () => {
-	it('builds the id from prefix and slug', () => {
-		expect(providerIdOf('opencode', '  My  Work-- Key ')).toBe('opencode-my-work-key');
-	});
-
 	it('round-trips a default account alongside existing labelled records without renaming them', () => {
 		const stored = [
 			{ id: 'opencode', type: 'opencode-go', label: '', prefix: 'opencode', aliases: [] },
@@ -19,18 +15,6 @@ describe('provider records', () => {
 		const warnings: string[] = [];
 		expect(readProviders(configOf({ providerAccounts: stored }), message => warnings.push(message))).toEqual(stored);
 		expect(warnings).toEqual([]);
-	});
-
-	it('refuses bad labels and taken ids', () => {
-		expect(validateProviderLabel('', new Set(), 'opencode')).toMatch(/1 to 20/);
-		expect(validateProviderLabel('a'.repeat(21), new Set(), 'opencode')).toMatch(/1 to 20/);
-		expect(validateProviderLabel('wörk', new Set(), 'opencode')).toMatch(/letters, digits/);
-		expect(validateProviderLabel('- -', new Set(), 'opencode')).toMatch(/letters, digits/);
-		for (const label of ['-a', 'a-', 'a -']) {
-			expect(validateProviderLabel(label, new Set(), 'opencode')).toMatch(/start or end with a hyphen/);
-		}
-		expect(validateProviderLabel('Work', new Set(['opencode-work']), 'opencode')).toMatch(/already/);
-		expect(validateProviderLabel('Work', new Set(['claude', 'claude-work']), 'opencode')).toBeUndefined();
 	});
 
 	it('refuses reserved, CR/LF and malformed headers', () => {

@@ -1,9 +1,7 @@
-import { isValidPrefix, legacyProvider } from './accountNames';
-import { providerIdOf, type ProviderAdapter } from './provider';
+import { isValidPrefix, legacyProvider, prefixFor } from './accountNames';
+import type { ProviderAdapter } from './provider';
 import { findProviderAdapter } from './providers';
 import type { ConfigReader } from './settings';
-
-export { providerIdOf } from './provider';
 
 /** One key-based provider, as `config.json` stores it. */
 export interface ProviderRecord {
@@ -22,33 +20,12 @@ export const PROVIDERS_KEY = 'providerAccounts';
 /** The key the records were stored under before they had prefixes. Only read, never written. */
 export const LEGACY_PROVIDERS_KEY = 'providers';
 
-const MAX_LABEL_LENGTH = 20;
-
 const ID_SHAPE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const HEADER_NAME = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
 
 /** Headers the hub sets itself; a provider's extra headers may not replace them. */
 const RESERVED_HEADERS: ReadonlySet<string> = new Set(['authorization', 'content-type', 'host', 'content-length']);
-
-/** The message that says why the label cannot be used, or `undefined` when it can. */
-export function validateProviderLabel(label: string, takenIds: ReadonlySet<string>, idPrefix: string): string | undefined {
-	const trimmed = label.trim();
-	if (trimmed.length === 0 || trimmed.length > MAX_LABEL_LENGTH) {
-		return `The label must have 1 to ${MAX_LABEL_LENGTH} characters.`;
-	}
-	if (!/^[A-Za-z0-9 -]+$/.test(trimmed) || !/[A-Za-z0-9]/.test(trimmed)) {
-		return 'The label may use letters, digits, spaces and hyphens only.';
-	}
-	const id = providerIdOf(idPrefix, trimmed);
-	if (!ID_SHAPE.test(id)) {
-		return 'The label cannot start or end with a hyphen.';
-	}
-	if (takenIds.has(id)) {
-		return 'An agent, account or provider with this name already exists.';
-	}
-	return undefined;
-}
 
 /** The message that says why one header cannot be sent, or `undefined` when it can. */
 export function validateHeader(name: string, value: string): string | undefined {
@@ -107,7 +84,7 @@ export function readProviders(config: ConfigReader, warn: (message: string) => v
 			continue;
 		}
 		// Before the move, the first account of a type held the bare prefix whatever its name; any other was `<prefix>-<name>`.
-		if (!ID_SHAPE.test(record.id) || (legacy && record.id !== adapter.idPrefix && record.id !== providerIdOf(adapter.idPrefix, record.label))) {
+		if (!ID_SHAPE.test(record.id) || (legacy && record.id !== adapter.idPrefix && record.id !== prefixFor(adapter.idPrefix, record.label))) {
 			warn(`The provider "${record.id}" does not have a valid id and was ignored.`);
 			continue;
 		}

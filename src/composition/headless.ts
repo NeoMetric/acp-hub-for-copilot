@@ -186,7 +186,8 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		state: host.state,
 		writeConfig: (key, value) => host.writeSetting(key, value),
 		// Read on every call: accounts and providers are added while the server runs.
-		takenIds: () => new Set([...adapters.map(adapter => adapter.id), ...directory.list().map(provider => provider.id)]),
+		owners: () => prefixOwners(),
+		reservedBases: () => reservedBases(),
 		log,
 		usage,
 	});

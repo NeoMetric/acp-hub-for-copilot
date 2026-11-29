@@ -1,6 +1,7 @@
+import { aliasesAfterRename, nameProblem, newAccountKey, prefixFor, type PrefixOwner } from '../../core/accountNames';
 import { validateApiKey } from '../../core/auth';
 import { ProviderHttpError, type KeyCheck, type ProviderAdapter, type ProviderCall, type ProviderTypeEntry } from '../../core/provider';
-import { PROVIDERS_KEY, providerIdOf, validateBaseUrl, validateHeaders, validateProviderLabel, type ProviderRecord } from '../../core/providerRecords';
+import { PROVIDERS_KEY, validateBaseUrl, validateHeaders, type ProviderRecord } from '../../core/providerRecords';
 import { settingKey } from '../../core/settings';
 import type { UsageReading } from '../../core/adapter';
 import type { UsageState } from '../chat/usage';
@@ -48,7 +49,9 @@ export class ProviderControl {
 		secrets: SecretStore;
 		state: StateStore;
 		writeConfig(key: string, value: ConfigValue): Promise<void>;
-		takenIds(): ReadonlySet<string>;
+		/** Every account that holds a prefix, agents and providers alike. Read on each call. */
+		owners(): readonly PrefixOwner[];
+		reservedBases(): ReadonlySet<string>;
 		log: Log;
 		/** Where finished turns leave their cache figures; the same store the agent cards read. */
 		usage?: { get(agentId: string): UsageState };
@@ -118,8 +121,8 @@ export class ProviderControl {
 
 	/**
 	 * Adds an account: the key must be accepted and, for a type with meters, its usage read
-	 * before anything is saved. The first account of a type takes the bare id prefix, so its
-	 * models are `<prefix>/<model>`; later ones are `<prefix>-<name>`.
+	 * before anything is saved. A blank name takes the bare id prefix, so its models are
+	 * `<prefix>/<model>`; a name gives `<prefix>-<name>`. The id is random either way.
 	 */
 	async add(type: string, label: string, key: string): Promise<ProviderOutcome> {
 		const { directory } = this.deps;
@@ -131,22 +134,9 @@ export class ProviderControl {
 			return { ok: false, message: `An account of ${adapter.displayName} is being added already.` };
 		}
 		const name = label.trim();
-		const idOf = (): string => {
-			const taken = new Set([...this.deps.takenIds(), ...directory.list().map(provider => provider.id)]);
-			return taken.has(adapter.idPrefix) ? providerIdOf(adapter.idPrefix, name) : adapter.idPrefix;
-		};
-		const nameProblem = (): string | undefined => {
-			const existing = directory.list();
-			const taken = new Set([...this.deps.takenIds(), ...existing.map(provider => provider.id)]);
-			const problem = validateProviderLabel(name, taken.has(adapter.idPrefix) ? taken : new Set(), adapter.idPrefix);
-			if (problem) {
-				return problem.replace('The label', 'The name');
-			}
-			const same = existing.filter(provider => provider.adapter.type === type)
-				.some(provider => (provider.record.label.trim() || 'Default').toLowerCase() === name.toLowerCase());
-			return same ? 'An account with this name already exists.' : undefined;
-		};
-		const problem = nameProblem();
+		const prefix = prefixFor(adapter.idPrefix, name);
+		const problemOf = (): string | undefined => this.nameProblemOf(adapter, name) ?? this.pendingProblem(prefix, type);
+		const problem = problemOf();
 		if (problem) {
 			return { ok: false, message: problem };
 		}
@@ -189,13 +179,14 @@ export class ProviderControl {
 		}
 		const saved = await this.locked(async (): Promise<{ id: string } | ProviderOutcome> => {
 			// The checks ran outside the lock, so the name may have been taken meanwhile.
-			const late = nameProblem();
+			const late = problemOf();
 			if (late) {
 				return fail(late);
 			}
-			const id = idOf();
+			const taken = new Set([...this.deps.owners().map(owner => owner.key), ...directory.list().map(provider => provider.id)]);
+			const id = newAccountKey(adapter.idPrefix, taken);
 			const record: ProviderRecord = {
-				id, type: adapter.type, label: name, prefix: id, aliases: [],
+				id, type: adapter.type, label: name, prefix, aliases: [],
 				...(baseUrl !== adapter.defaultBaseUrl ? { baseUrl } : {}),
 				...(Object.keys(headers).length ? { headers: { ...headers } } : {}),
 			};
@@ -227,6 +218,44 @@ export class ProviderControl {
 		this.changed(id);
 		this.changed(type);
 		return keyProblem ? { ok: true, message: redactKey(keyProblem.message, secret) } : { ok: true };
+	}
+
+	/** Gives the account a new name. Its old prefix keeps reaching it as an alias until that is removed. */
+	rename(id: string, label: string): Promise<ProviderOutcome> {
+		return this.locked(async () => {
+			const provider = this.deps.directory.find(id);
+			if (!provider) {
+				return { ok: false, message: 'This provider is not configured.' };
+			}
+			const { adapter, record } = provider;
+			const prefix = prefixFor(adapter.idPrefix, label);
+			const problem = this.nameProblemOf(adapter, label, id) ?? this.pendingProblem(prefix);
+			if (problem) {
+				return { ok: false, message: problem };
+			}
+			const outcome = await this.editNow(id, stored => {
+				stored.label = label.trim();
+				stored.prefix = prefix;
+				stored.aliases = aliasesAfterRename(record, prefix);
+			});
+			if (outcome.ok) {
+				await this.deps.catalog.refresh(id);
+				this.changed(id);
+			}
+			return outcome;
+		});
+	}
+
+	removeAlias(id: string, alias: string): Promise<ProviderOutcome> {
+		return this.locked(async () => {
+			const provider = this.deps.directory.find(id);
+			if (provider && !provider.aliases.includes(alias)) {
+				return { ok: true };
+			}
+			return this.editNow(id, record => {
+				record.aliases = record.aliases.filter(item => item !== alias);
+			});
+		});
 	}
 
 	remove(id: string): Promise<void> {
@@ -398,17 +427,43 @@ export class ProviderControl {
 	}
 
 	private edit(id: string, change: (record: ProviderRecord) => void): Promise<ProviderOutcome> {
-		return this.locked(async () => {
-			const records = this.deps.directory.list().map(provider => provider.record);
-			const record = records.find(candidate => candidate.id === id);
-			if (!record) {
-				return { ok: false, message: 'This provider is not configured.' };
-			}
-			change(record);
-			await this.writeRecords(records);
-			this.changed(id);
-			return { ok: true };
+		return this.locked(() => this.editNow(id, change));
+	}
+
+	/** For a caller that holds the lock already. */
+	private async editNow(id: string, change: (record: ProviderRecord) => void): Promise<ProviderOutcome> {
+		const records = this.deps.directory.list().map(provider => provider.record);
+		const record = records.find(candidate => candidate.id === id);
+		if (!record) {
+			return { ok: false, message: 'This provider is not configured.' };
+		}
+		change(record);
+		await this.writeRecords(records);
+		this.changed(id);
+		return { ok: true };
+	}
+
+	private nameProblemOf(adapter: ProviderAdapter, name: string, self?: string): string | undefined {
+		return nameProblem({
+			owners: this.deps.owners(),
+			...(self === undefined ? {} : { self }),
+			group: adapter.type,
+			base: adapter.idPrefix,
+			typeName: adapter.displayName,
+			name,
+			reserved: this.deps.reservedBases(),
 		});
+	}
+
+	/** A prefix an add is about to save is not free, though no account holds it yet. */
+	private pendingProblem(prefix: string, exceptType?: string): string | undefined {
+		for (const [pendingType, pending] of this.adding) {
+			const base = this.deps.directory.adapterOf(pendingType)?.idPrefix;
+			if (pendingType !== exceptType && pending.step !== 'failed' && base !== undefined && prefixFor(base, pending.name) === prefix) {
+				return `\`${prefix}/\` is already used by an account being added. Choose another name.`;
+			}
+		}
+		return undefined;
 	}
 
 	/** Runs one change at a time, so two of them never read the records and then each write over the other. */

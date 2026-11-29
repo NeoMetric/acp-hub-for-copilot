@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { PrefixOwner } from '../../../src/core/accountNames';
 import type { ProviderAdapter } from '../../../src/core/provider';
 import { modelsStateKey } from '../../../src/core/modelInfo';
 import { settingKey } from '../../../src/core/settings';
@@ -34,7 +35,7 @@ describe('ProviderControl leaves agent ids alone', () => {
 
 	afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-	function build(): ProviderControl {
+	function build(extra: PrefixOwner[] = []): ProviderControl {
 		const directory = new ProviderDirectory({
 			settings: { get: <T>(name: string) => config[name] as T | undefined },
 			secrets: store.secrets,
@@ -48,10 +49,27 @@ describe('ProviderControl leaves agent ids alone', () => {
 			secrets: store.secrets,
 			state: store.state,
 			writeConfig: async (key, value) => { config[key] = value; },
-			takenIds: () => new Set(['claude']),
+			owners: () => [claude, ...extra, ...directory.list().map((provider): PrefixOwner => ({
+				key: provider.id, kind: 'provider', group: provider.record.type, base: provider.adapter.idPrefix,
+				name: provider.record.label, displayName: provider.displayName, prefix: provider.prefix, aliases: provider.aliases,
+			}))],
+			reservedBases: () => new Set(['claude', 'opencode']),
 			log: () => undefined,
 		});
 	}
+
+	const claude: PrefixOwner = { key: 'claude', kind: 'agent', group: 'claude', base: 'claude', name: '', displayName: 'Claude', prefix: 'claude', aliases: [] };
+	const claudeWork: PrefixOwner = { key: 'claude-abc123', kind: 'agent', group: 'claude', base: 'claude', name: 'Work', displayName: 'Claude · Work', prefix: 'opencode-work', aliases: ['opencode-lab'] };
+
+	it('refuses a name whose prefix an agent account holds or still reaches', async () => {
+		const control = build([claudeWork]);
+		expect((await control.add('opencode-go', 'work', 'sk-a')).message).toMatch(/already used by Claude/);
+		expect((await control.add('opencode-go', 'lab', 'sk-a')).message).toMatch(/still reaches Claude/);
+		expect((await control.add('opencode-go', 'free', 'sk-a')).ok).toBe(true);
+		const id = control.list()[0].id;
+		expect((await control.rename(id, 'work')).message).toMatch(/already used by Claude/);
+		expect((await control.rename(id, 'lab')).message).toMatch(/still reaches Claude/);
+	});
 
 	it('does not remove an agent secret, saved models or setting', async () => {
 		await build().remove('claude');
