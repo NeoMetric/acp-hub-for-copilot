@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as RegisterModule from '../../src/hosts/vscode/agentRuns/register';
 
 const mocks = vi.hoisted(() => ({
 	order: [] as string[],
@@ -10,6 +11,11 @@ const mocks = vi.hoisted(() => ({
 	logged: [] as Array<{ message: string; level?: string }>,
 	failWith: undefined as string | undefined,
 	disposed: 0,
+	/** Whether the mocked base activation has run; the window's services exist only after it. */
+	activated: false,
+	/** What the base activation hands the entry once it has run. */
+	services: { endpoint: async () => ({ baseUrl: 'http://127.0.0.1:1' }), promptFiles: {}, log: (_message: string, _level?: string): void => undefined } as Record<string, unknown>,
+	registered: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('vscode', () => ({
@@ -29,14 +35,22 @@ vi.mock('vscode', () => ({
 }));
 
 vi.mock('../../src/extension', () => ({
-	activate: async () => { mocks.order.push('base'); },
+	activate: async () => { mocks.order.push('activate'); mocks.activated = true; },
 	deactivate: async () => undefined,
-	hostServices: () => ({
-		endpoint: async () => ({ baseUrl: 'http://127.0.0.1:1' }),
-		promptFiles: {},
-		log: (message: string, level?: string) => { mocks.logged.push({ message, level }); },
-	}),
+	hostServices: () => mocks.activated ? mocks.services : undefined,
 }));
+
+// The real registration, observed: when it ran and what it was given.
+vi.mock('../../src/hosts/vscode/agentRuns/register', async importActual => {
+	const actual = await importActual<typeof RegisterModule>();
+	return {
+		registerAgentRuns: (deps: Record<string, unknown>) => {
+			mocks.order.push('registerAgentRuns');
+			mocks.registered.push(deps);
+			return actual.registerAgentRuns(deps as never);
+		},
+	};
+});
 
 import { activate } from '../../src/extension.native';
 
@@ -50,6 +64,9 @@ describe('the native entry', () => {
 		mocks.info.length = 0;
 		mocks.logged.length = 0;
 		mocks.disposed = 0;
+		mocks.activated = false;
+		mocks.registered.length = 0;
+		mocks.services.log = (message: string, level?: string): void => { mocks.logged.push({ message, level }); };
 	});
 
 	it('activates the normal extension first, and still resolves, when VS Code refuses the proposed APIs', async () => {
@@ -57,7 +74,8 @@ describe('the native entry', () => {
 
 		await expect(activate(contextOf() as never)).resolves.toBeUndefined();
 
-		expect(mocks.order).toEqual(['base']);
+		expect(mocks.order).toEqual(['activate', 'registerAgentRuns']);
+		expect(mocks.registered).toEqual([expect.objectContaining({ endpoint: mocks.services.endpoint, promptFiles: mocks.services.promptFiles, log: mocks.services.log })]);
 		expect(mocks.info).toHaveLength(1);
 		expect(mocks.info[0]).toContain('"enable-proposed-api": ["NeoMetric.acp-hub-for-copilot"]');
 		expect(mocks.info[0]).toContain('argv.json');
