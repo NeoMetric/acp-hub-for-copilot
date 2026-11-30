@@ -63,7 +63,13 @@ export function hostServices(): HostServices | undefined {
  * settings and their sign-in live in the server; nothing here knows which
  * agent is which beyond the registry's ids and display names.
  */
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+/** What an entry that builds on this activation asks of it. */
+export interface ActivateOptions {
+	/** Model vendors of the entry's own that the manifest rewrite at start must keep. */
+	readonly keptVendors?: readonly string[];
+}
+
+export async function activate(context: vscode.ExtensionContext, options: ActivateOptions = {}): Promise<void> {
 	const output = vscode.window.createOutputChannel('ACP Hub', { log: true });
 	const log = scopedLog(output);
 	// The server's own lines live in a channel of their own, so the window's channel shows only what the window did.
@@ -262,7 +268,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	}
 	// The manifest names the picker groups, so an installed extension lists one per account; a development host never writes its own source.
 	const manifestFile = path.join(extensionDir, 'package.json');
-	const baseVendors = new Set(REGISTRY.agents.map(agent => vendorOf(agent.id)));
+	const baseVendors = new Set([...REGISTRY.agents.map(agent => vendorOf(agent.id)), ...(options.keptVendors ?? [])]);
 	// VS Code knows only the groups of the manifest it loaded, and the Copilot CLI takes its models from one window,
 	// so a window that loaded without a group asks for its own reload even when another window wrote the group.
 	const loadedVendors = new Set(loadedVendorsOf(context.extension.packageJSON));

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
 	/** What the base activation hands the entry once it has run. */
 	services: { endpoint: async () => ({ baseUrl: 'http://127.0.0.1:1' }), promptFiles: {}, log: (_message: string, _level?: string): void => undefined } as Record<string, unknown>,
 	registered: [] as Array<Record<string, unknown>>,
+	/** The options the base activation was given. */
+	baseOptions: [] as unknown[],
 }));
 
 vi.mock('vscode', () => ({
@@ -35,7 +37,7 @@ vi.mock('vscode', () => ({
 }));
 
 vi.mock('../../src/extension', () => ({
-	activate: async () => { mocks.order.push('activate'); mocks.activated = true; },
+	activate: async (_context: unknown, options?: unknown) => { mocks.order.push('activate'); mocks.baseOptions.push(options); mocks.activated = true; },
 	deactivate: async () => undefined,
 	hostServices: () => mocks.activated ? mocks.services : undefined,
 }));
@@ -44,6 +46,7 @@ vi.mock('../../src/extension', () => ({
 vi.mock('../../src/hosts/vscode/agentRuns/register', async importActual => {
 	const actual = await importActual<typeof RegisterModule>();
 	return {
+		VENDOR: actual.VENDOR,
 		registerAgentRuns: (deps: Record<string, unknown>) => {
 			mocks.order.push('registerAgentRuns');
 			mocks.registered.push(deps);
@@ -66,6 +69,7 @@ describe('the native entry', () => {
 		mocks.disposed = 0;
 		mocks.activated = false;
 		mocks.registered.length = 0;
+		mocks.baseOptions.length = 0;
 		mocks.services.log = (message: string, level?: string): void => { mocks.logged.push({ message, level }); };
 	});
 
@@ -82,6 +86,16 @@ describe('the native entry', () => {
 		expect(mocks.logged.filter(entry => entry.message.includes('CANNOT use API proposal'))).toHaveLength(1);
 		// What was registered before the refusal is undone.
 		expect(mocks.disposed).toBe(2);
+	});
+
+	it('has the base activation keep the session type\'s model vendor in the manifest it rewrites', async () => {
+		mocks.failWith = 'something else broke';
+
+		await activate(contextOf() as never);
+
+		// The base activation rewrites the installed manifest's vendors at start; without this the
+		// next start no longer knows the vendor and the session type shows "No models available".
+		expect(mocks.baseOptions).toEqual([{ keptVendors: ['acp-hub-runs'] }]);
 	});
 
 	it('logs any other failure as an error and shows no notice', async () => {

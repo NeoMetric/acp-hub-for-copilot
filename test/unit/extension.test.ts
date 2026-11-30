@@ -415,6 +415,21 @@ describe('the extension is a client of the server', () => {
 		expect(mocks.info).toEqual([]);
 	});
 
+	it('keeps a vendor the entry asks it to keep when it rewrites the manifest', async () => {
+		prepareExtensionFolder({});
+		const manifest = path.join(extensionDir, 'package.json');
+		const written = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+		written.contributes.languageModelChatProviders.push({ vendor: 'Kept Vendor', displayName: 'Kept' });
+		fs.writeFileSync(manifest, `${JSON.stringify(written, null, '\t')}\n`);
+		const before = fs.readFileSync(manifest, 'utf8');
+
+		await activate(contextOf(1, written), { keptVendors: ['Kept Vendor'] });
+		await new Promise(resolve => setTimeout(resolve, 10));
+
+		expect(fs.readFileSync(manifest, 'utf8')).toBe(before);
+		expect(mocks.info).toEqual([]);
+	});
+
 	it('leaves the manifest alone unless the extension is installed', async () => {
 		onWindows();
 		storeWorkAccount();

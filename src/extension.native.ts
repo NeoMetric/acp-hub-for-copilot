@@ -5,7 +5,7 @@
 
 import * as vscode from 'vscode';
 import { activate as activateBase, hostServices } from './extension';
-import { registerAgentRuns } from './hosts/vscode/agentRuns/register';
+import { registerAgentRuns, VENDOR as RUNS_VENDOR } from './hosts/vscode/agentRuns/register';
 
 export { deactivate } from './extension';
 
@@ -18,7 +18,8 @@ const ARGV_NOTICE = 'ACP Hub sessions need VS Code to allow this extension\'s pr
  * session type uses proposed APIs, so a VS Code that does not allow them leaves the rest working.
  */
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
-	await activateBase(context);
+	// The base rewrites the installed manifest's vendors at start; without this the next start no longer knows the session type's models.
+	await activateBase(context, { keptVendors: [RUNS_VENDOR] });
 	const services = hostServices();
 	if (!services) {
 		return;

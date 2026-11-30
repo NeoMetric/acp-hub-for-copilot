@@ -19,7 +19,7 @@ import { runsClient } from './runsClient';
 
 const SESSION_TYPE = 'acp-hub';
 const PARTICIPANT = SESSION_TYPE;
-const VENDOR = 'acp-hub-runs';
+export const VENDOR = 'acp-hub-runs';
 const HISTORY_MISSING = '_Part of this chat\'s history is no longer available._';
 
 export interface AgentRunsDeps {
