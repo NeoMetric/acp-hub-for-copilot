@@ -149,6 +149,37 @@ describe('claude sessionParams', () => {
 		expect(toolsOf({ toolSearch: 'on' })).toEqual(['ToolSearch']);
 	});
 
+	describe('with the tool groups of a run', () => {
+		const paramsOf = (builtInTools: string[], settings?: AgentSettings) => claudeAdapter.sessionParams?.({ ...sessionInput, builtInTools, settings }) as { _meta: { disableBuiltInTools: boolean; claudeCode: { options: { tools: unknown; allowedTools: unknown } } } };
+
+		it('offers the tools of the enabled groups and leaves them to ask permission', () => {
+			const params = paramsOf(['read', 'edit', 'subagent']);
+
+			expect(params._meta.claudeCode.options.tools).toEqual(['Read', 'Edit', 'Write', 'NotebookEdit', 'Agent']);
+			expect(params._meta.disableBuiltInTools).toBe(false);
+			expect(params._meta.claudeCode.options.allowedTools).toEqual(['mcp__hub__*']);
+		});
+
+		it('adds the tool search tool when tool search is on', () => {
+			expect(paramsOf(['read'], { toolSearch: 'on' })._meta.claudeCode.options.tools).toEqual(['Read', 'ToolSearch']);
+		});
+
+		it('offers no built-in tool for no group, and ignores a group it does not know', () => {
+			const none = paramsOf([]);
+
+			expect(none._meta.claudeCode.options.tools).toEqual([]);
+			expect(none._meta.disableBuiltInTools).toBe(true);
+			expect(paramsOf(['nope'])._meta.claudeCode.options.tools).toEqual([]);
+		});
+
+		it('declares the groups a run can enable, and native sub-agents', () => {
+			expect(claudeAdapter.nativeSubagents).toBe(true);
+			expect(claudeAdapter.toolGroups?.map(group => [group.id, group.category])).toEqual([
+				['read', 'read'], ['search', 'search'], ['edit', 'edit'], ['shell', 'execute'], ['web', 'fetch'], ['subagent', 'subagent'], ['todo', 'other'],
+			]);
+		});
+	});
+
 	it('turns every built-in tool off and carries the system prompt', () => {
 		const params = claudeAdapter.sessionParams?.({ ...sessionInput, systemPromptAppend: 'guidance', model: 'claude-x' });
 
