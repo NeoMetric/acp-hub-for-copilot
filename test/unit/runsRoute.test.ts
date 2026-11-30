@@ -134,6 +134,10 @@ describe('the runs routes', () => {
 
 		expect(next.status).toBe(200);
 		expect(events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+		const log = await (await call(`${url}/v1/runs/${run.runId}`, 'GET')).json() as RunLogWire;
+		const turnOne = textOf(log.entries.filter(entry => entry.turn === 1 && entry.type === 'update') as RunEventWire[]);
+		expect(turnOne).toContain('"outcome":"cancelled"');
+		expect(turnOne).not.toContain('allow_once');
 	});
 
 	it('take an answer once, and answer 404 to the same id again', async () => {
@@ -180,6 +184,9 @@ describe('the runs routes', () => {
 
 		const second = await prompt(url, run.runId, 'again');
 		const body = await second.json() as { error: { message: string } };
+		// The refused prompt must not have touched the running turn.
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(events.some(event => event.type === 'end' || event.type === 'error')).toBe(false);
 		const cancelled = await call(`${url}/v1/runs/${run.runId}/cancel`, 'POST');
 		await reading;
 

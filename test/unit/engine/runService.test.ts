@@ -209,6 +209,9 @@ describe('RunService', () => {
 		await until(() => messageOf(first.events) === 'working' ? true : undefined, 'the agent to start');
 
 		expect(() => server.runs.prompt(runId, { prompt: text('again') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 409 }));
+		// The refused prompt must not have touched the running turn.
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(first.events.some(event => event.type === 'end' || event.type === 'error')).toBe(false);
 		server.runs.cancel(runId);
 		await first.done;
 
