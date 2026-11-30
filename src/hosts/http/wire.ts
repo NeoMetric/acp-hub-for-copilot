@@ -16,7 +16,7 @@ export const SERVER_NAME = 'acp-hub';
  * The version of this contract. A server that does not name a version is older
  * than this one and cannot be talked to.
  */
-export const API_VERSION = 5;
+export const API_VERSION = 6;
 
 /** `POST /shutdown`: asks a server that was given a way to stop to close, agents and all. */
 export const SHUTDOWN_ROUTE = '/shutdown';
@@ -40,6 +40,8 @@ export interface HealthWire {
 	apiVersion: number;
 	openSessions: number;
 	agents: Array<{ id: string; installed: boolean; openSessions: number }>;
+	/** Whether the server serves the Agent Runs API. */
+	runs: boolean;
 }
 
 /** One reasoning effort a model offers, as the picker shows it. */
@@ -125,4 +127,104 @@ export interface AcpRequestExtras {
 	 * forwarded with this request, but the session does not count them as part of the chat.
 	 */
 	transientTail?: number;
+}
+
+/** `POST /v1/runs`: opens a run, an agent session a client drives turn by turn. */
+export const RUNS_ROUTE = '/v1/runs';
+
+/** `GET /v1/runs/options`: the tool presets, and which of them each agent offers. */
+export const RUN_OPTIONS_ROUTE = '/v1/runs/options';
+
+/** What kind of work a tool does; a client labels each tool it offers with one. */
+export type ToolCategoryWire = 'read' | 'edit' | 'execute' | 'search' | 'fetch' | 'subagent' | 'other';
+
+/** A tool the client runs itself and offers to a run's agent. */
+export interface RunClientToolWire {
+	name: string;
+	description: string;
+	inputSchema: Record<string, unknown>;
+	category: ToolCategoryWire;
+	/** The tool's result is not known until the client has run it, so the agent waits on the client. */
+	liveExecute?: boolean;
+}
+
+/** One piece of a prompt, or of a stored prompt. */
+export type RunContentBlockWire =
+	| { type: 'text'; text: string }
+	| { type: 'image'; data: string; mimeType: string }
+	| { type: 'resource_link'; uri: string; name: string }
+	| { type: 'resource'; resource: { uri: string; text: string; mimeType?: string } };
+
+/** The body of `POST /v1/runs`. */
+export interface RunCreateWire {
+	model: string;
+	account?: string;
+	cwd: string;
+	preset: string;
+	clientTools: RunClientToolWire[];
+	/** The system prompt as sections; the agent's session is opened with them. */
+	instructions?: AcpPromptSection[];
+}
+
+/** What `POST /v1/runs` answers. */
+export interface RunCreatedWire {
+	runId: string;
+	agent: string;
+	model: string;
+	preset: string;
+}
+
+/** The body of `POST /v1/runs/{id}/prompt`. */
+export interface RunPromptWire {
+	prompt: RunContentBlockWire[];
+	model?: string;
+	instructions?: AcpPromptSection[];
+}
+
+/** One answer a permission request offers. */
+export interface RunPermissionOptionWire {
+	optionId: string;
+	name: string;
+	kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always';
+}
+
+/** What the agent waits on the client for during a turn; the client answers it on `/replies`. */
+export type RunRequestWire =
+	| { kind: 'permission'; id: string; title: string; permissionKind: 'edit' | 'execute' | 'fetch' | 'other'; detail?: string; toolCallId?: string; options: RunPermissionOptionWire[] }
+	| { kind: 'client_tool_call'; id: string; name: string; input: unknown };
+
+/** One event of a turn's stream. `update` carries an ACP session update as the agent sent it. */
+export type RunEventWire =
+	| { type: 'update'; update: Record<string, unknown> }
+	| { type: 'request'; request: RunRequestWire }
+	| { type: 'end'; stopReason: string }
+	| { type: 'error'; message: string };
+
+/** The body of `POST /v1/runs/{id}/replies`. */
+export type RunReplyWire =
+	| { id: string; permission: { optionId: string } | { cancelled: true } }
+	| { id: string; toolResult: { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean } };
+
+/** A tool preset, by the id a run is created with. */
+export interface RunPresetWire {
+	id: string;
+	name: string;
+}
+
+/** What `GET /v1/runs/options` answers. */
+export interface RunOptionsWire {
+	presets: RunPresetWire[];
+	agents: Array<{ key: string; displayName: string; presets: string[] }>;
+}
+
+/** One stored line of a run: a prompt, or an event, with the time and the turn it belongs to. */
+export type RunLogEntryWire = { at: number; turn: number } & ({ type: 'prompt'; prompt: RunContentBlockWire[] } | RunEventWire);
+
+/** What `GET /v1/runs/{id}` answers: the run's header and everything stored of it. */
+export interface RunLogWire {
+	runId: string;
+	agent: string;
+	model: string;
+	preset: string;
+	entries: RunLogEntryWire[];
 }

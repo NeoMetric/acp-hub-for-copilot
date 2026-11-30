@@ -17,19 +17,39 @@ const CLIENT_TAGS = [
 	'ide_selection', 'ide_opened_file', '<instructions>', '<attachments>', '<context>',
 ];
 
+/** Tools a client offers by name. The server never reads a client tool's name, so none may appear in it. */
+const CLIENT_TOOL_NAMES = [
+	'run_in_terminal', 'get_terminal_output', 'vscode_get_confirmation', 'vscode_get_terminal_confirmation',
+	'manage_todo_list', 'runSubagent',
+];
+
+async function bundleServer(): Promise<string> {
+	const result = await build({
+		entryPoints: ['src/main/server.ts'],
+		bundle: true,
+		platform: 'node',
+		format: 'cjs',
+		target: 'node20',
+		write: false,
+		logLevel: 'silent',
+		define: { __ACP_HUB_VERSION__: '"0.0.0-test"' },
+	});
+	return result.outputFiles.map(file => file.text).join('\n');
+}
+
 describe('the server bundle', () => {
+	it('names no tool of a client', async () => {
+		const code = await bundleServer();
+
+		for (const name of CLIENT_TOOL_NAMES) {
+			expect(code.includes(name), `dist/server.js would name ${name}`).toBe(false);
+		}
+	});
+
+	it.todo('serves the runs route');
+
 	it('names no tag of a client\'s prompt', async () => {
-		const result = await build({
-			entryPoints: ['src/main/server.ts'],
-			bundle: true,
-			platform: 'node',
-			format: 'cjs',
-			target: 'node20',
-			write: false,
-			logLevel: 'silent',
-			define: { __ACP_HUB_VERSION__: '"0.0.0-test"' },
-		});
-		const code = result.outputFiles.map(file => file.text).join('\n');
+		const code = await bundleServer();
 
 		expect(code.length).toBeGreaterThan(100_000);
 		for (const tag of CLIENT_TAGS) {

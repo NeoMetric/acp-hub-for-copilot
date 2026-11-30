@@ -544,7 +544,7 @@ async function sendHealth(composition: HeadlessComposition, response: http.Serve
 		openSessions += sessions;
 		agents.push({ id: adapter.id, installed: service !== undefined && await isInstalled(service, composition), openSessions: sessions });
 	}
-	const health: HealthWire = { status: 'ok', name: SERVER_NAME, version: VERSION, apiVersion: API_VERSION, openSessions, agents };
+	const health: HealthWire = { status: 'ok', name: SERVER_NAME, version: VERSION, apiVersion: API_VERSION, openSessions, agents, runs: true };
 	sendJson(response, 200, health);
 }
 
