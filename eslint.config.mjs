@@ -11,7 +11,9 @@ const NO_MIGRATIONS = {
 export default tseslint.config(
 	{
 		// Spikes are throwaway probes kept as evidence, not product code.
-		ignores: ['dist/**', 'out/**', 'node_modules/**', '.vscode-test/**', 'adapter/**', '*.vsix', 'docs/superpowers/spikes/**'],
+		ignores: ['dist/**', 'out/**', 'node_modules/**', '.vscode-test/**', 'adapter/**', '*.vsix', 'docs/superpowers/spikes/**',
+			// Typings vendored unchanged from microsoft/vscode; they are never edited by hand.
+			'src/hosts/vscode/agentRuns/proposed/**'],
 	},
 	js.configs.recommended,
 	...tseslint.configs.recommended,
