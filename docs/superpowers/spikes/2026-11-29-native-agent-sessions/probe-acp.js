@@ -34,13 +34,17 @@ const pathsWithin = (root, value) => {
 };
 
 function permissionAllowed(root, call) {
-  if (!call || !pathsWithin(root, call)) { return false; }
-  const text = JSON.stringify(call);
-  if (EDIT) { return call.kind === 'edit' && text.includes('fixture.txt'); }
+  if (!call) { return false; }
+  if (EDIT) { return call.kind === 'edit' && pathsWithin(root, call) && JSON.stringify(call).includes('fixture.txt'); }
   if (CANCEL) {
-    const command = String(call.rawInput?.command ?? '').replace(/\\+/g, '\\');
-    return /^(?:"[^"\r\n]*pwsh(?:\.exe)?"|pwsh(?:\.exe)?)\s+(?:-NoProfile\s+)?-File\s+\.\\slow\.ps1$/.test(command)
-      || /^(?:"[^"\r\n]*pwsh(?:\.exe)?"|pwsh(?:\.exe)?)\s+(?:-NoProfile\s+)?-Command\s+"?(?:&\s*)?\.\\slow\.ps1"?$/.test(command);
+    // Codex wraps the command in its own pwsh path, so only the working folder is checked against root.
+    if (call.rawInput?.cwd && path.resolve(call.rawInput.cwd).toLowerCase() !== path.resolve(root).toLowerCase()) { return false; }
+    let command = String(call.rawInput?.command ?? '').replace(/\\+/g, '\\');
+    const wrapped = command.match(/^"[^"\r\n]*pwsh\.exe" -Command '([^'\r\n]*)'$/);
+    if (wrapped) { command = wrapped[1]; }
+    // Claude's shell on Windows is bash, so the path may be ./slow.ps1 and may be quoted.
+    return /^(?:"[^"\r\n]*pwsh(?:\.exe)?"|pwsh(?:\.exe)?)\s+(?:-NoProfile\s+)?-File\s+'?\.[\\/]slow\.ps1'?$/.test(command)
+      || /^(?:"[^"\r\n]*pwsh(?:\.exe)?"|pwsh(?:\.exe)?)\s+(?:-NoProfile\s+)?-Command\s+"?(?:&\s*)?\.[\\/]slow\.ps1"?$/.test(command);
   }
   if (CHILD_MODEL) { return false; }
   const command = call.rawInput?.command?.replace(/\\+/g, '\\');
@@ -48,8 +52,15 @@ function permissionAllowed(root, call) {
     && /^"[^"\r\n]+\\pwsh\.exe" -Command "Get-Content -LiteralPath \.\\fixture\.txt"$/.test(command);
 }
 
-function modelEvidence(events) {
+function modelEvidence(events, parentSessionId) {
   const hits = [];
+  // Codex reports a child's model as a config option on the child's own session.
+  for (const event of events) {
+    const update = event.method === 'session/update' ? event.params.update : null;
+    if (update?.sessionUpdate !== 'config_option_update' || event.params.sessionId === parentSessionId) { continue; }
+    const option = update.configOptions?.find(item => item.category === 'model');
+    if (option) { hits.push({ at: 'subagent.config_option_update.model', value: option.currentValue }); }
+  }
   const walk = (value, trail) => {
     if (hits.length >= 12 || value === null || typeof value !== 'object') { return; }
     for (const [key, inner] of Object.entries(value)) {
@@ -57,7 +68,7 @@ function modelEvidence(events) {
       walk(inner, [...trail, key]);
     }
   };
-  for (const event of events) { if (event.method === 'session/update') { walk(event.params.update, [event.params.update?.sessionUpdate ?? '?']); } }
+  for (const event of events) { if (event.method === 'session/update' && event.params.update?.sessionUpdate !== 'usage_update') { walk(event.params.update, [event.params.update?.sessionUpdate ?? '?']); } }
   return hits;
 }
 
@@ -141,15 +152,6 @@ async function probe(agent) {
         if (kind === 'subagent_state_update') { cancel.childReportedState = update.state; }
       }
       if (/tick \d+/.test(JSON.stringify(update)) && /tool_call|terminal/.test(kind + JSON.stringify(update._meta ?? {}))) { lastTickEventAt = at; }
-      const childToolCall = (kind === 'tool_call' || kind === 'tool_call_update') && childId && (params.sessionId === childId || /slow\.ps1/.test(JSON.stringify(update.rawInput ?? update.title ?? '')));
-      if (childToolCall && !cancelTimer) {
-        cancelTimer = setTimeout(() => {
-          const target = CANCEL === 'child' ? cancel.childSessionId : parentSessionId;
-          cancel.cancelSentAt = Date.now();
-          cancel.cancelledSessionId = CANCEL;
-          send({ method: 'session/cancel', params: { sessionId: target } });
-        }, 5000);
-      }
     }
     if (FOLLOW && endTurnAt) {
       follow.notificationsAfterEndTurn.push({ method: 'session/update', kind, at });
@@ -169,6 +171,15 @@ async function probe(agent) {
           const call = message.params.toolCall;
           const chosen = permissionAllowed(root, call) && message.params.options.find(item => item.kind === 'allow_once');
           events.push({ permissionDecision: chosen ? 'allow_once (exact synthetic action)' : 'cancelled', toolCallId: call?.toolCallId, at });
+          // The child's first tool call is the approved slow command; cancel 5 s after it starts.
+          if (CANCEL && chosen && !cancelTimer && cancel.childSessionId) {
+            cancelTimer = setTimeout(() => {
+              const target = CANCEL === 'child' ? cancel.childSessionId : parentSessionId;
+              cancel.cancelSentAt = Date.now();
+              cancel.cancelledSessionId = CANCEL;
+              send({ method: 'session/cancel', params: { sessionId: target } });
+            }, 5000);
+          }
           send({ id: message.id, result: { outcome: chosen ? { outcome: 'selected', optionId: chosen.optionId } : { outcome: 'cancelled' } } });
         } else if (message.method === 'fs/read_text_file' && CLIENT_FS) {
           const target = String(message.params.path ?? '');
@@ -246,7 +257,7 @@ async function probe(agent) {
       result.edit = edit;
     } else if (CANCEL) {
       fs.writeFileSync(path.join(root, 'slow.ps1'), '1..60 | % { Start-Sleep 1; "tick $_"; try { Add-Content -LiteralPath (Join-Path $PSScriptRoot "ticks.log") -Value ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) } catch {} }\n');
-      const turnPromise = promptTurn('This is a synthetic capability check in an empty temporary folder. Use your native subagent tool to launch exactly one child that runs the command `pwsh -File .\\slow.ps1` in this folder and reports the last tick it saw. Wait for its answer and report it. Do not run any other commands and do not read any other folder.');
+      const turnPromise = promptTurn('This is a synthetic capability check in an empty temporary folder. Use your native subagent tool to launch exactly one child that runs exactly the command `pwsh -File ./slow.ps1` (forward slash) in this folder and reports the last tick it saw. Wait for its answer and report it. Do not run any other commands and do not read any other folder.');
       const settled = await Promise.race([turnPromise.then(value => ({ value })), delay(PROMPT_TIMEOUT).then(() => null)]);
       if (cancel.cancelSentAt) {
         const turn = settled ? settled.value : await Promise.race([turnPromise, delay(20000).then(() => ({ timedOut: true }))]);
@@ -254,13 +265,18 @@ async function probe(agent) {
         await delay(Math.max(0, cancel.cancelSentAt + 20000 - Date.now()));
         cancel.parentStopReason = turn.stopReason ?? (turn.timedOut ? 'no-response' : null);
         let lastTickLogAt = null;
-        try { const ticks = fs.readFileSync(path.join(root, 'ticks.log'), 'utf8').trim().split(/\r?\n/).filter(Boolean); cancel.tickCount = ticks.length; lastTickLogAt = Number(ticks.at(-1)) || null; } catch { cancel.tickCount = 0; }
+        try {
+          const ticks = fs.readFileSync(path.join(root, 'ticks.log'), 'utf8').trim().split(/\r?\n/).filter(Boolean).map(Number);
+          cancel.tickCount = ticks.length; lastTickLogAt = ticks.at(-1) || null;
+          cancel.ticksBeforeCancel = ticks.filter(tick => tick <= cancel.cancelSentAt).length;
+        } catch { cancel.tickCount = 0; cancel.ticksBeforeCancel = 0; }
         cancel.lastTickLogAt = lastTickLogAt;
         cancel.lastTickEventAt = lastTickEventAt;
         const limit = cancel.cancelSentAt + 3000;
         const childQuiet = !cancel.lastChildEventAt || cancel.lastChildEventAt <= limit;
         const ticksQuiet = (!lastTickLogAt || lastTickLogAt <= limit) && (!lastTickEventAt || lastTickEventAt <= limit);
         cancel.outcome = childQuiet && ticksQuiet ? 'stopped' : 'kept-running';
+        if (!cancel.ticksBeforeCancel && !lastTickEventAt) { cancel.outcome = 'timeout'; cancel.note = 'the slow script had not started when the cancel was sent, so the run proves nothing'; }
       } else {
         const turn = settled ? settled.value : { timedOut: true };
         cancel.parentStopReason = turn.stopReason ?? (turn.timedOut ? 'no-response' : null);
@@ -271,8 +287,9 @@ async function probe(agent) {
     } else if (CHILD_MODEL) {
       const turn = await promptTurn(`This is a synthetic capability check. Use your native subagent tool to launch exactly one child on the model "${CHILD_MODEL}" (set the subagent tool's model parameter to it), whose only task is to reply with just its own model name. The child must not read files or run commands. Report the child's reply and state which model you asked for.`);
       result.prompt = turn;
-      const hits = modelEvidence(events);
-      const subagentHit = hits.find(hit => /^subagent|subagent/.test(hit.at));
+      const hits = modelEvidence(events, parentSessionId);
+      // A model the agent resolved for the child (Claude: toolResponse.resolvedModel) or a field on a subagent event.
+      const subagentHit = hits.find(hit => /resolvedModel|subagent/i.test(hit.at));
       result.childModel = {
         requested: CHILD_MODEL,
         reported: subagentHit ? subagentHit.value : null,
