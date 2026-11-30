@@ -56,11 +56,11 @@ export function enabledGroupsFor(presetId: string, adapter: Pick<AgentAdapter, '
 	return enabledGroupsOf(presetId, adapter)?.map(group => group.id);
 }
 
-/** The client tools to offer beside those groups: a tool whose category an enabled group covers is dropped, and every `execute` tool is kept. */
+/** The client tools to offer beside those groups: a tool whose category an enabled group covers is dropped. Every `execute` tool is kept, and so is every `other` tool: `other` is the catch-all, so no group covers it. */
 export function clientToolsFor<T extends { readonly category: ToolCategory }>(enabled: readonly ToolGroupSpec[], clientTools: readonly T[]): T[] {
 	if (enabled.length === 0) {
 		return clientTools as T[];
 	}
 	const covered = new Set<ToolCategory>(enabled.map(group => group.category));
-	return clientTools.filter(tool => tool.category === 'execute' || !covered.has(tool.category));
+	return clientTools.filter(tool => tool.category === 'execute' || tool.category === 'other' || !covered.has(tool.category));
 }

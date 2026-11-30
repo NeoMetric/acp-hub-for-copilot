@@ -255,6 +255,20 @@ describe('RunService', () => {
 		expect(shape.indexOf('2:prompt')).toBeGreaterThan(shape.lastIndexOf('1:end'));
 	});
 
+	it('still registers a client tool of category other under agent-tools, though the agent has an other group', async () => {
+		const grouped: AgentAdapter = { ...mockAdapter(), toolGroups: [{ id: 'todo', label: 'Todo', category: 'other' }, { id: 'read', label: 'Read', category: 'read' }] };
+		const server = await start([{ adapter: grouped }]);
+		const { runId } = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [TOOL, { ...TOOL, name: 'read_thing', category: 'read' }] });
+
+		const turn = turnOf(server.runs, runId, 'tool');
+		const request = await requestOf(turn, 'client_tool_call');
+		server.runs.reply(runId, { id: request.id, toolResult: { content: [{ type: 'text', text: 'X1' }] } });
+		await turn.done;
+
+		expect(request).toMatchObject({ name: 'do_a_thing' });
+		expect(messageOf(turn.events)).toContain('X1');
+	});
+
 	it('lists the presets, and the ones each agent offers', async () => {
 		const grouped: AgentAdapter = { ...mockAdapter({ id: 'grouped' }), toolGroups: [{ id: 'read', label: 'Read', category: 'read' }] };
 		const server = await start([{ adapter: mockAdapter() }, { adapter: grouped }]);

@@ -51,6 +51,12 @@ describe('tool presets', () => {
 		expect(clientToolsFor([groups[3]], [b])).toEqual([b]);
 	});
 
+	it('keeps every `other` client tool, which no group covers', () => {
+		const misc = tool('misc', 'other');
+
+		expect(clientToolsFor([groups[5], groups[0]], [misc, tool('a', 'read')])).toEqual([misc]);
+	});
+
 	it('keeps every client tool when no group is enabled', () => {
 		const tools = [tool('a', 'read'), tool('b', 'execute')];
 
