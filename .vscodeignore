@@ -29,3 +29,4 @@ scripts/**
 storage-paths.json
 .impeccable/**
 PRODUCT.md
+package.native.json

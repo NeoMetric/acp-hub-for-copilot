@@ -8,6 +8,8 @@ const { version } = require("./package.json");
 
 const watch = process.argv.includes("--watch");
 const tests = process.argv.includes("--tests");
+// The native build bundles the entry that also registers the ACP Hub session type.
+const native = process.argv.includes("--native");
 
 /** @type {import('esbuild').BuildOptions} */
 const shared = {
@@ -33,7 +35,7 @@ const builds = tests
 	}]
 	: [{
 		...shared,
-		entryPoints: ["src/extension.ts"],
+		entryPoints: [native ? "src/extension.native.ts" : "src/extension.ts"],
 		outfile: "dist/extension.js",
 		minify: !watch
 	}, {

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
+import * as esbuild from 'esbuild';
 import { describe, expect, it } from 'vitest';
 import packageJson from '../../package.json';
+import nativeOverlay from '../../package.native.json';
 
 function ignoredPaths(): string[] {
 	return readFileSync('.vscodeignore', 'utf8').split(/\r?\n/).map(line => line.trim());
@@ -64,5 +66,57 @@ describe('packaging', () => {
 
 	it('runs the server the VSIX ships with npm run server', () => {
 		expect(packageJson.scripts.server).toBe('node dist/server.js');
+	});
+});
+
+/** What esbuild would bundle for an entry, without writing it. */
+async function bundleOf(entry: string): Promise<{ inputs: string[]; text: string }> {
+	const result = await esbuild.build({
+		entryPoints: [entry],
+		bundle: true,
+		platform: 'node',
+		format: 'cjs',
+		external: ['vscode'],
+		write: false,
+		metafile: true,
+		logLevel: 'silent',
+		define: { __ACP_HUB_VERSION__: '"test"' },
+	});
+	return { inputs: Object.keys(result.metafile.inputs), text: result.outputFiles[0].text };
+}
+
+describe('the native build', () => {
+	it('keeps every Agent Runs view module out of the Marketplace bundle', async () => {
+		const { inputs, text } = await bundleOf('src/extension.ts');
+
+		expect(inputs.filter(input => input.includes('agentRuns') || input.includes('extension.native'))).toEqual([]);
+		expect(text).not.toContain('createChatSessionItemController');
+	}, 60_000);
+
+	it('bundles the Agent Runs view into the native entry', async () => {
+		const { inputs, text } = await bundleOf('src/extension.native.ts');
+
+		expect(inputs.some(input => input.replace(/\\/g, '/').endsWith('src/hosts/vscode/agentRuns/register.ts'))).toBe(true);
+		expect(text).toContain('createChatSessionItemController');
+	}, 60_000);
+
+	it('merges the overlay over the manifest, keeping its identity', async () => {
+		const { mergeNative } = await import('../../scripts/package-native.mjs');
+		const merged = mergeNative(packageJson, nativeOverlay) as typeof packageJson & { enabledApiProposals: string[] };
+
+		expect(merged).toMatchObject({ name: packageJson.name, publisher: packageJson.publisher, version: packageJson.version, main: packageJson.main });
+		expect(merged.enabledApiProposals).toEqual(['chatSessionsProvider', 'chatParticipantAdditions', 'chatParticipantPrivate', 'chatProvider']);
+		expect(merged.engines.vscode).toBe('^1.148.0');
+		expect(merged.scripts['vscode:prepublish']).toBe('npm run compile:native');
+		const vendors = merged.contributes.languageModelChatProviders.map(provider => provider.vendor);
+		expect(vendors).toEqual([...packageJson.contributes.languageModelChatProviders.map(provider => provider.vendor), 'acp-hub-runs']);
+		expect(merged.contributes).toHaveProperty('chatSessions');
+		expect(merged.contributes.commands).toEqual(packageJson.contributes.commands);
+	});
+
+	it('leaves the Marketplace manifest without proposals or a session type', () => {
+		expect(packageJson).not.toHaveProperty('enabledApiProposals');
+		expect(packageJson.contributes).not.toHaveProperty('chatSessions');
+		expect(packageJson.engines.vscode).toBe('^1.105.0');
 	});
 });

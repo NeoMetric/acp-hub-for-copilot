@@ -249,6 +249,7 @@
 		"vscode:prepublish": "npm run compile",
 		"vscode:uninstall": "node ./dist/uninstall.js",
 		"compile": "npm run typecheck && node esbuild.js",
+		"compile:native": "npm run typecheck && node esbuild.js --native",
 		"typecheck": "tsc -p . --noEmit",
 		"watch": "node esbuild.js --watch",
 		"server": "node dist/server.js",
@@ -256,6 +257,7 @@
 		"test": "vitest run",
 		"test:smoke": "npm run compile && node esbuild.js --tests && vscode-test",
 		"package": "vsce package",
+		"package:native": "node scripts/package-native.mjs",
 		"generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-vendors.mts",
 		"generate:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-vendors.mts --check",
 		"corpus": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/corpus-from-dumps.mts"

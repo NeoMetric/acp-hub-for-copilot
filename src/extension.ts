@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { VSCODE_MIGRATIONS } from '../migrations/vscode';
 import { runMigrations } from './core/migrations';
-import { scopedLog } from './core/logging';
+import { scopedLog, type Log } from './core/logging';
 import { resolveNode } from './core/nodeRuntime';
 import { REGISTRY } from './core/registry';
 import { loadConfig } from './hosts/http/config';
@@ -23,7 +23,7 @@ import { copilotProvidersFile, syncAccountVendors } from './hosts/vscode/applyNa
 import { syncModels } from './hosts/vscode/syncModels';
 import { PromptFiles } from './hosts/vscode/promptFiles';
 import { replaceSystemPromptOf } from './hosts/vscode/promptSections';
-import { ServerLink } from './hosts/vscode/serverLink';
+import { ServerLink, type ServerEndpoint } from './hosts/vscode/serverLink';
 import { providerBodyOf } from './hosts/vscode/requestMapping';
 import { ServerProvider, type ServerProviderDeps } from './hosts/vscode/serverProvider';
 import { warmAgents } from './hosts/vscode/warmAgents';
@@ -40,6 +40,21 @@ const DEFAULT_IDLE_MINUTES = 30;
 
 /** The link this window owns, so `deactivate` stops the server this window started. */
 let link: ServerLink | undefined;
+
+/** What a build that adds its own surface to the window needs from this one. */
+export interface HostServices {
+	/** The server's endpoint, starting the server when this window may. */
+	endpoint(): Promise<ServerEndpoint>;
+	readonly promptFiles: PromptFiles;
+	readonly log: Log;
+}
+
+let services: HostServices | undefined;
+
+/** The window's services once `activate` has built them; `undefined` before. */
+export function hostServices(): HostServices | undefined {
+	return services;
+}
 
 /**
  * The window as a client of the ACP Hub server: it reaches or starts the
@@ -124,6 +139,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		serverLog,
 	});
 	link = binding;
+	services = {
+		endpoint: async () => {
+			const state = await binding.ensure();
+			if (state.kind !== 'ready') {
+				throw new Error(state.reason);
+			}
+			return state.endpoint;
+		},
+		promptFiles,
+		log,
+	};
 	// A server that cannot be used is named once per change, in the channel the user opens for it.
 	binding.onDidChange(state => {
 		if (state.kind === 'ready') {

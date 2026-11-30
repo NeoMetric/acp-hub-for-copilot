@@ -29,8 +29,24 @@ export interface AgentRunsDeps {
 	readonly log: Log;
 }
 
-/** Registers the ACP Hub session type: its models, its chats, their history and the request handler. */
+/**
+ * Registers the ACP Hub session type: its models, its chats, their history and the request handler.
+ * When one registration is refused, the ones made before it are undone and the error is thrown.
+ */
 export function registerAgentRuns(deps: AgentRunsDeps): vscode.Disposable {
+	const disposables: vscode.Disposable[] = [];
+	try {
+		build(deps, disposables);
+	} catch (error) {
+		for (const disposable of disposables) {
+			disposable.dispose();
+		}
+		throw error;
+	}
+	return vscode.Disposable.from(...disposables);
+}
+
+function build(deps: AgentRunsDeps, disposables: vscode.Disposable[]): void {
 	const { context, endpoint, log } = deps;
 	const client = runsClient(endpoint);
 	const store = new RunItemStore(context.globalState);
@@ -43,8 +59,6 @@ export function registerAgentRuns(deps: AgentRunsDeps): vscode.Disposable {
 	};
 
 	const handler = agentRunsHandler({ client, items: store, promptFiles: deps.promptFiles, log, agentOf: modelId => known.get(modelId)?.acp?.account });
-
-	const disposables: vscode.Disposable[] = [];
 
 	disposables.push(vscode.lm.registerLanguageModelChatProvider(VENDOR, {
 		provideLanguageModelChatInformation: async () => {
@@ -127,8 +141,6 @@ export function registerAgentRuns(deps: AgentRunsDeps): vscode.Disposable {
 			return { history, requestHandler: handler, options: chosen ? { [PRESET_GROUP]: chosen } : undefined };
 		},
 	}, participant));
-
-	return vscode.Disposable.from(...disposables);
 }
 
 function itemOf(controller: vscode.ChatSessionItemController, resource: string, label: string): vscode.ChatSessionItem {
