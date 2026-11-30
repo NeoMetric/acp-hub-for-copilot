@@ -20,7 +20,7 @@ export function transcriptOf(logs: readonly RunLogWire[]): string | undefined {
 				turns.set(entry.turn, turn);
 			}
 			if (entry.type === 'prompt') {
-				turn.prompt = entry.prompt.map(textOfBlock).join('\n');
+				turn.prompt = promptTextOf(entry.prompt);
 			} else if (entry.type === 'update' && entry.update.sessionUpdate === 'agent_message_chunk') {
 				const content = entry.update.content as { type?: unknown; text?: unknown } | undefined;
 				if (content?.type === 'text' && typeof content.text === 'string') {
@@ -49,6 +49,11 @@ export function transcriptOf(logs: readonly RunLogWire[]): string | undefined {
 
 function joined(blocks: readonly string[]): string {
 	return blocks.map(block => `\n\n${block}`).join('');
+}
+
+/** The words of a prompt, one line per block. */
+export function promptTextOf(blocks: readonly RunContentBlockWire[]): string {
+	return blocks.map(textOfBlock).join('\n');
 }
 
 function textOfBlock(block: RunContentBlockWire): string {
