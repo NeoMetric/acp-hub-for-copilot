@@ -84,11 +84,14 @@ async function main() {
     execFileSync(process.execPath, [path.resolve('node_modules', '@vscode', 'vsce', 'vsce'), 'package', '--allow-missing-repository', '--skip-license', '-o', vsix], { cwd: stage, stdio: 'inherit', windowsHide: true });
     const app = path.join(process.env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', '661626d0e7', 'resources', 'app');
     execFileSync(options.vscodeExecutablePath, [path.join(app, 'out', 'cli.js'), '--user-data-dir', userData, '--extensions-dir', path.join(root, 'extensions'), '--install-extension', vsix], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'inherit', windowsHide: true });
-    const child = spawn(options.vscodeExecutablePath, options.launchArgs, { env: { ...process.env, ...options.extensionTestsEnv, PROBE_AUTORUN: '1' }, stdio: 'inherit', windowsHide: process.env.PROBE_VISIBLE !== '1' });
+    // PROBE_MANUAL=1: a person drives the window; the run ends when they close it.
+    const manual = process.env.PROBE_MANUAL === '1';
+    if (manual && process.env.PROBE_VISIBLE !== '1') { throw new Error('PROBE_MANUAL=1 needs PROBE_VISIBLE=1'); }
+    const child = spawn(options.vscodeExecutablePath, options.launchArgs, { env: { ...process.env, ...options.extensionTestsEnv, ...(manual ? {} : { PROBE_AUTORUN: '1' }) }, stdio: 'inherit', windowsHide: process.env.PROBE_VISIBLE !== '1' });
     execution = new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('exit', code => {
-        if (code === 0 && fs.existsSync(path.join(root, 'complete.json'))) { resolve(); }
+        if (manual || (code === 0 && fs.existsSync(path.join(root, 'complete.json')))) { resolve(); }
         else { reject(new Error(`Normal probe failed (exit ${code}); see ${root}`)); }
       });
     });
