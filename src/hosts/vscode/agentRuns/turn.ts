@@ -29,6 +29,11 @@ export interface TurnInput {
 	readonly instructions?: AcpPromptSection[];
 }
 
+/** The preset of a chat: the one its first turn stored, else the dropdown's selection; undefined when neither. */
+export function presetFor(item: { readonly preset?: string } | undefined, selected: string | undefined): string | undefined {
+	return item?.preset ?? selected;
+}
+
 /**
  * Runs one chat turn on the chat's current run. A new run carries the chat on when there is none yet,
  * when the model belongs to another agent, or when the run was closed; it opens with a transcript of
@@ -39,6 +44,7 @@ export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortS
 	if (!item) {
 		throw new Error('This chat is not known to ACP Hub.');
 	}
+	const preset = presetFor(item, input.preset) ?? input.preset;
 	let runId = item.runs.at(-1);
 	let fresh = runId === undefined || item.agent !== input.agentKey;
 	for (let attempt = 0; ; attempt++) {
@@ -51,10 +57,10 @@ export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortS
 			const earlier = ports.items.get(input.resource)?.runs ?? [];
 			const logs = await Promise.all(earlier.map(id => ports.client.log(id).catch(() => undefined)));
 			const transcript = transcriptOf(logs.filter((log): log is RunLogWire => log !== undefined));
-			const created = await ports.client.create({ model: input.model, cwd: input.cwd, preset: input.preset, clientTools: input.clientTools, instructions: input.instructions });
+			const created = await ports.client.create({ model: input.model, cwd: input.cwd, preset, clientTools: input.clientTools, instructions: input.instructions });
 			runId = created.runId;
 			await ports.items.appendRun(input.resource, runId);
-			await ports.items.update(input.resource, { agent: input.agentKey, preset: input.preset });
+			await ports.items.update(input.resource, { agent: input.agentKey, preset });
 			if (transcript) {
 				prompt = [{ type: 'text', text: transcript }, ...input.prompt];
 			}

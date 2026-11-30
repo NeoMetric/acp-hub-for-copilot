@@ -14,12 +14,12 @@ import { historyOf } from './history';
 import { RunItemStore } from './itemStore';
 import { runModelsOf } from './models';
 import { toolPartOf } from './parts';
+import { lockedPresetGroup, PRESET_GROUP } from './presetGroup';
 import { runsClient } from './runsClient';
 
 const SESSION_TYPE = 'acp-hub';
 const PARTICIPANT = SESSION_TYPE;
 const VENDOR = 'acp-hub-runs';
-const PRESET_GROUP = 'preset';
 const HISTORY_MISSING = '_Part of this chat\'s history is no longer available._';
 
 export interface AgentRunsDeps {
@@ -157,8 +157,7 @@ function presetName(options: RunOptionsWire | undefined, id: string): string {
 function presetGroupsOf(options: RunOptionsWire | undefined, chosen: string | undefined): vscode.ChatSessionProviderOptionGroup[] {
 	const offered = options ? options.presets.filter(preset => options.agents.some(agent => agent.presets.includes(preset.id))) : [];
 	if (chosen) {
-		const item = { id: chosen, name: presetName(options, chosen), locked: true };
-		return [{ id: PRESET_GROUP, name: 'Tools', description: 'Which tools the agent may use', items: [item], selected: item }];
+		return [lockedPresetGroup(chosen, presetName(options, chosen))];
 	}
 	const initial = offered.find(preset => preset.id === 'agent-tools') ?? offered.find(preset => preset.id === 'client-tools') ?? offered[0];
 	const items = offered.map(preset => ({ id: preset.id, name: preset.name, default: preset.id === initial?.id }));

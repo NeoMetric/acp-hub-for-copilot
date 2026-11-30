@@ -12,13 +12,13 @@ import type { PromptFiles } from '../promptFiles';
 import { instructionFilesSection } from '../promptSections';
 import type { RunItemStore } from './itemStore';
 import { toolPartOf } from './parts';
+import { lockedPresetGroup, PRESET_GROUP } from './presetGroup';
 import { RunRenderer, type RunSurface } from './render';
 import { RequestAnswerer, type ApprovalPolicy, type RequestPorts, type ToolResultWire } from './requests';
 import type { RunsClient } from './runsClient';
 import { categoryOf } from './toolCategories';
-import { runTurn } from './turn';
+import { presetFor, runTurn } from './turn';
 
-const PRESET_GROUP = 'preset';
 const CONFIRMATION_TOOL = 'vscode_get_confirmation';
 /** The `permissionLevel` values that approve every tool call. */
 const AUTO_APPROVE_LEVELS: readonly string[] = ['autoApprove', 'autopilot'];
@@ -55,8 +55,9 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 			if (!deps.items.get(resource)) {
 				await deps.items.add({ resource, label: request.prompt.slice(0, 40) || 'New session', runs: [], created: Date.now() });
 			}
+			// The dropdown picks the preset for the first turn only; after that the chat's own preset wins.
 			const selected = chatContext.chatSessionContext?.inputState.groups.find(group => group.id === PRESET_GROUP)?.selected?.id;
-			const preset = selected ?? deps.items.get(resource)?.preset ?? await defaultPresetOf(deps.client, agentKey);
+			const preset = presetFor(deps.items.get(resource), selected) ?? await defaultPresetOf(deps.client, agentKey);
 
 			let dropped = droppedByChat.get(resource);
 			if (!dropped) {
@@ -86,6 +87,7 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 				clientTools,
 				instructions,
 			}, abort.signal);
+			await lockPreset(deps, chatContext.chatSessionContext?.inputState, deps.items.get(resource)?.preset);
 			return {};
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -95,6 +97,19 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 			cancellation.dispose();
 		}
 	};
+}
+
+/** Shows the chat's preset as chosen and locked in the live dropdown; a proposed API, so a refusal is only logged. */
+async function lockPreset(deps: HandlerDeps, inputState: vscode.ChatSessionInputState | undefined, preset: string | undefined): Promise<void> {
+	if (!inputState || !preset) {
+		return;
+	}
+	try {
+		const name = (await deps.client.options().catch(() => undefined))?.presets.find(candidate => candidate.id === preset)?.name ?? preset;
+		inputState.groups = [lockedPresetGroup(preset, name)];
+	} catch (error) {
+		deps.log(`Could not lock the tool preset of a chat: ${error instanceof Error ? error.message : String(error)}`, 'debug');
+	}
 }
 
 /** The preset a chat starts on when none was chosen: the agent's tools when it offers them. */

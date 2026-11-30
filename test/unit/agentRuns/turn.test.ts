@@ -7,7 +7,7 @@ import { RunItemStore } from '../../../src/hosts/vscode/agentRuns/itemStore';
 import { RunRenderer } from '../../../src/hosts/vscode/agentRuns/render';
 import { RequestAnswerer, type RequestPorts } from '../../../src/hosts/vscode/agentRuns/requests';
 import { RunClosedError, type RunsClient } from '../../../src/hosts/vscode/agentRuns/runsClient';
-import { runTurn, type TurnInput } from '../../../src/hosts/vscode/agentRuns/turn';
+import { presetFor, runTurn, type TurnInput } from '../../../src/hosts/vscode/agentRuns/turn';
 import type { RunCreateWire, RunEventWire, RunLogWire, RunPromptWire, RunReplyWire } from '../../../src/hosts/http/wire';
 
 const RESOURCE = 'acp-hub:/chat-1';
@@ -146,7 +146,8 @@ describe('runTurn', () => {
 		await runTurn(ports, input({ preset: 'client-tools' }), NEVER);
 		client.logs.set('run-1', earlierLog('run-1'));
 
-		await runTurn(ports, input({ model: 'codex/terra', agentKey: 'codex', preset: 'client-tools' }), NEVER);
+		// The dropdown now says something else; the chat keeps the preset its first turn chose.
+		await runTurn(ports, input({ model: 'codex/terra', agentKey: 'codex', preset: 'agent-tools' }), NEVER);
 
 		expect(client.created.at(-1)).toMatchObject({ model: 'codex/terra', preset: 'client-tools' });
 		expect(client.prompts.at(-1)!.input.prompt[0]).toMatchObject({ text: expect.stringContaining('earlier answer') });
@@ -237,5 +238,21 @@ describe('runTurn', () => {
 		client.scripts.push(async (_id, _input, emit) => { emit({ type: 'error', message: 'agent fell over' }); });
 
 		await expect(runTurn(ports, input(), NEVER)).rejects.toThrow('agent fell over');
+	});
+});
+
+describe('presetFor', () => {
+	it('keeps the stored preset over a different selection', () => {
+		expect(presetFor({ preset: 'client-tools' }, 'agent-tools')).toBe('client-tools');
+	});
+
+	it('takes the selection when nothing is stored', () => {
+		expect(presetFor({}, 'agent-tools')).toBe('agent-tools');
+		expect(presetFor(undefined, 'agent-tools')).toBe('agent-tools');
+	});
+
+	it('is undefined when there is neither, so the caller falls back to its default', () => {
+		expect(presetFor({}, undefined)).toBeUndefined();
+		expect(presetFor(undefined, undefined)).toBeUndefined();
 	});
 });
