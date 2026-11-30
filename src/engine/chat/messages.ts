@@ -7,17 +7,6 @@ import type { AcpContentBlock, AcpImageBlock, AcpTextBlock } from '../acp/protoc
 import type { ChatMessage, Part } from '../model/chat';
 import type { ConfigReader } from '../ports/state';
 
-const USER_REQUEST = /<userRequest>([\s\S]*?)<\/userRequest>/;
-const ATTACHMENTS = /<attachments>[\s\S]*?<\/attachments>/;
-/**
- * What the host knows about this turn alone: the clock, the files that changed,
- * the todo list, the terminal, the open editor, and the reminders it repeats
- * next to the request. The agent has no other way to see it, and it is only
- * ever sent with the turn it belongs to.
- */
-const TURN_STATE = /<(context|editorContext|reminderInstructions|toolReferences|notebookFormatInstructions)>[\s\S]*?<\/\1>/g;
-const CUSTOM_INSTRUCTIONS = /(?:^[^\n<]*user provided coding instructions[^\n]*\r?\n)?<instructions>[\s\S]*?<\/instructions>|<modeInstructions>[\s\S]*?<\/modeInstructions>/gm;
-
 /**
  * Takes the sections of its own prompt out of text the engine is about to
  * forward. The engine knows no section of any host's prompt, so the host that
@@ -41,27 +30,14 @@ const toolResultsOf = (message: ChatMessage): Array<Extract<Part, { type: 'tool-
 	message.parts.filter((part): part is Extract<Part, { type: 'tool-result' }> => part.type === 'tool-result');
 
 /**
- * What the user actually said, with the state of the turn it belongs to.
- * The host wraps a request in context of its own (the environment, the layout
- * of the workspace, the memory it loaded); the agent has its own for those, so
- * only the request, its attachments and the turn's state are kept. A message
- * that carries that context without a request, as the host sends it ahead of the
- * first one, comes out empty.
+ * The text of a user message as it is forwarded: as the client sent it, apart from the
+ * sections of the host's own prompt, which the host port takes out. The client prepares
+ * what the agent should read; the engine reads no tag of it.
  */
-export function promptTextOf(message: ChatMessage, stripHostSections: StripHostSections = NO_HOST_SECTIONS): string {
+export function forwardedTextOf(message: ChatMessage, stripHostSections: StripHostSections = NO_HOST_SECTIONS): string {
 	const text = textOf(message);
-	const request = USER_REQUEST.exec(text);
-	if (!request) {
-		// The instructions of the user and of the mode reach the agent through `customInstructionsBlock`.
-		const withoutContext = stripHostSections(text).replace(CUSTOM_INSTRUCTIONS, '');
-		return withoutContext === text ? text : withoutContext.trim();
-	}
-	const kept: string[] = [];
-	// Native puts what the user attached first, then the state of the turn, then the request.
-	kept.push(ATTACHMENTS.exec(text)?.[0] ?? '');
-	kept.push(...[...text.matchAll(TURN_STATE)].map(match => match[0]));
-	kept.push(request[1].trim());
-	return kept.filter(part => part).join('\n\n');
+	const stripped = stripHostSections(text);
+	return stripped === text ? text : stripped.trim();
 }
 
 /** The image blocks of a message, in the order the images were attached. */
@@ -266,7 +242,7 @@ export function toAcpContentBlocks(messages: readonly ChatMessage[], stripHostSe
 			continue;
 		}
 
-		const text = promptTextOf(message, stripHostSections);
+		const text = forwardedTextOf(message, stripHostSections);
 		if (text.trim().length > 0) {
 			blocks.push({ type: 'text', text });
 		}
@@ -340,7 +316,7 @@ export function toTranscriptBlock(messages: readonly ChatMessage[], options: Tra
 	for (const message of history) {
 		const lines: string[] = [];
 
-		const text = promptTextOf(message, stripHostSections).trim();
+		const text = forwardedTextOf(message, stripHostSections).trim();
 		if (text.length > 0) {
 			lines.push(text);
 		}

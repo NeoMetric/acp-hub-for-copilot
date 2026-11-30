@@ -4,14 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import { CUSTOM_INSTRUCTIONS, IDE_CONTEXT, SYSTEM_REMINDERS } from './messageTidy';
 
-/** Reminders Copilot adds to a user message, such as the tools or guidance in force. */
-const SYSTEM_REMINDERS = /<system_reminder>[\s\S]*?<\/system_reminder>\s*/g;
-
-/** What the editor had selected or open when the message was sent; it changes with the cursor, not with what was said. */
-const IDE_CONTEXT = /<(ide_selection|ide_opened_file)>[\s\S]*?<\/\1>\s*/g;
-
-const CUSTOM_INSTRUCTIONS = /(?:^[^\n<]*user provided coding instructions[^\n]*\r?\n)?<instructions>[\s\S]*?<\/instructions>|<modeInstructions>[\s\S]*?<\/modeInstructions>/gm;
 
 /** The role a system prompt arrives with; the stable API names only `User` and `Assistant`. */
 const SYSTEM_ROLE = 3;

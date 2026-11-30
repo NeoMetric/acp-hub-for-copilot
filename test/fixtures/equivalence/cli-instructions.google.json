@@ -5,7 +5,7 @@
 			"prompts": [
 				[
 					"s1",
-					"When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>",
+					"This conversation started before your current session did. What was said so far (oldest first; you have no other memory of it):\n<conversation_so_far>\nUser: When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>\n</conversation_so_far>\nThe user's current message follows. Respond only to it, using the conversation above as context.",
 					"<ide_selection>line 1</ide_selection>\nquestion 1"
 				]
 			],

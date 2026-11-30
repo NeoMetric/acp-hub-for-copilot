@@ -10,6 +10,7 @@ import type { AgentApi } from '../../../../src/engine/chat/types';
 import type { ChatMessage, ChatRequest, Part, PromptSection, ToolDef } from '../../../../src/engine/model/chat';
 import type { StreamEvent } from '../../../../src/engine/model/stream';
 import type { HostPort } from '../../../../src/engine/ports/host';
+import { tidyRequest } from '../../../../src/hosts/vscode/messageTidy';
 import { FakeAgent, FakeBridge } from './fakeAgent';
 
 /** How the simulated client wraps what the user says. */
@@ -23,11 +24,33 @@ export interface Recorded {
 }
 
 /**
- * Turns a request into what the client sends the server. Today the server tidies
- * the text itself, so the request goes as it is.
+ * Turns a request into what the client sends the server. The VS Code extension tidies
+ * the user's messages and sends the instructions apart (`tidyRequest`, as `bodyOf` does);
+ * the CLI has nothing in between, so its request goes as it is.
  */
-export function outgoing(request: ChatRequest, _mode: Mode): ChatRequest {
-	return request;
+export function outgoing(request: ChatRequest, mode: Mode): ChatRequest {
+	if (mode === 'cli') {
+		return request;
+	}
+	const words = request.messages.map(message => message.role === 'user' && !message.parts.some(part => part.type === 'tool-result')
+		? { text: message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n'), textOnly: message.parts.every(part => part.type === 'text') }
+		: undefined);
+	const tidied = tidyRequest(words);
+	const messages = request.messages.map((message, index): ChatMessage => {
+		const text = tidied.texts[index];
+		if (text === undefined) {
+			return message;
+		}
+		const images = message.parts.filter(part => part.type === 'image');
+		const parts: Part[] = [...(text.length > 0 ? [{ type: 'text' as const, text }] : []), ...images];
+		return { role: 'user', parts: parts.length > 0 ? parts : [{ type: 'text', text: '' }] };
+	});
+	return {
+		...request,
+		messages,
+		...(tidied.instructions === undefined ? {} : { instructions: tidied.instructions }),
+		...(tidied.transientTail === 0 ? {} : { transientTail: tidied.transientTail }),
+	};
 }
 
 const SYSTEM: ChatMessage = { role: 'system', parts: [{ type: 'text', text: 'You are a coding assistant. Work in /work.' }] };

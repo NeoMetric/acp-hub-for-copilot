@@ -12,15 +12,10 @@
 			"results": []
 		},
 		{
-			"op": "prompt result",
-			"prompts": [
-				[
-					"s1",
-					"<context>\nThe current date and time is 2026-11-30T10:00:02.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nalso check the tests"
-				]
-			],
+			"op": "result",
+			"prompts": [],
 			"results": [
-				"read: ok"
+				"read: ok\n<context>\nThe current date and time is 2026-11-30T10:00:02.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nalso check the tests"
 			]
 		},
 		{
