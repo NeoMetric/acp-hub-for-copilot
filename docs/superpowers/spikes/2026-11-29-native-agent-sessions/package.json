@@ -1,0 +1,46 @@
+{
+  "name": "acp-hub-session-spike",
+  "displayName": "ACP Hub Session Spike",
+  "publisher": "neometric-spike",
+  "version": "0.0.7",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "enabledApiProposals": [
+    "chatSessionsProvider",
+    "chatParticipantAdditions",
+    "chatParticipantPrivate",
+    "chatProvider"
+  ],
+  "contributes": {
+    "chatSessions": [
+      {
+        "type": "acp-hub",
+        "name": "acphub",
+        "displayName": "ACP Hub",
+        "icon": "$(hubot)",
+        "welcomeTitle": "ACP Hub",
+        "welcomeMessage": "Agents run their own tools; VS Code shows what they did.",
+        "inputPlaceholder": "Ask an agent (spike: a fake agent answers)",
+        "description": "Agents running their own tools",
+        "order": 5,
+        "requiresCustomModels": true,
+        "capabilities": {
+          "supportsFileAttachments": true
+        },
+        "canDelegate": true
+      }
+    ],
+    "languageModelChatProviders": [
+      {
+        "vendor": "acp-hub-spike",
+        "displayName": "ACP Hub (spike)"
+      }
+    ]
+  },
+  "license": "MIT"
+}
