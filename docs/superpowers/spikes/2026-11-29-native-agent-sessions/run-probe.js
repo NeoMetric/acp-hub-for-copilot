@@ -5,7 +5,30 @@ const net = require('node:net');
 const { spawn, execFileSync } = require('node:child_process');
 const { runTests } = require(path.resolve('node_modules', '@vscode', 'test-electron'));
 
+// Copies the renderer's confirmation-card evidence into results.json next to the handler's own answers.
+function mergeConfirm(root) {
+  const resultsFile = path.join(root, 'results.json');
+  const rendererFile = path.join(root, 'renderer.json');
+  if (!fs.existsSync(resultsFile) || !fs.existsSync(rendererFile)) { return; }
+  const records = JSON.parse(fs.readFileSync(resultsFile, 'utf8'));
+  const record = records.find(entry => entry.prompt === 'probe:confirm');
+  if (!record?.confirm) { return; }
+  const log = JSON.parse(fs.readFileSync(rendererFile, 'utf8')).at(-1)?.confirmLog ?? [];
+  const menu = log.find(entry => entry.event === 'menu');
+  record.confirm.cards = log.filter(entry => entry.event === 'card').map(entry => ({ n: entry.n, buttons: entry.buttons }));
+  record.confirm.confirmMenu = menu?.labels ?? [];
+  record.confirm.picked = log.find(entry => entry.event === 'picked')?.label ?? null;
+  record.confirm.driverLog = log.map(({ at, ...rest }) => rest);
+  record.confirm.secondCardDrawn = record.confirm.cards.some(card => card.n >= 2);
+  fs.writeFileSync(resultsFile, JSON.stringify(records, null, 2));
+}
+
 async function main() {
+  if (process.env.PROBE_CONFIRM === '1' && process.env.PROBE_VISIBLE !== '1') {
+    // A hidden window hides cards and breaks shell integration, which would read as a false negative.
+    console.error('PROBE_CONFIRM=1 needs PROBE_VISIBLE=1');
+    process.exit(1);
+  }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-native-probe-'));
   const workspace = path.join(root, 'workspace');
   fs.mkdirSync(workspace);
@@ -72,6 +95,7 @@ async function main() {
   } else { execution = runTests(options); }
   const test = execution.finally(() => { state.finished = true; });
   await Promise.all([test, require('./capture-renderer').capture(port, root, state)]);
+  if (process.env.PROBE_CONFIRM === '1') { mergeConfirm(root); }
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

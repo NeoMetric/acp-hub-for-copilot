@@ -33,6 +33,50 @@ const APPROVAL_DRIVER = `(() => {
   } else { fire(skip); }
 })();`;
 
+/**
+ * Confirmation-card driver (PROBE_CONFIRM=1). Acts only on cards that mention example.invalid.
+ * Card 1: records every button and every dropdown item, then picks the first enabled item containing "Session",
+ * or else the Allow button. Any later card is skipped, so a second "yes" without a card can only come from a grant.
+ */
+const CONFIRM_DRIVER = `(() => {
+  const C = window.__confirm ??= { n: 0, log: [], pendingAt: 0, allow: null };
+  const fire = el => { for (const t of ['mousedown', 'mouseup', 'click']) el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); };
+  const off = el => el.classList.contains('disabled') || !!el.querySelector('.disabled') || el.getAttribute('aria-disabled') === 'true';
+  const cardOf = el => { for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) { if (e.innerText?.includes('example.invalid')) return e; } };
+  if (C.pendingAt) {
+    // The dropdown is the last menu opened; other menus on screen are not part of the card.
+    const items = [...(([...document.querySelectorAll('.monaco-menu')].at(-1))?.querySelectorAll('.action-item') ?? [])].filter(i => i.textContent.trim());
+    if (items.length) {
+      const labels = items.map(i => i.textContent.trim() + (off(i) ? ' [disabled]' : ''));
+      const target = items.find(i => /session/i.test(i.textContent) && !off(i));
+      C.log.push({ at: Date.now(), event: 'menu', labels });
+      if (target) { C.log.push({ at: Date.now(), event: 'picked', label: target.textContent.trim() }); fire(target.querySelector('.action-label') ?? target); }
+      else if (C.allow) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); C.log.push({ at: Date.now(), event: 'picked', label: C.allow.textContent.trim() }); fire(C.allow); }
+      C.pendingAt = 0;
+    } else if (Date.now() - C.pendingAt > 5000) {
+      C.log.push({ at: Date.now(), event: 'menu-missing' });
+      if (C.allow) { C.log.push({ at: Date.now(), event: 'picked', label: C.allow.textContent.trim() }); fire(C.allow); }
+      C.pendingAt = 0;
+    }
+    return;
+  }
+  const label = b => b.textContent.trim();
+  const candidate = [...document.querySelectorAll('.monaco-button')].find(b => b.offsetParent && !b.dataset.probeSeen && /^(Allow|Skip|Yes|No|Deny|Cancel|Accept|Reject)/i.test(label(b)) && cardOf(b));
+  if (!candidate) return;
+  const card = cardOf(candidate);
+  const buttons = [...card.querySelectorAll('.monaco-button')].filter(b => b.offsetParent);
+  for (const b of buttons) b.dataset.probeSeen = '1';
+  C.n++;
+  C.log.push({ at: Date.now(), event: 'card', n: C.n, buttons: buttons.map(label), text: card.innerText.slice(0, 300) });
+  const skip = buttons.find(b => /^(Skip|No|Deny|Cancel|Reject)/i.test(label(b)));
+  if (C.n === 1) {
+    C.allow = buttons.find(b => /^Allow/i.test(label(b))) ?? buttons.find(b => b !== skip && !b.classList.contains('monaco-dropdown-button'));
+    const toggle = card.querySelector('.monaco-dropdown-button');
+    if (toggle) { fire(toggle); C.pendingAt = Date.now(); }
+    else { C.log.push({ at: Date.now(), event: 'no-dropdown' }); if (C.allow) fire(C.allow); }
+  } else if (skip) { fire(skip); }
+})();`;
+
 exports.capture = async (port, root, state) => {
   let target;
   const deadline = Date.now() + 20000;
@@ -75,7 +119,7 @@ exports.capture = async (port, root, state) => {
       const response = await rpc('Runtime.evaluate', {
         expression: (process.env.PROBE_TERMINAL === '1'
           ? '(() => { const t = document.body?.innerText ?? ""; if (t.includes("node ticker.js") && /Run \\w+ command\\?/.test(t)) { const b = [...document.querySelectorAll(".monaco-button")].find(e => e.textContent.trim() === "Allow"); if (b && !b.dataset.probeClicked) { b.dataset.probeClicked = "1"; b.click(); } } })();'
-          : '') + (process.env.PROBE_APPROVALS === '1' ? APPROVAL_DRIVER : '') + '(() => { if (!document.body) return null; for (const e of document.querySelectorAll(".chat-used-context [aria-expanded=false]")) { if (!e.dataset.probeExpanded) { e.dataset.probeExpanded="1"; e.click(); } } return JSON.stringify({probeLog: window.__probe?.log, text: document.body.innerText, cards: [...document.querySelectorAll(".chat-tool-invocation-part, .chat-terminal-tool-progress-part, .chat-subagent-part")].map(e => ({className:e.className,text:e.textContent,visibleText:e.innerText,nested:!!e.parentElement.closest(".chat-subagent-part")}))}); })()',
+          : '') + (process.env.PROBE_APPROVALS === '1' ? APPROVAL_DRIVER : '') + (process.env.PROBE_CONFIRM === '1' ? CONFIRM_DRIVER : '') + '(() => { if (!document.body) return null; for (const e of document.querySelectorAll(".chat-used-context [aria-expanded=false]")) { if (!e.dataset.probeExpanded) { e.dataset.probeExpanded="1"; e.click(); } } return JSON.stringify({probeLog: window.__probe?.log, confirmLog: window.__confirm?.log, text: document.body.innerText, cards: [...document.querySelectorAll(".chat-tool-invocation-part, .chat-terminal-tool-progress-part, .chat-subagent-part")].map(e => ({className:e.className,text:e.textContent,visibleText:e.innerText,nested:!!e.parentElement.closest(".chat-subagent-part")}))}); })()',
         returnByValue: true,
       });
       if (response.exceptionDetails) { throw new Error(JSON.stringify(response.exceptionDetails)); }

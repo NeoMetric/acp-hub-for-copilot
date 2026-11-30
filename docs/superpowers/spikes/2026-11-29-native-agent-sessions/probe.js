@@ -1,3 +1,14 @@
+// G5: how a listed tool shows that it has no implementation (VS Code 1.148.0, build 661626d0e7).
+// Source: resources/app/out/vs/workbench/workbench.desktop.main.js (minified, line 3808), class LanguageModelToolsService
+// (vs/workbench/contrib/chat/common/tools/languageModelToolsService.ts):
+//  - A tool entry is { data, impl }. registerToolData adds the entry; registerToolImplementation (col ~6097) sets `impl`
+//    later and throws if the tool was not contributed or already has one.
+//  - getTools (col ~6381) filters only on `when`, the chat.extensionTools.enabled setting, isPermitted and
+//    isToolEnabledForModel. It never looks at `impl`, so vscode.lm.tools lists tools without an implementation.
+//  - The extension API (LanguageModelToolInformation: name, description, inputSchema, tags, source) has no field for it.
+//  - The only signal is invokeTool (col ~11433): when `impl` is missing it activates `onLanguageModelTool:<id>`, looks
+//    again, then throws Error(`Tool <id> does not have an implementation registered.`). That check runs before input
+//    validation, so the message is reliable. `callable` below uses it, and never invokes a tool with side effects.
 const vscode = require('vscode');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,6 +38,26 @@ exports.handle = async (request, context, stream, token) => {
           toolInvocationToken: request.toolInvocationToken,
         }, token);
         record.approvals.push({ elapsed: Date.now() - started, content: result.content.map(part => part.value) });
+        write();
+      }
+      record.done = true;
+      return {};
+    }
+    if (request.prompt === 'probe:confirm') {
+      // Two identical confirmations in a row; the renderer driver answers the first card and skips any second one.
+      record.confirm = { first: null, second: null, firstElapsed: null, secondElapsed: null, secondCardDrawn: null };
+      for (const key of ['first', 'second']) {
+        const started = Date.now();
+        try {
+          const result = await vscode.lm.invokeTool('vscode_get_confirmation', {
+            input: { title: 'Probe fetch', message: 'Fetch https://example.invalid?', confirmationType: 'basic' },
+            toolInvocationToken: request.toolInvocationToken,
+          }, token);
+          record.confirm[key] = result.content.map(part => part.value).join('');
+        } catch (error) {
+          record.confirm[key] = `error: ${error.message}`;
+        }
+        record.confirm[`${key}Elapsed`] = Date.now() - started;
         write();
       }
       record.done = true;
@@ -122,6 +153,38 @@ exports.handle = async (request, context, stream, token) => {
   }
 };
 
+const SIDE_EFFECT_TOOL = /terminal|edit|create|delete|rename|run|install|fetch|browser|confirm/i;
+const SAFE_INPUTS = () => {
+  const target = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'probe.js');
+  return {
+    vscode_listCodeUsages: { symbol: 'value', uri: target.toString(), lineContent: 'const value = 1;' },
+    copilot_getErrors: { filePaths: [target.fsPath] },
+    manage_todo_list: { todoList: [{ id: 1, title: 'Synthetic callable check', status: 'completed' }] },
+  };
+};
+
+// Invokes only tools that cannot change anything: no required input (or a known harmless input) and no side-effect name.
+async function writeCallable() {
+  const known = SAFE_INPUTS();
+  const callable = [];
+  for (const tool of vscode.lm.tools) {
+    if (SIDE_EFFECT_TOOL.test(tool.name)) { callable.push({ name: tool.name, implemented: false, how: 'skipped' }); continue; }
+    const input = known[tool.name] ?? ((tool.inputSchema?.required ?? []).length ? undefined : {});
+    if (input === undefined) { callable.push({ name: tool.name, implemented: false, how: 'skipped' }); continue; }
+    const source = new vscode.CancellationTokenSource();
+    const timer = setTimeout(() => source.cancel(), 8000);
+    try {
+      await vscode.lm.invokeTool(tool.name, { input }, source.token);
+      callable.push({ name: tool.name, implemented: true, how: 'invoked ok' });
+    } catch (error) {
+      const missing = /does not have an implementation registered|was not contributed/.test(error.message);
+      callable.push({ name: tool.name, implemented: !missing, how: missing ? 'invokeTool: no implementation' : `invoked, threw: ${String(error.message).slice(0, 160)}` });
+    } finally { clearTimeout(timer); source.dispose(); }
+  }
+  const file = path.join(path.dirname(process.env.PROBE_RESULTS), 'inventory.json');
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), callable }, null, 2));
+}
+
 exports.run = async () => {
   const extension = vscode.extensions.getExtension('neometric-spike.acp-hub-session-spike');
   assert.ok(extension);
@@ -137,6 +200,7 @@ exports.run = async () => {
     commands: commands.filter(command => /chat/i.test(command) && /session|open|cancel/i.test(command)),
     tools: vscode.lm.tools,
   }, null, 2));
+  await writeCallable();
   await vscode.commands.executeCommand('vscode.open', vscode.Uri.parse('acp-hub:/probe-session'));
   await vscode.commands.executeCommand('workbench.action.chat.open', {
     query: 'probe:inspect', modelSelector: { vendor: 'acp-hub-spike' },
@@ -189,6 +253,16 @@ exports.run = async () => {
     while (!records[3]?.done && !records[3]?.error && Date.now() < approvalDeadline) { await delay(100); }
     assert.equal(records[3]?.done, true, 'Approval probe did not finish');
     assert.equal(records[3].approvals.length, 3);
+  }
+  if (process.env.PROBE_CONFIRM === '1') {
+    await vscode.commands.executeCommand('workbench.action.chat.open', {
+      query: 'probe:confirm', modelSelector: { vendor: 'acp-hub-spike' }, blockOnResponse: true,
+    });
+    const confirmDeadline = Date.now() + 120000;
+    const confirmRecord = () => records.find(r => r.prompt === 'probe:confirm');
+    while (!confirmRecord()?.done && !confirmRecord()?.error && Date.now() < confirmDeadline) { await delay(100); }
+    assert.equal(confirmRecord()?.done, true, 'Confirmation probe did not finish');
+    await delay(1500);
   }
   fs.writeFileSync(path.join(path.dirname(process.env.PROBE_RESULTS), 'complete.json'), JSON.stringify({ passed: true }));
 };
