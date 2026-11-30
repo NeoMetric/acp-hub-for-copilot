@@ -62,7 +62,8 @@ export function runsClient(endpoint: () => Promise<ServerEndpoint>): RunsClient 
 				if (signal.aborted) {
 					return;
 				}
-				if (error instanceof ServerChatError && error.status === 409 && error.code === RUN_CLOSED_CODE) {
+				// A server that restarted knows no run, so an old run is as good as closed.
+				if (error instanceof ServerChatError && (error.status === 404 || (error.status === 409 && error.code === RUN_CLOSED_CODE))) {
 					throw new RunClosedError(error.message);
 				}
 				throw error;

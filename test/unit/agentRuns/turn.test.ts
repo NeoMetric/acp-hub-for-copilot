@@ -116,6 +116,21 @@ describe('runTurn', () => {
 		expect(items.get(RESOURCE)?.runs).toEqual(['run-1', 'run-2']);
 	});
 
+	it('continues in a new run with the transcript when the chat points at a run an earlier server held', async () => {
+		const { client, items, ports } = setup();
+		await items.add({ resource: RESOURCE, label: 'chat', runs: ['old-run'], agent: 'claude', preset: 'agent-tools', created: 1 });
+		client.logs.set('old-run', earlierLog('old-run'));
+		client.scripts.push(() => Promise.reject(new RunClosedError('Unknown run.')));
+
+		const result = await runTurn(ports, input(), NEVER);
+
+		expect(result).toEqual({ stopReason: 'end_turn' });
+		expect(client.created).toHaveLength(1);
+		expect(client.prompts.at(-1)!.runId).toBe('run-1');
+		expect(client.prompts.at(-1)!.input.prompt[0]).toMatchObject({ text: expect.stringContaining('earlier answer') });
+		expect(items.get(RESOURCE)?.runs).toEqual(['old-run', 'run-1']);
+	});
+
 	it('gives up when the new run is closed too', async () => {
 		const { client, items, ports } = setup();
 		await openChat(items);

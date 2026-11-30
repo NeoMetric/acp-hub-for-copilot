@@ -93,6 +93,12 @@ describe('runsClient', () => {
 		await expect(client.prompt('r1', PROMPT, () => undefined, new AbortController().signal)).rejects.toBeInstanceOf(RunClosedError);
 	});
 
+	it('throws RunClosedError on a 404, which is what a restarted server answers for an old run', async () => {
+		const client = await serve((_request, response) => json(response, 404, { error: { message: 'Unknown run.' } }));
+
+		await expect(client.prompt('r1', PROMPT, () => undefined, new AbortController().signal)).rejects.toBeInstanceOf(RunClosedError);
+	});
+
 	it('throws a ServerChatError with the server\'s message on any other 409', async () => {
 		const client = await serve((_request, response) => json(response, 409, { error: { message: 'A turn is already running in this run.', code: null } }));
 
