@@ -111,6 +111,35 @@ describe('the chat wire', () => {
 		expect(server.host.chatWideContextOf(request.messages.slice(0, 1))).toBe('<environment_info>Windows</environment_info>');
 	});
 
+	it('reads the instructions and the transient tail from the acp extras', async () => {
+		const server = await start();
+		const model = await firstModel(server.url);
+		const requests = recordEngine(plainTurn);
+
+		await post(`${server.url}/v1/chat/completions`, { ...chat(model), acp: { instructions: 'Use tabs.', transientTail: 1 } });
+		await post(`${server.url}/v1/chat/completions`, { ...chat(model), acp: { transientTail: -1 } });
+		await post(`${server.url}/v1/chat/completions`, { ...chat(model), acp: { transientTail: 1.5 } });
+
+		expect(requests[0]).toMatchObject({ instructions: 'Use tabs.', transientTail: 1 });
+		expect(requests[1].transientTail).toBeUndefined();
+		expect(requests[2].transientTail).toBeUndefined();
+		expect(requests[1].instructions).toBeUndefined();
+	});
+
+	it('keeps an empty user message in its place', async () => {
+		const server = await start();
+		const model = await firstModel(server.url);
+		const requests = recordEngine(plainTurn);
+
+		await post(`${server.url}/v1/chat/completions`, {
+			model,
+			messages: [{ role: 'user', content: '' }, { role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }, { role: 'user', content: 'again' }],
+		});
+
+		expect(requests[0].messages.map(message => message.role)).toEqual(['user', 'user', 'assistant', 'user']);
+		expect(requests[0].messages[0].parts).toEqual([{ type: 'text', text: '' }]);
+	});
+
 	it('takes the system message of a stock client as its guidance, and the extension\'s own acp guidance over it', async () => {
 		const server = await start();
 		const model = await firstModel(server.url);

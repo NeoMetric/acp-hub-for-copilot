@@ -1,6 +1,6 @@
 # Server-anchored chat matching
 
-Status: design approved 2026-11-30, not started. Replaces `2026-11-29-client-owned-message-profiles-design.md` (never
+Status: design approved 2026-11-30; built on branch feat/server-anchored-matching (plan `docs/superpowers/plans/2026-11-30-server-anchored-chat-matching.md`). The corpus capture, the live check and the release (rollout step 5) are still to do. Replaces `2026-11-29-client-owned-message-profiles-design.md` (never
 built). Follows `2026-11-22-client-owned-system-prompt-design.md`, which left the per-message Copilot
 tag parsing out of scope.
 
@@ -45,6 +45,10 @@ Claude, Codex and Google through the 2.0.0 server. Notes: session file `spike-an
 
 - Codex reads 0% from the cache after any fork or new session, and Google rewinds in place at about
   50%. Both happen today and are agent-side; this design neither fixes nor worsens them.
+- Google's figures are whole turns: `agy acp` reports only the sums of a turn (see
+  `src/adapters/googleTranscript.ts`). About 50% is a cold first call, which reads nothing from the
+  cache, averaged with warm later calls. A Google run passes when the first call after an edit reads
+  0% and the calls after it read the cache again.
 - **The trap.** Cutting at the *deepest* reply the request still holds would go further than today in
   two rows. For Claude that is a gain. For Google it is a loss: the deeper reply may survive only in a
   copied conversation, and a copy has a new id, which means 0% from the cache. Hence the rule below.
@@ -115,7 +119,12 @@ For a chat with a live or saved session holding anchors `A = a1..an`, and the re
    before `ak` (`findEditFork` / `forkReuse`), with each agent's fork policy as today. `k = 0` means
    no checkpoint: new session plus transcript, as today.
 4. No session under this key: today's fork search over the other saved sessions, with "the candidate's
-   anchors up to the checkpoint are a prefix of `R`" in place of the message-hash prefix.
+   anchors up to the checkpoint are a prefix of `R`" in place of the message-hash prefix. Each anchor
+   also carries a hash of the raw messages the session took before it (its lead), and a candidate
+   counts only when the request has the same messages before each anchor. Unrelated chats can get
+   replies of the same text (found live on 2026-11-30: two scripted chats whose replies were all
+   "ok 1".."ok 4"), and a copy keeps its messages verbatim. The chat's own session is never held to
+   leads, since a client may render its own earlier messages afresh.
 
 **The tail (my call).** A session can already have read user messages after its last anchor: a turn
 that ended before any output (stopped, or failed), or messages forwarded with tool results. The

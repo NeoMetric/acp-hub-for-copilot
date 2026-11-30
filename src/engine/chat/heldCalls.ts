@@ -5,7 +5,7 @@
 
 import type { ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
-import { firstMessageAfterReply, hostAdditionParts, skillContextAfterReply } from './messages';
+import { partsJoiningTurn } from './messages';
 import type { ActiveTurn } from './types';
 import type { ChatMessage } from '../model/chat';
 
@@ -94,13 +94,15 @@ export function releaseHeldToolCalls(turn: ActiveTurn, log: Log): void {
 	}
 }
 
-/** Settles pending tool calls with the results the host just returned. */
+/**
+ * Settles pending tool calls with the results the host just returned. Whatever else arrived with
+ * them, such as a notice, a message the user typed meanwhile or the calls the client made on its
+ * own, joins the turn next to the last result, as it would reach a native model.
+ */
 export function resolveToolResults(turn: ActiveTurn, messages: readonly ChatMessage[], log: Log): boolean {
 	const settled: Array<{ settle: { resolve: (content: readonly ToolResult['content'][number][], isError: boolean) => void }; content: readonly ToolResult['content'][number][]; isError: boolean }> = [];
-	const skillContext = skillContextAfterReply(messages);
 
-	// A background-command notification can add an assistant message after a
-	// pending result. Only matching call IDs can settle the current calls.
+	// The client can add messages after a pending result. Only matching call IDs can settle the current calls.
 	for (const message of messages) {
 		if (message.role !== 'user') {
 			continue;
@@ -114,25 +116,18 @@ export function resolveToolResults(turn: ActiveTurn, messages: readonly ChatMess
 				continue;
 			}
 			turn.pending.delete(part.callId);
-			let content: readonly ToolResult['content'][number][] = part.content;
-			if (skillContext?.callId === part.callId) {
-				const included = content.some(item => item.type === 'text' && item.text.includes(skillContext.text));
-				if (!included) {
-					content = [...content, { type: 'text', text: skillContext.text }];
-				}
-				log(`Skill context (${skillContext.text.length} characters) ${included ? 'already present in' : 'appended to'} tool result.`, 'debug');
-			}
-			settled.push({ settle: pending, content, isError: part.isError === true });
+			settled.push({ settle: pending, content: part.content, isError: part.isError === true });
 		}
 	}
 
-	// A notice the host added while the tools ran, such as a background agent that finished, and what
-	// the host read for it, reach the agent next to the last result, as they would reach a native model.
-	const notices = settled.length > 0 ? hostAdditionParts(messages, firstMessageAfterReply(messages)) : [];
-	if (notices.length > 0) {
-		const last = settled[settled.length - 1];
-		last.content = [...last.content, ...notices];
-		log(`Handing ${notices.length} part(s) the host added after its notice to the agent with the tool result.`);
+	const last = settled.at(-1);
+	if (last) {
+		// Text the result already holds is not sent twice.
+		const joining = partsJoiningTurn(messages).filter(part => part.type !== 'text' || !last.content.some(item => item.type === 'text' && item.text.includes(part.text)));
+		if (joining.length > 0) {
+			last.content = [...last.content, ...joining];
+			log(`Handing ${joining.length} part(s) that came with the tool results to the agent next to the last one.`);
+		}
 	}
 	for (const { settle, content, isError } of settled) {
 		settle.resolve(content, isError);

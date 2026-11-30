@@ -8,6 +8,7 @@ import { acpModelValue, effortOf } from '../../core/models';
 import type { ChatMessage } from '../../engine/model/chat';
 import type { AcpRequestExtras } from '../http/wire';
 import type { CustomFile } from './customizations';
+import { tidyRequest } from './messageTidy';
 import { promptSectionsOf } from './promptSections';
 import { readOnlyToolsOf } from './readOnlyTools';
 import { chatIdOf, chatLabelOf, chatWideContextOf, resolveCwd, sessionKey, stripHostSections, systemGuidanceOf, workspaceFoldersOf } from './identity';
@@ -70,11 +71,12 @@ export function bodyOf(
 	const tools = options.tools ?? [];
 	const sections = promptSectionsOf({ agentId, guidance, files: prompt.files, tools: tools.map(tool => ({ name: tool.name, inputSchema: tool.inputSchema })) });
 	const readOnlyTools = readOnlyToolsOf(tools);
+	const tidied = tidiedMessagesOf(messages.flatMap(message => wireMessagesOf(message)));
 	const body: ChatBody = {
 		model: `${agentId}/${acpModelValue(model.id)}`,
 		stream: true,
 		stream_options: { include_usage: true },
-		messages: messages.flatMap(message => wireMessagesOf(message)),
+		messages: tidied.messages,
 		...(tools.length > 0 ? { tools: tools.map(toolOf) } : {}),
 		...(effort === undefined ? {} : { reasoning_effort: effort }),
 		acp: {
@@ -87,9 +89,37 @@ export function bodyOf(
 			...(sections === undefined ? {} : { systemPrompt: { sections } }),
 			...(chatContext === undefined ? {} : { chatContext }),
 			...(readOnlyTools.length === 0 ? {} : { readOnlyTools }),
+			...(tidied.instructions === undefined ? {} : { instructions: tidied.instructions }),
+			...(tidied.transientTail === 0 ? {} : { transientTail: tidied.transientTail }),
 		},
 	};
 	return body;
+}
+
+/**
+ * The messages as the agent should read them: what the user said with the state of its turn,
+ * each message in its place even when nothing of it is left, so the server counts them as it
+ * always has. The instructions and the count of trailing reminders travel in the extras.
+ */
+function tidiedMessagesOf(wire: readonly WireMessage[]): { messages: WireMessage[]; instructions: string | undefined; transientTail: number } {
+	const words = wire.map(message => {
+		if (message.role !== 'user' || !Array.isArray(message.content)) {
+			return undefined;
+		}
+		const items = message.content as readonly WireContent[];
+		return { text: items.flatMap(item => item.type === 'text' ? [item.text] : []).join('\n'), textOnly: items.every(item => item.type === 'text') };
+	});
+	const tidied = tidyRequest(words);
+	const messages = wire.map((message, index): WireMessage => {
+		const text = tidied.texts[index];
+		if (text === undefined) {
+			return message;
+		}
+		const images = (message.content as readonly WireContent[]).filter(item => item.type === 'image_url');
+		const content: WireContent[] = [...(text.length > 0 ? [{ type: 'text' as const, text }] : []), ...images];
+		return { role: 'user', content: content.length > 0 ? content : '' };
+	});
+	return { messages, instructions: tidied.instructions, transientTail: tidied.transientTail };
 }
 
 /**

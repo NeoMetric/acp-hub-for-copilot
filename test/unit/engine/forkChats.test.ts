@@ -110,7 +110,10 @@ class FakeAgent {
 			await new Promise<void>(resolve => { this.release = resolve; });
 		}
 		if (!this.silent) {
-			const text = `reply ${++this.messages}`;
+			// The reply names the question it answers, so a chat the test writes holds the replies the agent gave.
+			const question = /question (\d+)/.exec(blocks.at(-1)?.text ?? '')?.[1];
+			const text = `reply ${question ?? this.messages + 1}`;
+			this.messages++;
 			handlers.onText(text);
 			handlers.onUpdate?.({ sessionUpdate: 'agent_message_chunk', messageId: `${sessionId}-m${this.messages}`, content: { type: 'text', text } } as never);
 		}
@@ -218,7 +221,7 @@ function chat(turn: number, edits: Record<number, string> = {}): ChatMessage[] {
 	for (let index = 1; index <= turn; index++) {
 		messages.push(user(edits[index] ?? `question ${index}`));
 		if (index < turn) {
-			messages.push(assistant(`answer ${index}`));
+			messages.push(assistant(`reply ${index}`));
 		}
 	}
 	return messages;
@@ -537,10 +540,10 @@ describe('forking a chat at a checkpoint', () => {
 		await send(chat(2));
 
 		const [entry] = state.values.get(storeKey) as SavedSession[];
-		expect(entry.version).toBe(2);
+		expect(entry.version).toBe(3);
 		expect(entry.checkpoints).toMatchObject([
-			{ messages: 3, messageId: 's1-m1', fingerprint: messageFingerprintOf('reply 1'), occurrence: 1, messageCounts: { [messageFingerprintOf('reply 1')]: 1 } },
-			{ messages: 5, messageId: 's1-m2', fingerprint: messageFingerprintOf('reply 2'), occurrence: 1, messageCounts: { [messageFingerprintOf('reply 1')]: 1, [messageFingerprintOf('reply 2')]: 1 } },
+			{ messages: 3, anchors: 1, messageId: 's1-m1', fingerprint: messageFingerprintOf('reply 1'), occurrence: 1, messageCounts: { [messageFingerprintOf('reply 1')]: 1 } },
+			{ messages: 5, anchors: 2, messageId: 's1-m2', fingerprint: messageFingerprintOf('reply 2'), occurrence: 1, messageCounts: { [messageFingerprintOf('reply 1')]: 1, [messageFingerprintOf('reply 2')]: 1 } },
 		]);
 	});
 
@@ -682,12 +685,27 @@ describe('forking a chat at a checkpoint', () => {
 		expect(agent.prompts.at(-1)?.texts).toEqual(['question 2']);
 	});
 
+	it('does not fork another chat whose replies merely read the same', async () => {
+		const { agent, send } = harness();
+		const cats = (turn: number) => chat(turn, { 1: 'question 1 about cats', 2: 'question 2 about cats', 3: 'question 3 about cats' });
+		await send(cats(1));
+		await send(cats(2));
+		await send(cats(3));
+
+		// Another conversation, whose replies read "reply 1" and "reply 2" as well.
+		await send(chat(3), 'c2');
+
+		expect(agent.forks).toEqual([]);
+		expect(agent.created).toEqual(['s1', 's2']);
+	});
+
 	it('starts a new session with the transcript when no checkpoint matches', async () => {
 		const { agent, send } = harness();
 		await send(chat(1));
 		await send(chat(2));
 
-		await send(chat(2, { 1: 'another first question' }));
+		// An edit drops everything after the message it rewrites.
+		await send([sys, user('another first question')]);
 
 		expect(agent.forks).toEqual([]);
 		expect(agent.created).toEqual(['s1', 's2']);
@@ -752,7 +770,7 @@ describe('forking a chat at a checkpoint', () => {
 		const selected = (lines: string) => user(`<ide_selection>lines ${lines}</ide_selection>\nquestion 1`);
 		await send([sys, selected('1-2')]);
 
-		await send([sys, selected('7-9'), assistant('answer 1'), user('question 2')]);
+		await send([sys, selected('7-9'), assistant('reply 1'), user('question 2')]);
 
 		expect(agent.created).toEqual(['s1']);
 		expect(agent.forks).toEqual([]);

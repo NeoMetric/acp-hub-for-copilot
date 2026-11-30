@@ -1,0 +1,39 @@
+{
+	"requests": [
+		{
+			"op": "new:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>",
+					"This conversation started before your current session did. What was said so far (oldest first; you have no other memory of it):\n<conversation_so_far>\nUser: <context>\nThe current date and time is 2026-11-30T10:00:01.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 1\n</conversation_so_far>\nThe user's current message follows. Respond only to it, using the conversation above as context.",
+					"<system_reminder>\nDeferred tools: search, fetch (1).\n</system_reminder>"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"Since your last turn this conversation went on without you: another assistant answered the messages below. What was said (oldest first; you have no other memory of it):\n<conversation_since_your_last_turn>\nUser: <context>\nThe current date and time is 2026-11-30T10:00:02.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 2\n</conversation_since_your_last_turn>\nThe user's current message follows. Respond only to it, using the conversation above as context.",
+					"<system_reminder>\nDeferred tools: search, fetch (2).\n</system_reminder>"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"Since your last turn this conversation went on without you: another assistant answered the messages below. What was said (oldest first; you have no other memory of it):\n<conversation_since_your_last_turn>\nUser: <context>\nThe current date and time is 2026-11-30T10:00:03.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 3\n</conversation_since_your_last_turn>\nThe user's current message follows. Respond only to it, using the conversation above as context.",
+					"<system_reminder>\nDeferred tools: search, fetch (3).\n</system_reminder>"
+				]
+			],
+			"results": []
+		}
+	],
+	"saved": []
+}

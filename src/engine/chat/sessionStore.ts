@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { StateStore } from '../ports/state';
+import type { AnchorRecord } from './anchors';
 import type { SavedSection } from './promptSections';
 import { messageFingerprintOf, shortHash } from './sessionFingerprint';
 
@@ -15,16 +16,21 @@ const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CHECKPOINTS_PER_SESSION = 50;
 /** Across all sessions; the oldest sessions give up their oldest checkpoints first. */
 const MAX_CHECKPOINTS = 400;
-/** The layout of {@link SavedSession} that is written now. */
-export const SAVED_SESSION_VERSION = 2;
+/**
+ * The layout of {@link SavedSession} that is written now. Version 3 holds anchors; an entry
+ * of version 2 holds `history` instead and is upgraded the first time a request matches it.
+ */
+export const SAVED_SESSION_VERSION = 3;
 
 /**
  * The end of a finished turn: a point a chat can be forked from. The agent finds the
  * message by its id, or by what it said when the id is no use any more.
  */
 export interface Checkpoint {
-	/** How many Copilot messages the session holds there, counting the agent's reply that ended the turn. */
+	/** How many client messages the session held there, counting the agent's reply that ended the turn; what a version 2 entry matches on. */
 	readonly messages: number;
+	/** How many anchors the session held there, the reply that ended the turn included. */
+	readonly anchors?: number;
 	/** The agent's id of the last message of the turn. */
 	readonly messageId: string;
 	/** `sha256:<hex>` of that message's text. */
@@ -47,8 +53,12 @@ export interface SavedSession {
 	/** The agent's id of the session, which names its transcript. */
 	readonly sessionId: string;
 	readonly cwd: string;
-	/** Hashes of the Copilot messages the session has been given. */
-	readonly history: readonly string[];
+	/** The anchors of the session, in order (version 3). */
+	readonly anchors?: readonly AnchorRecord[];
+	/** What the session took after its last whole anchor (version 3). */
+	readonly tail?: readonly string[];
+	/** Version 2: hashes of every client message the session had been given, as the engine then fingerprinted them. */
+	readonly history?: readonly string[];
 	/** The tools, the guidance and the session prompt the session opened with; a cache hit needs all three unchanged. */
 	readonly toolsHash: string;
 	readonly toolPresentation?: 'catalog';
@@ -67,17 +77,8 @@ export interface SavedSession {
 	readonly savedAt: number;
 }
 
-export function hashAll(values: readonly string[]): string[] {
-	return values.map(shortHash);
-}
-
 export function toolsHashOf(names: Iterable<string>): string {
 	return shortHash([...names].sort().join('\n'));
-}
-
-/** Whether the saved messages are exactly the start of the request's messages. */
-export function isPrefixOf(saved: readonly string[], incoming: readonly string[]): boolean {
-	return saved.length <= incoming.length && saved.every((hash, index) => hash === incoming[index]);
 }
 
 export interface ReuseCheck {
@@ -109,61 +110,6 @@ export function mismatchOf(saved: SavedSession, check: ReuseCheck, options?: { r
 		return 'the workspace guidance changed';
 	}
 	return undefined;
-}
-
-/**
- * The saved session a chat with an unknown key was forked from: the one whose
- * messages are exactly the start of this chat's, with the tools and guidance
- * unchanged. A fork taken before the latest turn of its source has fewer
- * messages than the saved session, so it matches nothing; such a fork needs a
- * fork point, which the agent does not get from Copilot.
- */
-export function findForkSource(saved: readonly SavedSession[], incoming: readonly string[], lastUser: number, check: ReuseCheck): SavedSession | undefined {
-	let best: SavedSession | undefined;
-	for (const candidate of saved) {
-		if (candidate.history.length === 0 || candidate.history.length > lastUser) {
-			continue;
-		}
-		if (!isPrefixOf(candidate.history, incoming) || mismatchOf(candidate, check)) {
-			continue;
-		}
-		if (!best || candidate.history.length > best.history.length || (candidate.history.length === best.history.length && candidate.savedAt > best.savedAt)) {
-			best = candidate;
-		}
-	}
-	return best;
-}
-
-/** A checkpoint of a saved session that a request continues from. */
-export interface CheckpointMatch {
-	readonly saved: SavedSession;
-	readonly checkpoint: Checkpoint;
-}
-
-/**
- * The deepest checkpoint, across `candidates`, whose messages are the start of the request and
- * leave the newest user message for the prompt. A checkpoint inside the saved history is held to
- * the reply message too, and the one at its end only to the messages before the reply, which the
- * history has no hash for. A session counts only when it is in the same folder; the tools and the
- * guidance may differ, since a fork opens with the ones of the request.
- */
-export function findCheckpoint(candidates: readonly SavedSession[], incoming: readonly string[], lastUser: number, check: ReuseCheck): CheckpointMatch | undefined {
-	let best: CheckpointMatch | undefined;
-	for (const saved of candidates) {
-		if (mismatchOf(saved, check, { ignoreGuidance: true, ignoreTools: true })) {
-			continue;
-		}
-		for (const checkpoint of saved.checkpoints ?? []) {
-			if (checkpoint.messages <= 0 || checkpoint.messages > lastUser || !isPrefixOf(saved.history.slice(0, checkpoint.messages), incoming)) {
-				continue;
-			}
-			const deeper = !best || checkpoint.messages > best.checkpoint.messages || (checkpoint.messages === best.checkpoint.messages && saved.savedAt > best.saved.savedAt);
-			if (deeper) {
-				best = { saved, checkpoint };
-			}
-		}
-	}
-	return best;
 }
 
 function isCheckpoint(value: unknown): value is Checkpoint {

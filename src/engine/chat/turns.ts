@@ -10,6 +10,7 @@ import { RpcConnectionClosedError } from '../acp/rpc';
 import type { AgentAdapter, AgentSettings } from '../../core/adapter';
 import { effectiveToolWaitMs, type SessionPolicy } from '../../core/sessionPolicy';
 import type { RequestMeasurement } from './cache';
+import { anchorKeyOfResponse, appendAnchor } from './anchors';
 import { checkpointOf, noteAgentUpdate } from './checkpoints';
 import { CANCELLED_TOOL_CALL, clearToolDeadline, disposeCancellations, failPendingToolCalls, releaseHeldToolCalls, sleepUntilActivity, trackCancellation, wakeTurn, watchToolCalls } from './heldCalls';
 import { keepsSessionAfterFailure } from './keys';
@@ -200,13 +201,25 @@ export class TurnRunner {
 		this.host.measured({ call, turn: total, background: session.toolCount === 0, chat: session.chat });
 	}
 
-	/** Streams a turn into the current response until it finishes or needs a tool. */
-	async drive(key: string, session: ChatSession, sink: (event: StreamEvent) => void, signal: AbortSignal, fingerprints: readonly string[], lastUser: number): Promise<void> {
+	/**
+	 * Streams a turn into the current response until it finishes or needs a tool. What the
+	 * response carries becomes an anchor of the session when it ends. `taken` is how many
+	 * messages of the request the session holds, and `lastUser` where the turn's message is.
+	 */
+	async drive(key: string, session: ChatSession, sink: (event: StreamEvent) => void, signal: AbortSignal, taken: number, lastUser: number): Promise<void> {
 		const turn = session.turn;
 		if (!turn) {
 			return;
 		}
-		turn.sink = sink;
+		const response = { text: '', calls: [] as string[] };
+		turn.sink = event => {
+			if (event.type === 'text') {
+				response.text += event.text;
+			} else if (event.type === 'tool-call') {
+				response.calls.push(event.callId);
+			}
+			sink(event);
+		};
 		turn.streaming = true;
 		clearToolDeadline(turn);
 		releaseHeldToolCalls(turn, this.log);
@@ -221,6 +234,8 @@ export class TurnRunner {
 					await this.refreshLastCall(session, turn);
 					reportUsage(turn, this.log);
 					turn.streaming = false;
+					// A client that cancels the calls drops the response that made them, so it is partial until their results come.
+					appendAnchor(session, anchorKeyOfResponse(response.text, response.calls), true);
 					this.watchTools(key, session, turn);
 					this.log(`Turn for ${key} asked for ${turn.pending.size} tool call(s); returning them to the host.`, 'debug');
 					return;
@@ -241,23 +256,24 @@ export class TurnRunner {
 		disposeCancellations(turn);
 		failPendingToolCalls(turn, new Error("The turn ended before the tool result arrived."));
 
+		// A reply the user stopped, or one cut short by a failure, may be dropped by the client.
+		appendAnchor(session, anchorKeyOfResponse(response.text, response.calls), signal.aborted || turn.error !== undefined);
 		if (turn.error) {
-			await this.failTurn(key, session, turn, signal, fingerprints, lastUser);
+			await this.failTurn(key, session, turn, signal, lastUser);
 			return;
 		}
 
-		session.history.length = 0;
-		session.history.push(...fingerprints);
 		session.failures = 0;
 		// The agent's reply that ends the turn is the message after the last one of the request.
-		const checkpoint = checkpointOf(turn.agentMessages, session.messageCounts, fingerprints.length + 1);
-		if (checkpoint) {
+		const point = checkpointOf(turn.agentMessages, session.messageCounts, taken + 1);
+		if (point) {
+			const checkpoint = { ...point, anchors: session.anchors.length };
 			session.checkpoints.push(checkpoint);
-			this.log(`[checkpoint] ${key}: after ${checkpoint.messages} message(s), agent message ${checkpoint.messageId}, ${checkpoint.fingerprint.slice(0, 15)}… occurrence ${checkpoint.occurrence}.`, 'debug');
+			this.log(`[checkpoint] ${key}: after ${checkpoint.anchors} reply/replies, agent message ${checkpoint.messageId}, ${checkpoint.fingerprint.slice(0, 15)}… occurrence ${checkpoint.occurrence}.`, 'debug');
 		} else {
 			this.log(`[checkpoint] ${key}: the turn did not end on a message of the agent's; no fork point recorded.`, 'debug');
 		}
-		rememberSession(this.host.saved, key, session, fingerprints, this.log);
+		rememberSession(this.host.saved, key, session, this.log);
 
 		reportUsage(turn, this.log);
 		const reported = turn.result?.usage;
@@ -275,7 +291,7 @@ export class TurnRunner {
 	}
 
 	/** Settles a failed turn: keeps or replaces the session, then fails the request with a readable message. */
-	private async failTurn(key: string, session: ChatSession, turn: ActiveTurn, signal: AbortSignal, fingerprints: readonly string[], lastUser: number): Promise<void> {
+	private async failTurn(key: string, session: ChatSession, turn: ActiveTurn, signal: AbortSignal, lastUser: number): Promise<void> {
 		const name = this.host.adapter.displayName;
 		this.log(`Turn failed after ${Date.now() - turn.startedAt}ms: ${describe(turn.error)}`, 'error');
 
@@ -288,14 +304,15 @@ export class TurnRunner {
 		// A failed turn is no reason to drop the session: the agent still holds the
 		// conversation, and the next request reads it from the prompt cache instead
 		// of paying for all of it again. The messages of the failed turn count as
-		// seen, since the agent was given them, except the user message itself:
-		// Retry resends the same messages and that one has to reach the agent. A
-		// session that keeps failing, a connection that is gone or a missing
-		// sign-in is replaced instead.
+		// taken, since the agent was given them, except the user message itself:
+		// Retry resends it and it has to reach the agent. The replies of the turn are
+		// partial, since a retry drops them. A session that keeps failing, a connection
+		// that is gone or a missing sign-in is replaced instead.
 		session.failures += 1;
 		if (keepsSessionAfterFailure(turn.error, session.failures, this.host.isSignInRequired(turn.error))) {
-			session.history.length = 0;
-			session.history.push(...fingerprints.slice(0, lastUser));
+			markPartialFrom(session, turn.anchorsFrom ?? session.anchors.length);
+			session.tail = [...(turn.tailBeforeUser ?? session.tail)];
+			this.log(`The failed turn of ${key} leaves the session at message #${lastUser}, so a retry sends it again.`, 'debug');
 		} else {
 			await this.host.destroySession(key);
 		}
@@ -342,6 +359,15 @@ export class TurnRunner {
 		failPendingToolCalls(turn, new Error(CANCELLED_TOOL_CALL));
 		this.host.agentOf(session).cancel(session.acp.sessionId);
 		await Promise.race([turn.prompt.then(() => undefined, () => undefined), delay(ABANDONED_TURN_WAIT_MS)]);
+	}
+}
+
+/** Marks the anchors from `from` on partial: a client may drop them. */
+function markPartialFrom(session: ChatSession, from: number): void {
+	for (let index = from; index < session.anchors.length; index++) {
+		if (!session.anchors[index].partial) {
+			session.anchors[index] = { ...session.anchors[index], partial: true };
+		}
 	}
 }
 

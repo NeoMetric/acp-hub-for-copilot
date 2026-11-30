@@ -18,7 +18,7 @@ interface Body {
 	messages: Array<{ role: string; content?: string | unknown[]; tool_calls?: unknown[]; tool_call_id?: string }>;
 	tools?: unknown[];
 	reasoning_effort?: string;
-	acp: { chatId?: string; sessionKey?: string; label?: string; cwd?: string; workspaceFolders?: string[]; systemGuidance?: string; systemPrompt?: { sections: Array<{ id: string; text: string }> }; chatContext?: string; readOnlyTools?: string[] };
+	acp: { chatId?: string; sessionKey?: string; label?: string; cwd?: string; workspaceFolders?: string[]; systemGuidance?: string; systemPrompt?: { sections: Array<{ id: string; text: string }> }; chatContext?: string; readOnlyTools?: string[]; instructions?: string; transientTail?: number };
 }
 
 const PROMPT = { replace: false, files: [] };
@@ -124,7 +124,35 @@ describe('bodyOf', () => {
 			request(),
 		];
 
-		expect(bodyFor(messages).messages).toEqual([{ role: 'user', content: [{ type: 'text', text: '<userRequest>\nfix the bug\n</userRequest>' }] }]);
+		expect(bodyFor(messages).messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'fix the bug' }] }]);
+	});
+
+	it('sends what the user said with the turn\'s state, and the instructions apart', () => {
+		const instructions = user('When generating code, please follow these user provided coding instructions.\n<instructions>\nUse tabs.\n</instructions>');
+		const said = user('<system_reminder>\nTools (2).\n</system_reminder>\n<context>\nnow\n</context>\n<userRequest>\nfix the bug\n</userRequest>');
+		const body = bodyFor([instructions, said]);
+
+		expect(body.messages).toEqual([
+			{ role: 'user', content: '' },
+			{ role: 'user', content: [{ type: 'text', text: '<context>\nnow\n</context>\n\nfix the bug' }] },
+		]);
+		expect(body.acp.instructions).toBe('When generating code, please follow these user provided coding instructions.\n<instructions>\nUse tabs.\n</instructions>');
+		expect(body.acp.transientTail).toBeUndefined();
+	});
+
+	it('sends an emptied message in its place, so the server counts the messages as before', () => {
+		const body = bodyFor([user('<instructions>\nUse tabs.\n</instructions>'), request(), assistant('done'), request()]);
+
+		expect(body.messages.map(message => message.role)).toEqual(['user', 'user', 'assistant', 'user']);
+		expect(body.messages[0]).toEqual({ role: 'user', content: '' });
+	});
+
+	it('says that the reminders ending a request will not be sent again', () => {
+		const reminder = () => user('<system_reminder>\nDeferred tools: search (1).\n</system_reminder>');
+
+		expect(bodyFor([request(), reminder()]).acp.transientTail).toBe(1);
+		expect(bodyFor([request(), reminder(), reminder()]).acp.transientTail).toBe(2);
+		expect(bodyFor([reminder(), request()]).acp.transientTail).toBeUndefined();
 	});
 
 	it('sends a system message as one, without its host sections', () => {

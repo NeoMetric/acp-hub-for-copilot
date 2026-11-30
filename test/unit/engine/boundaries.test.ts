@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, normalize } from 'node:path';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { AgentAdapter, LaunchContext } from '../../../src/core/adapter';
 import { AgentClient } from '../../../src/engine/acp/agentClient';
@@ -64,11 +64,8 @@ describe('engine boundaries', () => {
 	 */
 	it('knows nothing of Copilot\'s prompt format, which lives in the VS Code host', () => {
 		expect(existsSync('src/hosts/vscode/identity.ts'), 'the scrapers live in the VS Code host').toBe(true);
-		const hostKnowledge = /environment_info|workspace_info|userMemory|sessionMemory|repoMemory|_conversationId|<environment_context>|session_context|modeInstructions|session-state|currently running in/;
-		const serverFiles = [ENGINE_ROOT, 'src/adapters', 'src/hosts/http', 'src/composition']
-			.flatMap(root => sourceFiles(root))
-			// The chat message code still reads a few of Copilot's blocks: the follow-up project named in the spec's Open questions moves them out.
-			.filter(file => normalize(file) !== normalize('src/engine/chat/messages.ts'));
+		const hostKnowledge = /environment_info|workspace_info|userMemory|sessionMemory|repoMemory|_conversationId|<environment_context>|session_context|modeInstructions|session-state|currently running in|userRequest|system_notification|system_reminder|skill-context|reminderInstructions|editorContext|toolReferences|notebookFormatInstructions|ide_selection|ide_opened_file|<attachments>|<instructions>/;
+		const serverFiles = [ENGINE_ROOT, 'src/adapters', 'src/hosts/http', 'src/composition', 'src/main'].flatMap(root => sourceFiles(root));
 		for (const file of serverFiles) {
 			expect(readFileSync(file, 'utf8'), `${file} names a block only Copilot's prompt has`).not.toMatch(hostKnowledge);
 		}

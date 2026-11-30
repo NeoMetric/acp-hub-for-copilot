@@ -140,7 +140,7 @@ describe('continuing a stored conversation', () => {
 		expect(fork, 'the agent was asked to fork').toHaveBeenCalledTimes(1);
 		expect(fork.mock.calls[0][2], 'the fork point is the checkpoint of the first turn').toMatchObject({ messageFingerprint: expect.any(String) });
 		expect(created, 'the chat kept its session instead of opening another').toHaveBeenCalledTimes(1);
-		expect(logs.some(line => line.includes('was edited; forking from the checkpoint after 2 message(s)'))).toBe(true);
+		expect(logs.some(line => line.includes('was edited; forking from the checkpoint after 1 reply/replies'))).toBe(true);
 		expect(saved(state)[0].sessionId, 'the chat continues in the forked session').not.toBe(stored.sessionId);
 	});
 

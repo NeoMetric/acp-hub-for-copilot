@@ -257,7 +257,8 @@
 		"test:smoke": "npm run compile && node esbuild.js --tests && vscode-test",
 		"package": "vsce package",
 		"generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-vendors.mts",
-		"generate:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-vendors.mts --check"
+		"generate:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-vendors.mts --check",
+		"corpus": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/corpus-from-dumps.mts"
 	},
 	"dependencies": {
 		"ajv": "^8.20.0",

@@ -20,8 +20,9 @@ import { ChatError } from './ChatError';
 import { countsOf } from './checkpoints';
 import { clearToolDeadline, disposeCancellations, failPendingToolCalls, handOverToolCall, resolveToolResults } from './heldCalls';
 import { agentIdleMs, IDLE_SWEEP_MS, idleTimeoutMs, maxChatSessions, WARM_SESSION_IDLE_MS } from './idle';
-import { describeToolChange, fingerprintPreview, toolChangeOf, toolsDiffer } from './keys';
-import { carriesToolResults, DEFAULT_TRANSCRIPT_OPTIONS, diverged, HUB_CALL_ID_PREFIX, lastUserMessageIndex, persistentFingerprints, settledPrefixOf, skillContextAfterReply, userWordsAfterReply, type TranscriptOptions } from './messages';
+import { describeToolChange, toolChangeOf, toolsDiffer } from './keys';
+import { cutOf, recordTaken, takeContinuation } from './anchors';
+import { carriesToolResults, DEFAULT_TRANSCRIPT_OPTIONS, firstMessageAfterReply, firstUserWordsIn, HUB_CALL_ID_PREFIX, lastUserMessageIndex, type TranscriptOptions } from './messages';
 import { acpModelValue, effortFor } from './modelOptions';
 import { PromptArchive } from './promptArchive';
 import { chatPartOf, mergePromptChange, openingPromptOf, promptChangeOf, promptsDiffer, savedSectionsOf, sectionsHashOf } from './promptSections';
@@ -343,45 +344,41 @@ export class ChatService {
 			session = await this.switchModel(key, session, modelId, tools, context);
 		}
 		const messages = request.messages;
-		const fingerprints = persistentFingerprints(messages);
+		// The client will not send the last few messages again, so the session forwards them without remembering them.
+		const transient = Math.min(Math.max(request.transientTail ?? 0, 0), messages.length);
+		const taken = messages.length - transient;
 		const lastUser = lastUserMessageIndex(messages);
 		const transcriptOptions = this.deps.transcriptOptions?.() ?? DEFAULT_TRANSCRIPT_OPTIONS;
 
 		// The host ran the tools of the pending turn: hand the results back to the
 		// agent and keep streaming the same turn into this response. The tools of the
 		// session stay as they are until the turn ends, so a result is never dropped.
-		// A message the user typed while the turn ran comes next to those results. As
-		// natively, it ends the turn and starts a new one, so it falls through below.
-		const userWords = session?.turn ? userWordsAfterReply(messages, this.deps.host.stripHostSections) : [];
-		const skillContext = session?.turn ? skillContextAfterReply(messages) : undefined;
-		if (skillContext && session?.turn && !session.turn.pending.has(skillContext.callId)) {
-			this.log(`Skill context could not be matched to a pending tool call for ${key}.`, 'error');
-			await this.turns.abort(session);
-			throw new ChatError('Skill context could not be matched to its tool call. Please retry your request.');
-		}
+		// Whatever arrived with the results, a message the user typed while the turn
+		// ran included, joins the turn next to them.
 		const resolved = session?.turn ? resolveToolResults(session.turn, messages, this.log) : false;
-		if (session && session.turn && userWords.length === 0 && resolved) {
-			this.markSeen(session, fingerprints);
+		if (session && session.turn && resolved) {
+			takeContinuation(session, messages, taken);
 			this.applyTools(session, tools);
 			await applyEffort(client, this.deps.adapter.modelPolicy, session, effort, this.log);
-			await this.turns.drive(key, session, sink, signal, fingerprints, lastUser);
+			await this.turns.drive(key, session, sink, signal, taken, lastUser);
 			return;
 		}
 		// The result of a call that already ended, such as one that timed out: the agent
 		// went on without it, so the running turn is still the one to answer this request.
-		if (session && session.turn && !session.turn.finished && userWords.length === 0 && carriesToolResults(messages)) {
+		// A message of the user's with it is a new request, which ends the turn below.
+		const userWords = firstUserWordsIn(messages, firstMessageAfterReply(messages), messages.length) >= 0;
+		if (session && session.turn && !session.turn.finished && !userWords && carriesToolResults(messages)) {
 			if (session.turn.pending.size > 0 && session.turn.held.length === 0) {
 				await this.turns.abort(session);
 				throw new ChatError("A tool result could not be matched to the pending call. Please retry your request.");
 			}
 			this.log(`Late tool results for ${key}; the turn is still running, so this response continues it.`);
-			this.markSeen(session, fingerprints);
+			takeContinuation(session, messages, taken);
 			this.applyTools(session, tools);
 			await applyEffort(client, this.deps.adapter.modelPolicy, session, effort, this.log);
-			await this.turns.drive(key, session, sink, signal, fingerprints, lastUser);
+			await this.turns.drive(key, session, sink, signal, taken, lastUser);
 			return;
 		}
-		const abandoned = session?.turn !== undefined;
 		if (session?.turn) {
 			this.log(`The pending turn for ${key} was abandoned; cancelling it.`, 'warn');
 			await this.turns.abort(session);
@@ -402,7 +399,7 @@ export class ChatService {
 			session = undefined;
 		}
 		if (!session) {
-			const reuse = tools.length > 0 ? findReusable(this.saved, key, fingerprints, lastUser, tools, context, await this.canFork(client), this.log, toolPresentation) : undefined;
+			const reuse = tools.length > 0 ? findReusable(this.saved, key, messages, transient, lastUser, tools, context, await this.canFork(client), this.log, toolPresentation) : undefined;
 			session = await this.createChatSession(key, client, identity.owner ?? DEFAULT_CHAT_OWNER, modelId, tools, context, reuse, effort, lap);
 			lap('chat session created');
 		} else if (tools.length > 0 && promptsDiffer(session.context.prompt, context.prompt)) {
@@ -412,42 +409,26 @@ export class ChatService {
 		await applyEffort(client, this.deps.adapter.modelPolicy, session, effort, this.log);
 		lap('effort applied');
 
-		// A session that has seen nothing yet only gets the current turn, plus a
-		// transcript of what came before: the chat may predate this session (window
-		// reload, agent restart), and the agent has no other memory of it.
-		let startIndex = session.history.length === 0 ? lastUser : session.history.length;
-		let restoreContext = session.history.length === 0;
-
-		// A turn that was abandoned leaves only its tool results behind: the client rewrote the result of a call
-		// it stopped waiting for. The session keeps everything before them, so it goes on from there; a new
-		// session, or a fork under a new id, would miss the cache for agents that write the id into their prompt.
-		const settled = abandoned && session.history.length > 0 ? settledPrefixOf(session.history, fingerprints) : undefined;
-		if (settled !== undefined && lastUser >= settled) {
-			this.log(`The abandoned turn of ${key} left only tool results behind; keeping the session and going on after message #${settled}.`, 'warn');
-			session.history.length = settled;
-			startIndex = settled;
-		}
-
-		// A request with nothing past what the session has seen is a retry or a regenerate: there is no new
-		// message to send, so it is handled as an edit of the last turn.
-		if (session.history.length >= fingerprints.length || diverged(session.history, fingerprints)) {
-			const at = session.history.findIndex((fingerprint, index) => fingerprint !== fingerprints[index]);
-			this.log(`Chat history changed for ${key}. The session had seen ${session.history.length} message(s), the request has ${fingerprints.length}; ${at < 0 ? 'the request adds nothing to what the session had seen' : `the first difference is message #${at + 1}, shown next`}.`, 'warn');
-			if (at >= 0) {
-				this.log(`[reuse] Message #${at + 1} was: ${fingerprintPreview(session.history[at])}`, 'warn');
-				this.log(`[reuse] Message #${at + 1} is now: ${fingerprintPreview(fingerprints[at])}`, 'warn');
-			}
+		// A session that holds nothing yet only gets the current turn, plus a transcript
+		// of what came before: the chat may predate this session (window reload, agent
+		// restart), and the agent has no other memory of it. Any other goes on after
+		// what it holds, unless the chat was rewritten there.
+		let cut = cutOf(session, messages, transient);
+		if (cut.kind === 'rewrite') {
+			this.log(`Chat history changed for ${key}: ${cut.reason}.`, 'warn');
 			// The session is left for a fork of the turn the edit still agrees with; with none, or
 			// when the fork fails, the chat gets a new session and its messages restored.
-			const reuse = tools.length > 0 && await this.canFork(client) ? findEditFork(this.saved, key, fingerprints, lastUser, context, this.log, toolPresentation) : undefined;
-			this.log(reuse ? `[reuse] Chat ${key} was edited; forking from the checkpoint after ${reuse.checkpoint?.messages} message(s).` : `[reuse] Chat ${key} was edited and has no checkpoint to fork from; starting a fresh ACP session.`, 'debug');
+			const reuse = tools.length > 0 && await this.canFork(client) ? findEditFork(this.saved, key, messages, transient, lastUser, context, this.log, toolPresentation) : undefined;
+			this.log(reuse ? `[reuse] Chat ${key} was edited; forking from the checkpoint after ${reuse.anchors.length} reply/replies.` : `[reuse] Chat ${key} was edited and has no checkpoint to fork from; starting a fresh ACP session.`, 'debug');
 			await this.destroySession(key);
 			session = await this.createChatSession(key, client, identity.owner ?? DEFAULT_CHAT_OWNER, modelId, tools, context, reuse, effort);
 			this.applyTools(session, tools);
 			await applyEffort(client, this.deps.adapter.modelPolicy, session, effort, this.log);
-			restoreContext = session.history.length === 0;
-			startIndex = restoreContext ? lastUser : session.history.length;
+			cut = cutOf(session, messages, transient);
 		}
+		// A fork that still reads as rewritten goes on from the newest message, as it holds what came before.
+		const restoreContext = cut.kind === 'fresh';
+		const startIndex = cut.kind === 'continue' ? cut.start : lastUser;
 
 		const blocks = buildPromptBlocks(messages, startIndex, lastUser, restoreContext, session, this.log, transcriptOptions, {
 			// The context of the chat is carried only by the prompt that opens a session. The sections the client
@@ -455,27 +436,29 @@ export class ChatService {
 			// chat, so they come here, after the part that is cached.
 			chatContext: restoreContext ? [session.hasPrompt ? chatPartOf(session.context.prompt) : undefined, this.deps.host.chatWideContextOf(messages.slice(0, lastUser))].filter(Boolean).join('\n\n') || undefined : undefined,
 			stripHostSections: this.deps.host.stripHostSections,
+			instructions: request.instructions,
 		});
 		if (blocks.length === 0) {
 			this.log(`The request contained no user text to forward to ${this.deps.adapter.displayName}.`, 'warn');
 			throw new ChatError(`There is no user message to send to ${this.deps.adapter.displayName}.`);
 		}
 
-		// The agent has been given everything up to here. A turn that never finishes, because
-		// the chat was abandoned, is cancelled by the next request, which then looks
-		// like the start of the chat and sends the first message again.
-		this.markSeen(session, fingerprints);
+		// The agent has been given everything up to here: the replies a transcript carried become
+		// anchors of the session, and the rest joins its tail. A turn that never finishes, because
+		// the chat was abandoned, is cancelled by the next request, which goes on from here.
+		const missed = restoreContext ? -1 : firstUserWordsIn(messages, startIndex, lastUser);
+		const from = restoreContext ? 0 : startIndex;
+		const held = restoreContext ? { from: 0, to: lastUser } : missed >= 0 ? { from: missed, to: lastUser } : undefined;
+		const beforeUser = { anchors: [...session.anchors], tail: [...session.tail] };
+		recordTaken(beforeUser, messages, from, Math.max(from, Math.min(lastUser, taken)), held);
+		recordTaken(session, messages, from, taken, held);
 		session.chat ??= { id: identity.id, label: identity.label ?? 'Chat', workspace: session.context.cwd };
 		session.turn = this.turns.start(session, sink, signal, blocks);
+		session.turn.anchorsFrom = session.anchors.length;
+		session.turn.tailBeforeUser = beforeUser.tail;
 		lap('prompt sent to the agent');
 		this.log('Prompt sent');
-		await this.turns.drive(key, session, sink, signal, fingerprints, lastUser);
-	}
-
-	/** Records that the agent has been given every message of this request. */
-	private markSeen(session: ChatSession, fingerprints: readonly string[]): void {
-		session.history.length = 0;
-		session.history.push(...fingerprints);
+		await this.turns.drive(key, session, sink, signal, taken, lastUser);
 	}
 
 	/** The agent client of the window's folder; the model list asks the agent for its models through it. */
@@ -796,12 +779,13 @@ export class ChatService {
 			acp ??= await agent.createSession(options);
 			lap?.('agent session opened');
 
-			const history = reused && reuse ? [...reuse.history] : [];
 			// A fork holds the turns up to its fork point only, so it keeps the checkpoints of those.
-			const inherited = !reused || !reuse ? [] : reuse.kind === 'resume' ? reuse.saved.checkpoints ?? [] : (reuse.saved.checkpoints ?? []).filter(checkpoint => checkpoint.messages <= (reuse.checkpoint?.messages ?? 0));
+			const inherited = !reused || !reuse ? [] : reuse.kind === 'resume' ? reuse.saved.checkpoints ?? [] : (reuse.saved.checkpoints ?? []).filter(checkpoint => (checkpoint.anchors ?? 0) <= (reuse.checkpoint?.anchors ?? 0));
 			const toolNames = tools.map(tool => tool.name);
 			const session: ChatSession = {
-				agent, owner, acp, endpoint, context, history,
+				agent, owner, acp, endpoint, context,
+				anchors: reused && reuse ? [...reuse.anchors] : [],
+				tail: reused && reuse ? [...reuse.tail] : [],
 				checkpoints: [...inherited],
 				messageCounts: countsOf(inherited),
 				forked: reused?.how === 'forked' && !this.deps.adapter.forker ? true : reused && reuse ? reuse.saved.forked : undefined,

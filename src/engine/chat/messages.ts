@@ -8,28 +8,6 @@ import type { ChatMessage, Part } from '../model/chat';
 import type { ConfigReader } from '../ports/state';
 
 /**
- * The roles as the host's own message API numbers them. A fingerprint of a
- * message is persisted with the saved session, so it keeps the shape it has
- * always had and a chat saved by an earlier build still resumes.
- */
-const ROLE_NUMBER = { user: 1, assistant: 2, system: 3, tool: 4 } as const;
-
-const USER_REQUEST = /<userRequest>([\s\S]*?)<\/userRequest>/;
-const ATTACHMENTS = /<attachments>[\s\S]*?<\/attachments>/;
-/**
- * What the host knows about this turn alone: the clock, the files that changed,
- * the todo list, the terminal, the open editor, and the reminders it repeats
- * next to the request. The agent has no other way to see it, and it is only
- * ever sent with the turn it belongs to.
- */
-const TURN_STATE = /<(context|editorContext|reminderInstructions|toolReferences|notebookFormatInstructions)>[\s\S]*?<\/\1>/g;
-/** Reminders the host adds to a user message, such as the tools or guidance in force. */
-const SYSTEM_REMINDERS = /<system_reminder>[\s\S]*?<\/system_reminder>\s*/g;
-/** What the editor had selected or open when the message was sent; it changes with the cursor, not with what was said. */
-const IDE_CONTEXT = /<(ide_selection|ide_opened_file)>[\s\S]*?<\/\1>\s*/g;
-const CUSTOM_INSTRUCTIONS = /(?:^[^\n<]*user provided coding instructions[^\n]*\r?\n)?<instructions>[\s\S]*?<\/instructions>|<modeInstructions>[\s\S]*?<\/modeInstructions>/gm;
-
-/**
  * Takes the sections of its own prompt out of text the engine is about to
  * forward. The engine knows no section of any host's prompt, so the host that
  * wrapped a message around it says how to take it out.
@@ -52,53 +30,14 @@ const toolResultsOf = (message: ChatMessage): Array<Extract<Part, { type: 'tool-
 	message.parts.filter((part): part is Extract<Part, { type: 'tool-result' }> => part.type === 'tool-result');
 
 /**
- * What the user actually said, with the state of the turn it belongs to.
- * The host wraps a request in context of its own (the environment, the layout
- * of the workspace, the memory it loaded); the agent has its own for those, so
- * only the request, its attachments and the turn's state are kept. A message
- * that carries that context without a request, as the host sends it ahead of the
- * first one, comes out empty.
+ * The text of a user message as it is forwarded: as the client sent it, apart from the
+ * sections of the host's own prompt, which the host port takes out. The client prepares
+ * what the agent should read; the engine reads no tag of it.
  */
-export function promptTextOf(message: ChatMessage, stripHostSections: StripHostSections = NO_HOST_SECTIONS): string {
+export function forwardedTextOf(message: ChatMessage, stripHostSections: StripHostSections = NO_HOST_SECTIONS): string {
 	const text = textOf(message);
-	const request = USER_REQUEST.exec(text);
-	if (!request) {
-		// The instructions of the user and of the mode reach the agent through `customInstructionsBlock`.
-		const withoutContext = stripHostSections(text).replace(CUSTOM_INSTRUCTIONS, '');
-		return withoutContext === text ? text : withoutContext.trim();
-	}
-	const kept: string[] = [];
-	// Native puts what the user attached first, then the state of the turn, then the request.
-	kept.push(ATTACHMENTS.exec(text)?.[0] ?? '');
-	kept.push(...[...text.matchAll(TURN_STATE)].map(match => match[0]));
-	kept.push(request[1].trim());
-	return kept.filter(part => part).join('\n\n');
-}
-
-/**
- * The instructions of the user and of the mode in the user messages of a
- * request, each once however many messages repeat it. The host renders them
- * afresh for every request, so the caller sends the block only when its text
- * differs from the one the session already has.
- */
-export function customInstructionsBlock(messages: readonly ChatMessage[]): AcpTextBlock | undefined {
-	const parts: string[] = [];
-
-	for (const message of messages) {
-		if (message.role !== 'user') {
-			continue;
-		}
-		// What the user attached is not an instruction of the host's, even when it contains the tag.
-		const text = textOf(message).replace(new RegExp(ATTACHMENTS.source, 'g'), '');
-		for (const match of text.matchAll(CUSTOM_INSTRUCTIONS)) {
-			const part = match[0].trim();
-			if (!parts.includes(part)) {
-				parts.push(part);
-			}
-		}
-	}
-
-	return parts.length === 0 ? undefined : { type: 'text', text: parts.join('\n\n') };
+	const stripped = stripHostSections(text);
+	return stripped === text ? text : stripped.trim();
 }
 
 /** The image blocks of a message, in the order the images were attached. */
@@ -141,86 +80,6 @@ export function isSystemMessage(message: ChatMessage): boolean {
 }
 
 /**
- * A stable description of one message, used to notice history changes.
- *
- * A system message is described by its role alone. The host renders it afresh
- * for every request, and it has been seen to change between requests of one
- * chat (the casing of a drive letter, for one), which is no change to what was
- * said. Treating that as a rewritten history would start a new session on
- * every turn and lose what the agent had learned.
- */
-export function fingerprint(message: ChatMessage): string {
-	if (isSystemMessage(message)) {
-		return `${ROLE_NUMBER[message.role]}:system`;
-	}
-
-	const parts = [
-		...toolCallsOf(message).map(call => `call:${call.callId}:${call.name}`),
-		...toolResultsOf(message).map(result => `result:${result.callId}`),
-	];
-
-	// The instructions of the mode change when the user switches modes, which is no rewrite of the chat.
-	// The host also adds reminders about the tools and guidance to a user message, so a tool toggle
-	// rewrites an earlier message; those reminders are no change to what was said either. Nor is the
-	// IDE selection, which a resend carries as it is at that moment.
-	return `${ROLE_NUMBER[message.role]}:${textOf(message).replace(CUSTOM_INSTRUCTIONS, '').replace(SYSTEM_REMINDERS, '').replace(IDE_CONTEXT, '')}:${imageFingerprint(message)}:${parts.join(',')}`;
-}
-
-/**
- * The fingerprints of the messages that stay in the chat. While tools are deferred, the host
- * ends a request with a user message that holds nothing but a `<system_reminder>` listing them,
- * and leaves it out of the next request, so it is no part of the conversation.
- */
-export function persistentFingerprints(messages: readonly ChatMessage[]): string[] {
-	let end = messages.length;
-
-	while (end > 0 && isReminderOnly(messages[end - 1])) {
-		end--;
-	}
-
-	return messages.slice(0, end).map(fingerprint);
-}
-
-function isReminderOnly(message: ChatMessage): boolean {
-	if (message.role !== 'user' || isSystemMessage(message)) {
-		return false;
-	}
-	if (!message.parts.every(part => part.type === 'text')) {
-		return false;
-	}
-	const text = textOf(message);
-	return text.includes('<system_reminder>') && text.replace(SYSTEM_REMINDERS, '').trim().length === 0;
-}
-
-/** Whether the messages the session has seen are no longer a prefix of the chat. */
-export function diverged(history: readonly string[], fingerprints: readonly string[]): boolean {
-	for (let index = 0; index < history.length; index++) {
-		if (history[index] !== fingerprints[index]) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/**
- * Where an abandoned turn leaves the chat that the session has really seen: the index of the first
- * message the request changed, when it and every message the session had after it are tool results
- * and nothing else. The client rewrote the result of a call it stopped waiting for (the user stopped
- * the chat, say), so the turn that ended is the only thing that differs and the session still holds
- * everything before it. Any other change is an edit of the conversation, and has no such point.
- */
-export function settledPrefixOf(history: readonly string[], fingerprints: readonly string[]): number | undefined {
-	const at = history.findIndex((entry, index) => entry !== fingerprints[index]);
-	if (at < 0 || at >= fingerprints.length) {
-		return undefined;
-	}
-	return history.slice(at).every(entry => TOOL_RESULT_ONLY.test(entry)) ? at : undefined;
-}
-
-/** A fingerprint of a message that holds tool results and no text, image or call (see `fingerprint`). */
-const TOOL_RESULT_ONLY = /^\d+:::result:/;
-
-/**
  * The newest user message that says something. Messages that only carry tool
  * results are skipped, as there is nothing in them to forward as a prompt.
  */
@@ -250,152 +109,109 @@ export const HUB_CALL_ID_PREFIX = 'acp-hub-';
 
 export const isHubCallId = (callId: string): boolean => callId.startsWith(HUB_CALL_ID_PREFIX);
 
-const HOST_NOTIFICATION = /^(?:\s*<system_notification>[\s\S]*?<\/system_notification>)+\s*$/;
-
-/** A notice the host adds to the chat on its own, such as a background agent or command that finished. */
-function isHostNotification(message: ChatMessage): boolean {
-	return message.role === 'user' && message.parts.length > 0 && message.parts.every(part => part.type === 'text') && HOST_NOTIFICATION.test(textOf(message));
+/** An assistant message that holds calls the engine never handed out and nothing else: the client made them on its own. */
+function isClientCall(message: ChatMessage): boolean {
+	const calls = toolCallsOf(message);
+	return message.role === 'assistant' && calls.length > 0 && textOf(message).trim().length === 0 && calls.every(call => !isHubCallId(call.callId));
 }
 
 /**
- * The messages the host added after one of its notices: the notice, then the calls it made itself to
- * follow it up (it reads the agent that finished) and their results. The agent made none of them, so
- * none is a reply of its own, another assistant's turn, or anything the user said.
- */
-export function hostAdditionsOf(messages: readonly ChatMessage[]): ReadonlySet<number> {
-	const added = new Set<number>();
-	const hostCalls = new Set<string>();
-
-	for (let index = 0; index < messages.length; index++) {
-		if (!isHostNotification(messages[index])) {
-			continue;
-		}
-		added.add(index);
-		while (index + 1 < messages.length) {
-			const next = messages[index + 1];
-			const calls = toolCallsOf(next);
-			const results = toolResultsOf(next);
-			const hostCall = next.role === 'assistant' && calls.length > 0 && textOf(next).trim().length === 0 && calls.every(call => !isHubCallId(call.callId));
-			const hostResult = next.role === 'user' && results.length > 0 && next.parts.length === results.length && results.every(result => hostCalls.has(result.callId));
-			if (!hostCall && !hostResult && !isHostNotification(next)) {
-				break;
-			}
-			for (const call of calls) {
-				hostCalls.add(call.callId);
-			}
-			added.add(++index);
-		}
-	}
-
-	return added;
-}
-
-/**
- * What the host added after its notices from `from` on, as text for the agent: each notice as it
- * stands, and each call the host made with what it returned. The agent never saw those calls.
- */
-export function hostAdditionParts(messages: readonly ChatMessage[], from: number): Part[] {
-	const added = hostAdditionsOf(messages);
-	const calls = new Map<string, Extract<Part, { type: 'tool-call' }>>();
-	const parts: Part[] = [];
-
-	for (let index = Math.max(from, 0); index < messages.length; index++) {
-		if (!added.has(index)) {
-			continue;
-		}
-		const message = messages[index];
-		for (const call of toolCallsOf(message)) {
-			calls.set(call.callId, call);
-		}
-		if (isHostNotification(message)) {
-			parts.push({ type: 'text', text: textOf(message).trim() });
-		}
-		for (const result of toolResultsOf(message)) {
-			const call = calls.get(result.callId);
-			const name = call ? `${call.name} ${JSON.stringify(call.input ?? {})}` : 'a tool';
-			const output = toolResultText(result).trim();
-			parts.push({ type: 'text', text: `The host called ${name} for you after that notice${result.isError === true ? ', and it reported an error' : ''}:${output.length > 0 ? `\n${output}` : ' (it returned no text)'}` });
-			parts.push(...result.content.filter((part): part is Extract<Part, { type: 'image' }> => part.type === 'image'));
-		}
-	}
-
-	return parts;
-}
-
-/**
- * The first message in `[from, to)` where the user said something, or -1. Past a
- * session's last reply the only such message is normally the newest one, so one
- * further back means another agent answered the chat in between. A notice of the
- * host is not the user's, nor is a call the host made after one another agent's.
- */
-export function firstUserWordsIn(messages: readonly ChatMessage[], from: number, to: number): number {
-	const added = hostAdditionsOf(messages);
-	for (let index = Math.max(from, 0); index < Math.min(to, messages.length); index++) {
-		if (messages[index].role === 'user' && !added.has(index) && saysSomething(messages[index])) {
-			return index;
-		}
-	}
-
-	return -1;
-}
-
-/**
- * Where the messages the agent has not answered start: right after its last reply. A call the host
- * made after one of its notices is no reply of the agent's, so the results it follows still count.
+ * Where the messages the agent has not answered start: right after its last reply. A call the
+ * client made on its own is no reply of the agent's, so the results it follows still count.
  */
 export function firstMessageAfterReply(messages: readonly ChatMessage[]): number {
-	const added = hostAdditionsOf(messages);
 	let first = messages.length;
 
-	while (first > 0 && (messages[first - 1].role !== 'assistant' || added.has(first - 1))) {
+	while (first > 0 && (messages[first - 1].role !== 'assistant' || isClientCall(messages[first - 1]))) {
 		first--;
 	}
 
 	return first;
 }
 
-/** Skill context can be emitted separately from its result by the host. */
-export function skillContextAfterReply(messages: readonly ChatMessage[]): { callId: string; text: string } | undefined {
-	const added = hostAdditionsOf(messages);
-	const from = firstMessageAfterReply(messages);
-	const recent = messages.slice(from).filter((_, offset) => !added.has(from + offset));
-	const results = recent.flatMap(toolResultsOf);
-	const contexts = recent.filter(message => message.role === 'user')
-		.map(message => textOf(message).trim())
-		.filter(text => /^<skill-context(?:\s[^>]*)?>[\s\S]*<\/skill-context>$/.test(text));
-	if (results.length !== 1 || contexts.length !== 1) {
-		return undefined;
-	}
-	return { callId: results[0].callId, text: contexts[0] };
-}
-
 /**
- * What the user said since the agent's last reply, apart from tool results.
- * The host delivers a message typed while a turn runs next to the results of
- * the tool call that was waiting, so it arrives in the request that would
- * continue the turn.
+ * The calls the client made on its own since the agent's last reply, with the messages that carry
+ * only their results. It makes them to follow something up, such as reading a background task
+ * that finished. The agent never saw them, so they reach it as text.
  */
-export function userWordsAfterReply(messages: readonly ChatMessage[], stripHostSections: StripHostSections = NO_HOST_SECTIONS): Part[] {
-	const words: Part[] = [];
-	const skillContext = skillContextAfterReply(messages);
-	const added = hostAdditionsOf(messages);
+export function clientCallsOf(messages: readonly ChatMessage[]): ReadonlySet<number> {
+	const added = new Set<number>();
+	const calls = new Set<string>();
 
 	for (let index = firstMessageAfterReply(messages); index < messages.length; index++) {
 		const message = messages[index];
-		// A notice of the host reaches the agent with the results it follows; it does not end the turn.
-		if (message.role !== 'user' || added.has(index)) {
-			continue;
-		}
-		const text = promptTextOf(message, stripHostSections).trim();
-		if (text.length > 0 && text !== skillContext?.text) {
-			words.push({ type: 'text', text });
-		}
-		for (const part of imagePartsOf(message)) {
-			words.push(part);
+		const results = toolResultsOf(message);
+		if (isClientCall(message)) {
+			added.add(index);
+			for (const call of toolCallsOf(message)) {
+				calls.add(call.callId);
+			}
+		} else if (message.role === 'user' && results.length > 0 && message.parts.length === results.length && results.every(result => calls.has(result.callId))) {
+			added.add(index);
 		}
 	}
 
-	return words;
+	return added;
+}
+
+/** What the calls the client made in one message returned, as text for the agent; `calls` collects the calls on the way. */
+function clientCallParts(message: ChatMessage, calls: Map<string, Extract<Part, { type: 'tool-call' }>>): Part[] {
+	const parts: Part[] = [];
+	for (const call of toolCallsOf(message)) {
+		calls.set(call.callId, call);
+	}
+	for (const result of toolResultsOf(message)) {
+		const call = calls.get(result.callId);
+		const name = call ? `${call.name} ${JSON.stringify(call.input ?? {})}` : 'a tool';
+		const output = toolResultText(result).trim();
+		parts.push({ type: 'text', text: `The host called ${name} for you after that notice${result.isError === true ? ', and it reported an error' : ''}:${output.length > 0 ? `\n${output}` : ' (it returned no text)'}` });
+		parts.push(...result.content.filter((part): part is Extract<Part, { type: 'image' }> => part.type === 'image'));
+	}
+	return parts;
+}
+
+/**
+ * What arrived since the agent's last reply besides the results of its calls, in order: what the
+ * user or the client said, and the calls the client made on its own. While a turn waits on its
+ * calls, all of it joins the turn next to the last result instead of ending it.
+ */
+export function partsJoiningTurn(messages: readonly ChatMessage[]): Part[] {
+	const added = clientCallsOf(messages);
+	const calls = new Map<string, Extract<Part, { type: 'tool-call' }>>();
+	const parts: Part[] = [];
+
+	for (let index = firstMessageAfterReply(messages); index < messages.length; index++) {
+		const message = messages[index];
+		if (added.has(index)) {
+			parts.push(...clientCallParts(message, calls));
+			continue;
+		}
+		if (message.role !== 'user') {
+			continue;
+		}
+		const text = textOf(message).trim();
+		if (text.length > 0) {
+			parts.push({ type: 'text', text });
+		}
+		parts.push(...imagePartsOf(message));
+	}
+
+	return parts;
+}
+
+/**
+ * The first message in `[from, to)` where the user said something, or -1. Past a session's
+ * last reply the only such message is normally the newest one, so one further back means
+ * another agent answered the chat in between.
+ */
+export function firstUserWordsIn(messages: readonly ChatMessage[], from: number, to: number): number {
+	for (let index = Math.max(from, 0); index < Math.min(to, messages.length); index++) {
+		if (messages[index].role === 'user' && saysSomething(messages[index])) {
+			return index;
+		}
+	}
+
+	return -1;
 }
 
 /** Whether the messages since the agent's last reply carry a tool result. */
@@ -408,29 +224,25 @@ export function carriesToolResults(messages: readonly ChatMessage[]): boolean {
  *
  * Only user text and images are forwarded: tool calls and tool results are
  * ignored, because the agent runs tools itself over the MCP bridge. The calls
- * the host made after one of its notices are the exception: the agent never ran
- * them, so what they returned is forwarded with the notice.
+ * the client made on its own are the exception: the agent never ran them, so
+ * what they returned is forwarded as text.
  */
 export function toAcpContentBlocks(messages: readonly ChatMessage[], stripHostSections: StripHostSections = NO_HOST_SECTIONS): AcpContentBlock[] {
 	const blocks: AcpContentBlock[] = [];
-	const added = hostAdditionsOf(messages);
+	const added = clientCallsOf(messages);
+	const calls = new Map<string, Extract<Part, { type: 'tool-call' }>>();
 
 	for (let index = 0; index < messages.length; index++) {
 		const message = messages[index];
 		if (added.has(index)) {
-			let end = index;
-			while (added.has(end + 1)) {
-				end++;
-			}
-			blocks.push(...hostAdditionParts(messages.slice(0, end + 1), index).map(toContentBlock));
-			index = end;
+			blocks.push(...clientCallParts(message, calls).map(toContentBlock));
 			continue;
 		}
 		if (message.role !== 'user') {
 			continue;
 		}
 
-		const text = promptTextOf(message, stripHostSections);
+		const text = forwardedTextOf(message, stripHostSections);
 		if (text.trim().length > 0) {
 			blocks.push({ type: 'text', text });
 		}
@@ -504,7 +316,7 @@ export function toTranscriptBlock(messages: readonly ChatMessage[], options: Tra
 	for (const message of history) {
 		const lines: string[] = [];
 
-		const text = promptTextOf(message, stripHostSections).trim();
+		const text = forwardedTextOf(message, stripHostSections).trim();
 		if (text.length > 0) {
 			lines.push(text);
 		}

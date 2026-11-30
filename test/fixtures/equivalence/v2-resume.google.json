@@ -1,0 +1,91 @@
+{
+	"requests": [
+		{
+			"op": "new:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>",
+					"<context>\nThe current date and time is 2026-11-30T10:00:01.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 1"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<context>\nThe current date and time is 2026-11-30T10:00:02.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 2"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "resume:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>",
+					"<context>\nThe current date and time is 2026-11-30T10:00:03.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 3"
+				]
+			],
+			"results": []
+		}
+	],
+	"saved": [
+		[
+			{
+				"version": 2,
+				"key": "chat-1",
+				"sessionId": "s1",
+				"cwd": "/work",
+				"history": [
+					"5629894c7431",
+					"cbbe086dbac6",
+					"5afa66d83443",
+					"d3cbd2be0b79",
+					"5ba96c6e4b5e"
+				],
+				"toolsHash": "f01a9e72e0d0",
+				"toolPresentation": "catalog",
+				"toolNames": [
+					"read",
+					"write"
+				],
+				"guidanceHash": "4376e33659ec",
+				"promptHash": "2b402faa9bdd",
+				"promptSections": [
+					{
+						"id": "guidance",
+						"lines": [
+							"4376e33659ec"
+						]
+					}
+				],
+				"checkpoints": [
+					{
+						"messages": 4,
+						"messageId": "s1-m1",
+						"fingerprint": "sha256:fde46a3d985f53a8a5007fad0ee64736e0dec7370b8a36a24817b5e3f22b7971",
+						"occurrence": 1,
+						"messageCounts": {
+							"sha256:fde46a3d985f53a8a5007fad0ee64736e0dec7370b8a36a24817b5e3f22b7971": 1
+						}
+					},
+					{
+						"messages": 6,
+						"messageId": "s1-m2",
+						"fingerprint": "sha256:7289ce0398e65d0f09b3368357fab9e9a061dede46b8000d85ea43aed1842cbb",
+						"occurrence": 1,
+						"messageCounts": {
+							"sha256:fde46a3d985f53a8a5007fad0ee64736e0dec7370b8a36a24817b5e3f22b7971": 1,
+							"sha256:7289ce0398e65d0f09b3368357fab9e9a061dede46b8000d85ea43aed1842cbb": 1
+						}
+					}
+				],
+				"savedAt": 0
+			}
+		]
+	]
+}

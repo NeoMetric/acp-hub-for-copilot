@@ -1,0 +1,49 @@
+{
+	"requests": [
+		{
+			"op": "new:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 1</ide_selection>\nquestion 1"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "result",
+			"prompts": [],
+			"results": [
+				"read: ok"
+			]
+		},
+		{
+			"op": "result",
+			"prompts": [],
+			"results": [
+				"write: ok"
+			]
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 2</ide_selection>\nquestion 2"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "resume:x1 prompt",
+			"prompts": [
+				[
+					"x1",
+					"<ide_selection>line 3</ide_selection>\nquestion 2, reworded"
+				]
+			],
+			"results": []
+		}
+	],
+	"saved": []
+}

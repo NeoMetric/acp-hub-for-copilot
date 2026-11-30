@@ -141,6 +141,17 @@ describe('buildPromptBlocks with what the host contributes', () => {
 		expect(blocks[2]).toEqual({ type: 'text', text: '2' });
 	});
 
+	it('forwards the instructions the client sent once, and again when they change', () => {
+		const chat = {} as ChatSession;
+		const first = buildPromptBlocks([user('1')], 0, 0, false, chat, log, DEFAULT_TRANSCRIPT_OPTIONS, { instructions: 'Use tabs.' });
+		const same = buildPromptBlocks([user('1'), assistant('r'), user('2')], 2, 2, false, chat, log, DEFAULT_TRANSCRIPT_OPTIONS, { instructions: 'Use tabs.' });
+		const changed = buildPromptBlocks([user('1'), assistant('r'), user('2'), assistant('r'), user('3')], 4, 4, false, chat, log, DEFAULT_TRANSCRIPT_OPTIONS, { instructions: 'Use spaces.' });
+
+		expect(first).toEqual([{ type: 'text', text: 'Use tabs.' }, { type: 'text', text: '1' }]);
+		expect(same).toEqual([{ type: 'text', text: '2' }]);
+		expect(changed).toEqual([{ type: 'text', text: 'Use spaces.' }, { type: 'text', text: '3' }]);
+	});
+
 	it('takes the host\'s sections out of the text it forwards', () => {
 		const messages = [user('<host_context>this machine</host_context>\nwhat changed?')];
 

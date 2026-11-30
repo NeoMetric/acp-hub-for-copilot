@@ -462,7 +462,7 @@ describe('the HTTP server', () => {
 		const body = await response.json() as any;
 		expect(body.agents).toEqual([expect.objectContaining({ id: adapter.id, installed: true, openSessions: 0 })]);
 		expect(body.openSessions).toBe(0);
-		expect(body.apiVersion).toBe(4);
+		expect(body.apiVersion).toBe(5);
 	});
 
 	it('logs when a request arrives and when its prompt goes to the agent, once per request', async () => {
@@ -690,7 +690,6 @@ describe('the HTTP server', () => {
 		]));
 
 		expect(body.choices[0].message.content).toBe('hello');
-		expect(logs.some(line => line.includes('left only tool results behind'))).toBe(true);
 		expect(logs.some(line => line.includes('Chat history changed')), 'the chat was not treated as edited').toBe(false);
 		// One session for the warm-up lookup and one for the chat; a rebuilt chat would open a third.
 		expect(logs.filter(line => line.includes('Opened ACP session'))).toHaveLength(2);
