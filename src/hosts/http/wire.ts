@@ -174,6 +174,9 @@ export interface RunCreatedWire {
 	preset: string;
 }
 
+/** The `error.code` of a refusal because the run is closed; the client continues in a new run. */
+export const RUN_CLOSED_CODE = 'run_closed';
+
 /** The body of `POST /v1/runs/{id}/prompt`. */
 export interface RunPromptWire {
 	prompt: RunContentBlockWire[];

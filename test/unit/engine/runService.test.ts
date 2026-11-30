@@ -218,16 +218,59 @@ describe('RunService', () => {
 		expect(first.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
 	});
 
-	it('ends the stream with an error when the agent restarted between turns, and refuses later prompts', async () => {
+	it('refuses a prompt with run_closed when the agent restarted between turns', async () => {
 		const { server, runId } = await open();
 		await turnOf(server.runs, runId, 'hello').done;
 
 		await server.services.get('mock')!.restart();
-		const turn = turnOf(server.runs, runId, 'hello');
+
+		expect(() => server.runs.prompt(runId, { prompt: text('hello') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 409, code: 'run_closed', message: 'This run is closed; continue in a new run.' }));
+		expect(() => server.runs.prompt(runId, { prompt: text('hello') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ code: 'run_closed' }));
+	});
+
+	it('closes a run, which then refuses prompts with run_closed and keeps its log', async () => {
+		const { server, runId } = await open();
+		await turnOf(server.runs, runId, 'hello').done;
+
+		expect(await server.runs.close(runId)).toBe(true);
+
+		expect(() => server.runs.prompt(runId, { prompt: text('hello') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 409, code: 'run_closed' }));
+		expect(server.runs.read(runId)?.entries.length).toBeGreaterThan(0);
+		expect(await server.runs.close(runId)).toBe(false);
+	});
+
+	it('answers false when it closes a run it does not know', async () => {
+		const server = await start([{ adapter: mockAdapter() }]);
+
+		expect(await server.runs.close('00000000-0000-4000-8000-000000000000')).toBe(false);
+	});
+
+	it('closes a running turn as a cancel does', async () => {
+		const { server, runId } = await open(mockAdapter({ env: { MOCK_ACP_MODE: 'slow' } }));
+		const turn = turnOf(server.runs, runId, 'go');
+		await until(() => messageOf(turn.events) === 'working' ? true : undefined, 'the agent to start');
+
+		expect(await server.runs.close(runId)).toBe(true);
 		await turn.done;
 
-		expect(turn.events).toEqual([{ type: 'error', message: expect.stringContaining('restarted') }]);
-		expect(() => server.runs.prompt(runId, { prompt: text('hello') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 409 }));
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
+	});
+
+	it('closes a run idle for the limit, and not one with a turn in progress', async () => {
+		let clock = 1_000;
+		const server = await start([{ adapter: mockAdapter({ env: { MOCK_ACP_MODE: 'slow' } }) }], { runClock: { now: () => clock, idleMs: 50 } });
+		const idle = (await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] })).runId;
+		const busy = (await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] })).runId;
+		const turn = turnOf(server.runs, busy, 'go');
+		await until(() => messageOf(turn.events) === 'working' ? true : undefined, 'the agent to start');
+
+		clock += 100;
+		await server.runs.sweep();
+
+		expect(() => server.runs.prompt(idle, { prompt: text('hello') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ code: 'run_closed' }));
+		expect(turn.events.some(event => event.type === 'end')).toBe(false);
+		server.runs.cancel(busy);
+		await turn.done;
 	});
 
 	it('refuses a prompt for a run it does not know', async () => {

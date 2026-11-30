@@ -138,6 +138,8 @@ export interface ServerOptions {
 	readonly token?: string;
 	readonly toolCallWaitMs?: number;
 	readonly providers?: HarnessProviders;
+	/** The clock and idle limit of the runs use case. */
+	readonly runClock?: { readonly now: () => number; readonly idleMs: number };
 }
 
 /** A server that is listening, with what the test needs to drive it. */
@@ -204,6 +206,8 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		store: new RunLogStore(path.join(root, 'runs')),
 		log: NO_LOG,
 		allTargets: () => runTargetsOf(composition),
+		now: options.runClock?.now,
+		idleMs: options.runClock?.idleMs,
 	});
 	const composition: HeadlessComposition = {
 		host,

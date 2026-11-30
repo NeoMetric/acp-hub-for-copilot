@@ -216,6 +216,30 @@ describe('the runs routes', () => {
 		expect(log.entries.at(-1)).toMatchObject({ turn: 1, type: 'end', stopReason: 'end_turn' });
 	});
 
+	it('close a run on DELETE, keep its log, and refuse a prompt with the run_closed code', async () => {
+		const url = await boot();
+		const run = await create(url);
+		await allEvents(await prompt(url, run.runId, 'hello'));
+
+		const deleted = await call(`${url}/v1/runs/${run.runId}`, 'DELETE');
+		const again = await call(`${url}/v1/runs/${run.runId}`, 'DELETE');
+		const refused = await prompt(url, run.runId, 'hello');
+		const body = await refused.json() as { error: { code: string; message: string } };
+		const log = await call(`${url}/v1/runs/${run.runId}`, 'GET');
+
+		expect(deleted.status).toBe(204);
+		expect(again.status).toBe(404);
+		expect(refused.status).toBe(409);
+		expect(body.error.code).toBe('run_closed');
+		expect(log.status).toBe(200);
+	});
+
+	it('answer 404 to closing a run that does not exist', async () => {
+		const url = await boot();
+
+		expect((await call(`${url}/v1/runs/${UUID}`, 'DELETE')).status).toBe(404);
+	});
+
 	it('run a client tool through the client', async () => {
 		const url = await boot();
 		const run = await create(url, { clientTools: [TOOL] });

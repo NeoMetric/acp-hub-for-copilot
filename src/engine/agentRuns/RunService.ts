@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentAdapter } from '../../core/adapter';
 import { BUILT_IN_PRESETS, clientToolsFor, enabledGroupsOf, presetsOf } from '../../core/presets';
-import type { RunClientToolWire, RunContentBlockWire, RunCreatedWire, RunCreateWire, RunEventWire, RunLogWire, RunOptionsWire, RunPermissionOptionWire, RunPromptWire, RunReplyWire } from '../../hosts/http/wire';
+import { RUN_CLOSED_CODE, type RunClientToolWire, type RunContentBlockWire, type RunCreatedWire, type RunCreateWire, type RunEventWire, type RunLogWire, type RunOptionsWire, type RunPermissionOptionWire, type RunPromptWire, type RunReplyWire } from '../../hosts/http/wire';
 import { AdapterNotInstalledError, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
 import type { CancellationToken } from '../acp/emitter';
 import type { AcpContentBlock, AgentSession } from '../acp/protocol';
@@ -35,19 +35,29 @@ export interface RunServiceDeps {
 	readonly store: RunLogStore;
 	readonly log: Log;
 	allTargets(): ReadonlyArray<{ readonly key: string; readonly displayName: string; readonly adapter: AgentAdapter }>;
+	/** The clock the idle limit reads; tests replace it. */
+	now?(): number;
+	/** How long a run may go without a turn before it is closed; RUN_IDLE_MS when absent. */
+	readonly idleMs?: number;
 }
+
+/** A run with no turn for this long is closed. */
+export const RUN_IDLE_MS = 30 * 60_000;
+
+/** How often idle runs are looked for. */
+const SWEEP_MS = 60_000;
 
 /** A request the client can fix by changing it (400), name something that is not there (404), or retry later (409). */
 export class RunError extends Error {
 
-	constructor(message: string, readonly status: 400 | 404 | 409) {
+	constructor(message: string, readonly status: 400 | 404 | 409, readonly code?: typeof RUN_CLOSED_CODE) {
 		super(message);
 		this.name = 'RunError';
 	}
 }
 
 const CLIENT_WENT_AWAY = 'The client went away.';
-const RUN_LOST = 'The agent restarted, so this run\'s session is gone. Start a new run.';
+const RUN_CLOSED = 'This run is closed; continue in a new run.';
 
 /** What a request that waits on the client is settled with when no answer will come. */
 interface Abandoned {
@@ -107,8 +117,10 @@ interface Run {
 	turn: Turn | undefined;
 	/** Set when the agent process changed under the run, which ends its session. */
 	changed: boolean;
-	/** Set once the client was told, so every later prompt is refused. */
-	lost: boolean;
+	/** Set once the run was closed, so every later prompt is refused. */
+	closed: boolean;
+	/** When the run was opened or last finished a turn. */
+	lastActive: number;
 }
 
 /**
@@ -120,8 +132,12 @@ interface Run {
 export class RunService {
 
 	private readonly runs = new Map<string, Run>();
+	private readonly sweeper: NodeJS.Timeout;
 
-	constructor(private readonly deps: RunServiceDeps) { }
+	constructor(private readonly deps: RunServiceDeps) {
+		this.sweeper = setInterval(() => { void this.sweep(); }, SWEEP_MS);
+		this.sweeper.unref();
+	}
 
 	async create(input: RunCreateWire): Promise<RunCreatedWire> {
 		const target = this.deps.resolve(input.model, input.account);
@@ -166,7 +182,7 @@ export class RunService {
 				id, target, account: input.account, agent, session, endpoint,
 				changes: { dispose: () => changes?.dispose() },
 				model: input.model, agentModel: target.agentModel,
-				turns: 0, requests: 0, turn: undefined, changed: false, lost: false,
+				turns: 0, requests: 0, turn: undefined, changed: false, closed: false, lastActive: this.now(),
 			};
 			changes = agent.onDidChange(() => { created.changed = true; });
 			run = created;
@@ -199,8 +215,11 @@ export class RunService {
 		if (run.turn) {
 			throw new RunError('A turn is already running in this run.', 409);
 		}
-		if (run.lost) {
-			throw new RunError(RUN_LOST, 409);
+		if (run.closed || run.changed) {
+			if (!run.closed) {
+				void this.close(runId);
+			}
+			throw new RunError(RUN_CLOSED, 409, RUN_CLOSED_CODE);
 		}
 		if (input.model !== undefined && input.model !== run.model) {
 			const target = this.deps.resolve(input.model, run.account);
@@ -238,6 +257,38 @@ export class RunService {
 		return true;
 	}
 
+	/**
+	 * Ends the running turn as a cancel does, lets go of the run's session and tools, and keeps
+	 * its log; false for an unknown or an already closed run.
+	 */
+	async close(runId: string): Promise<boolean> {
+		const run = this.runs.get(runId);
+		if (!run || run.closed) {
+			return false;
+		}
+		run.closed = true;
+		if (run.turn) {
+			this.stopTurn(run.turn, 'The run was closed.');
+		}
+		run.changes.dispose();
+		this.deps.bridge.unregisterSession(run.endpoint.token);
+		this.deps.log(`Run ${runId} closed.`);
+		try {
+			await run.agent.closeSession(run.session.sessionId);
+		} catch (error) {
+			this.deps.log(`Could not close the session of run ${runId}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
+		}
+		return true;
+	}
+
+	/** Closes every run that has had no turn for the idle limit; a run with a turn in progress stays. */
+	async sweep(): Promise<void> {
+		const limit = this.deps.idleMs ?? RUN_IDLE_MS;
+		const now = this.now();
+		const idle = [...this.runs.values()].filter(run => !run.closed && !run.turn && now - run.lastActive >= limit);
+		await Promise.all(idle.map(run => this.close(run.id)));
+	}
+
 	read(runId: string): RunLogWire | undefined {
 		return this.deps.store.read(runId);
 	}
@@ -250,12 +301,15 @@ export class RunService {
 	}
 
 	dispose(): void {
+		clearInterval(this.sweeper);
 		for (const run of this.runs.values()) {
 			if (run.turn) {
 				this.stopTurn(run.turn, CLIENT_WENT_AWAY);
 			}
-			run.changes.dispose();
-			this.deps.bridge.unregisterSession(run.endpoint.token);
+			if (!run.closed) {
+				run.changes.dispose();
+				this.deps.bridge.unregisterSession(run.endpoint.token);
+			}
 		}
 		this.runs.clear();
 	}
@@ -267,11 +321,6 @@ export class RunService {
 		try {
 			this.record(run, turn, { type: 'prompt', prompt: input.prompt });
 			if (signal.aborted) {
-				return;
-			}
-			if (run.changed) {
-				run.lost = true;
-				this.push(run, turn, { type: 'error', message: RUN_LOST });
 				return;
 			}
 			run.target.service.touch();
@@ -295,7 +344,12 @@ export class RunService {
 			signal.removeEventListener('abort', onAbort);
 			this.settleAll(turn, CLIENT_WENT_AWAY);
 			run.turn = undefined;
+			run.lastActive = this.now();
 		}
+	}
+
+	private now(): number {
+		return this.deps.now?.() ?? Date.now();
 	}
 
 	/** Cancels the agent's turn and answers every request it still waits on. */

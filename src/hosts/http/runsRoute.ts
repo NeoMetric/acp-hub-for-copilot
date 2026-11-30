@@ -23,7 +23,7 @@ export async function handleRuns(runs: RunService, route: string, method: string
 		await serve(runs, route, method, request, response, keepAliveMs);
 	} catch (error) {
 		if (error instanceof RunError) {
-			sendError(response, error.status, error.message);
+			sendError(response, error.status, error.message, error.code);
 		} else if (error instanceof AdapterNotInstalledError) {
 			sendError(response, 404, error.message);
 		} else {
@@ -51,8 +51,16 @@ async function serve(runs: RunService, route: string, method: string, request: h
 		return sendError(response, 404, `No route for ${method} ${route}.`);
 	}
 	if (verb === undefined) {
+		if (method === 'DELETE') {
+			if (!await runs.close(runId)) {
+				return sendError(response, 404, 'Unknown run.');
+			}
+			response.writeHead(204);
+			response.end();
+			return;
+		}
 		if (method !== 'GET') {
-			return methodNotAllowed(response, ['GET']);
+			return methodNotAllowed(response, ['GET', 'DELETE']);
 		}
 		const log = runs.read(runId);
 		return log ? sendJson(response, 200, log) : sendError(response, 404, 'Unknown run.');
@@ -262,14 +270,14 @@ function methodNotAllowed(response: http.ServerResponse, allow: readonly string[
 }
 
 /** The error shape the other `/v1` routes use. */
-function sendError(response: http.ServerResponse, status: number, message: string): void {
+function sendError(response: http.ServerResponse, status: number, message: string, code: string | null = null): void {
 	if (response.headersSent) {
 		if (!response.writableEnded) {
 			response.end();
 		}
 		return;
 	}
-	sendJson(response, status, { error: { message, type: status >= 500 ? 'server_error' : 'invalid_request_error', code: null, param: null } });
+	sendJson(response, status, { error: { message, type: status >= 500 ? 'server_error' : 'invalid_request_error', code, param: null } });
 }
 
 function sendJson(response: http.ServerResponse, status: number, value: unknown): void {
