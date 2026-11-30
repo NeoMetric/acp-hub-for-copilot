@@ -130,6 +130,8 @@ async function probe(agent) {
   let cancelTimer = null;
   let lastTickEventAt = null;
   const followTexts = [];
+  const loadTexts = [];
+  let followPhase = null;
 
   const handleUpdate = (params, at) => {
     const update = params.update ?? {};
@@ -154,8 +156,10 @@ async function probe(agent) {
       if (/tick \d+/.test(JSON.stringify(update)) && /tool_call|terminal/.test(kind + JSON.stringify(update._meta ?? {}))) { lastTickEventAt = at; }
     }
     if (FOLLOW && endTurnAt) {
-      follow.notificationsAfterEndTurn.push({ method: 'session/update', kind, at });
-      followTexts.push(JSON.stringify(update));
+      const item = { method: 'session/update', kind, sessionId: params.sessionId, at };
+      if (followPhase === 'idle') { follow.notificationsAfterEndTurn.push(item); followTexts.push(JSON.stringify(update)); }
+      else if (followPhase === 'followUp') { (follow.followUpNotifications ??= []).push(item); }
+      else if (followPhase === 'load') { (follow.loadReplayNotifications ??= []).push(item); loadTexts.push(JSON.stringify(update)); }
     }
   };
 
@@ -304,15 +308,19 @@ async function probe(agent) {
         const turnText = assistantText.join('');
         const uuids = [...new Set([...(JSON.stringify(events.filter(event => event.method === 'session/update' && /tool_call/.test(event.params.update?.sessionUpdate ?? ''))) + turnText).matchAll(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g)].map(match => match[0]))].filter(id => id !== parentSessionId);
         follow.childId = uuids[0] ?? null;
+        followPhase = 'idle';
         await delay(FOLLOW_SECONDS * 1000);
+        followPhase = 'followUp';
         const answerFrom = assistantText.length;
         const followUp = await promptTurn('Report the PROBE_VALUE your subagent returned, or say PENDING.');
         follow.followUpAnswer = followUp.timedOut ? null : assistantText.slice(answerFrom).join('');
         result.followUp = followUp;
+        followPhase = 'load';
         if (result.initialize.agentCapabilities?.loadSession && follow.childId) {
-          try { await rpc('session/load', { sessionId: follow.childId, cwd: root, mcpServers: [] }); follow.loadChild = 'ok'; }
+          try { await rpc('session/load', { sessionId: follow.childId, cwd: root, mcpServers: [] }); follow.loadChild = 'ok'; follow.loadReplayHas17 = loadTexts.some(text => /\b17\b/.test(text)); }
           catch (error) { follow.loadChild = /not found|unsupported|method/i.test(error.message) ? 'unsupported' : 'error'; follow.loadChildError = error.message.slice(0, 300); }
         }
+        followPhase = null;
         const afterText = followTexts.join('\n');
         const sawValue = /\b17\b/.test(afterText);
         const sawCompletion = follow.notificationsAfterEndTurn.some(item => /subagent|tool_call_update|completed/.test(item.kind ?? ''));
