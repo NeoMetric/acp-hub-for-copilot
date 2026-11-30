@@ -23,6 +23,7 @@
 //   count        replies with the number of session/new requests received
 //   permission   asks the client for permission first, then replies with the outcome
 //   toolcard     sends a tool call and its completion as updates, then replies with "done"
+//   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
 //   think        thinks first, then replies with "hello"
 //   tool         calls the MCP tool "do_a_thing", then replies with what it returned
 //   tool2        calls it twice in a row, then replies with what the second call returned
@@ -130,6 +131,11 @@ function handlePrompt(message) {
 
 	if (!knownSessions.has(sessionId) || prompt === 'forget') {
 		fail(message.id, -32602, `Session ${sessionId} does not exist`);
+		return;
+	}
+	if (prompt.startsWith('late-')) {
+		const rest = { ...message, params: { ...message.params, prompt: [{ type: 'text', text: prompt.slice('late-'.length) }] } };
+		setTimeout(() => handlePrompt(rest), 200);
 		return;
 	}
 	if (mode === 'crash-mid-request') {

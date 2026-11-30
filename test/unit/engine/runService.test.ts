@@ -168,6 +168,36 @@ describe('RunService', () => {
 		turn.abort.abort();
 		await turn.done;
 
+		expect(messageOf(turn.events)).toContain('"outcome":"cancelled"');
+		expect(messageOf(turn.events)).not.toContain('allow_once');
+		const next = turnOf(server.runs, runId, 'hello');
+		await next.done;
+		expect(messageOf(next.events)).toBe('hello');
+	});
+
+	it('answers a permission that arrives after the client went away as cancelled, and takes the next prompt', async () => {
+		const { server, runId } = await open();
+
+		const turn = turnOf(server.runs, runId, 'late-permission');
+		await new Promise(resolve => setTimeout(resolve, 50));
+		turn.abort.abort();
+		await turn.done;
+
+		expect(messageOf(turn.events)).toContain('"outcome":"cancelled"');
+		const next = turnOf(server.runs, runId, 'hello');
+		await next.done;
+		expect(messageOf(next.events)).toBe('hello');
+	});
+
+	it('answers a client tool call that arrives after the client went away with an error, and takes the next prompt', async () => {
+		const { server, runId } = await open(mockAdapter(), 'client-tools', [TOOL]);
+
+		const turn = turnOf(server.runs, runId, 'late-tool');
+		await new Promise(resolve => setTimeout(resolve, 50));
+		turn.abort.abort();
+		await turn.done;
+
+		expect(messageOf(turn.events)).toContain('tool:error:The client went away.');
 		const next = turnOf(server.runs, runId, 'hello');
 		await next.done;
 		expect(messageOf(next.events)).toBe('hello');

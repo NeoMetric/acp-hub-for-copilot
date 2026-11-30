@@ -330,6 +330,10 @@ export class RunService {
 
 	/** Waits for the client to answer a request the stream carries. */
 	private ask(run: Run, turn: Turn, kind: PendingRequest['kind'], request: (id: string) => RunEventWire & { type: 'request' }, signal?: AbortSignal): Promise<RunReplyWire | Abandoned> {
+		// A request that arrives once the turn was stopped has no client to answer it.
+		if (turn.cancellation.isCancellationRequested) {
+			return Promise.resolve({ abandoned: CLIENT_WENT_AWAY });
+		}
 		const id = `${run.id}:${++run.requests}`;
 		return new Promise(resolve => {
 			const abandon = (): void => turn.pending.get(id)?.settle({ abandoned: CLIENT_WENT_AWAY });
