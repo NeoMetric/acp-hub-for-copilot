@@ -9,6 +9,7 @@ import type { ModelWire, RunOptionsWire } from '../../http/wire';
 import type { PromptFiles } from '../promptFiles';
 import { listModels } from '../serverClient';
 import type { ServerEndpoint } from '../serverLink';
+import { agentRunsHandler } from './handler';
 import { historyOf } from './history';
 import { RunItemStore } from './itemStore';
 import { runModelsOf } from './models';
@@ -41,9 +42,7 @@ export function registerAgentRuns(deps: AgentRunsDeps): vscode.Disposable {
 		return options;
 	};
 
-	const handler: vscode.ChatRequestHandler = () => {
-		throw new Error('The ACP Hub request handler is not wired yet.');
-	};
+	const handler = agentRunsHandler({ client, items: store, promptFiles: deps.promptFiles, log, agentOf: modelId => known.get(modelId)?.acp?.account });
 
 	const disposables: vscode.Disposable[] = [];
 

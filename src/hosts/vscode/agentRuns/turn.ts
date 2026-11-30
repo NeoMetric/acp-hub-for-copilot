@@ -1,0 +1,118 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import type { AcpPromptSection, RunClientToolWire, RunContentBlockWire, RunEventWire, RunLogWire } from '../../http/wire';
+import type { RunItemStore } from './itemStore';
+import type { RunRenderer } from './render';
+import type { RequestAnswerer } from './requests';
+import { RunClosedError, type RunsClient } from './runsClient';
+import { transcriptOf } from './transcript';
+
+/** What a turn needs from the outside; the editor binds it. */
+export interface TurnPorts {
+	readonly client: RunsClient;
+	readonly items: RunItemStore;
+	readonly answerer: RequestAnswerer;
+	readonly renderer: RunRenderer;
+}
+
+export interface TurnInput {
+	readonly resource: string;
+	readonly model: string;
+	readonly agentKey: string;
+	readonly preset: string;
+	readonly cwd: string;
+	readonly prompt: RunContentBlockWire[];
+	readonly clientTools: RunClientToolWire[];
+	readonly instructions?: AcpPromptSection[];
+}
+
+/**
+ * Runs one chat turn on the chat's current run. A new run carries the chat on when there is none yet,
+ * when the model belongs to another agent, or when the run was closed; it opens with a transcript of
+ * the earlier runs.
+ */
+export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortSignal): Promise<{ stopReason: string }> {
+	const item = ports.items.get(input.resource);
+	if (!item) {
+		throw new Error('This chat is not known to ACP Hub.');
+	}
+	let runId = item.runs.at(-1);
+	let fresh = runId === undefined || item.agent !== input.agentKey;
+	for (let attempt = 0; ; attempt++) {
+		let prompt = input.prompt;
+		if (fresh) {
+			const earlier = ports.items.get(input.resource)?.runs ?? [];
+			const logs = await Promise.all(earlier.map(id => ports.client.log(id).catch(() => undefined)));
+			const transcript = transcriptOf(logs.filter((log): log is RunLogWire => log !== undefined));
+			const created = await ports.client.create({ model: input.model, cwd: input.cwd, preset: input.preset, clientTools: input.clientTools, instructions: input.instructions });
+			runId = created.runId;
+			await ports.items.appendRun(input.resource, runId);
+			await ports.items.update(input.resource, { agent: input.agentKey, preset: input.preset });
+			if (transcript) {
+				prompt = [{ type: 'text', text: transcript }, ...input.prompt];
+			}
+		}
+		try {
+			return await drive(ports, runId!, prompt, input.model, signal);
+		} catch (error) {
+			if (error instanceof RunClosedError && attempt === 0) {
+				fresh = true;
+				continue;
+			}
+			throw error;
+		}
+	}
+}
+
+async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWire[], model: string, signal: AbortSignal): Promise<{ stopReason: string }> {
+	let stopReason: string | undefined;
+	let failure: string | undefined;
+	const replies: Promise<void>[] = [];
+	let cancelled = false;
+	const cancel = (): void => {
+		if (!cancelled) {
+			cancelled = true;
+			void ports.client.cancel(runId).catch(() => undefined);
+		}
+	};
+	if (signal.aborted) {
+		cancel();
+	}
+	signal.addEventListener('abort', cancel, { once: true });
+	// The stream is read to its end even when the user cancels: the server ends the turn, and only then takes the next one.
+	const reading = new AbortController();
+	const onEvent = (event: RunEventWire): void => {
+		switch (event.type) {
+			case 'update':
+				ports.renderer.update(event.update);
+				break;
+			case 'request': {
+				const { request } = event;
+				replies.push(ports.answerer.answer(request, () => signal.aborted)
+					.then(reply => ports.client.reply(runId, reply))
+					.catch(() => undefined));
+				break;
+			}
+			case 'end':
+				stopReason = event.stopReason;
+				break;
+			case 'error':
+				failure = event.message;
+				break;
+		}
+	};
+	try {
+		await ports.client.prompt(runId, { prompt, model }, onEvent, reading.signal);
+		await Promise.all(replies);
+	} finally {
+		signal.removeEventListener('abort', cancel);
+		reading.abort();
+	}
+	if (failure !== undefined) {
+		throw new Error(failure);
+	}
+	return { stopReason: stopReason ?? (signal.aborted ? 'cancelled' : 'end_turn') };
+}
