@@ -1,6 +1,6 @@
 # Server-anchored chat matching
 
-Status: design approved 2026-11-30, not started. Replaces `2026-11-29-client-owned-message-profiles-design.md` (never
+Status: design approved 2026-11-30; built on branch feat/server-anchored-matching (plan `docs/superpowers/plans/2026-11-30-server-anchored-chat-matching.md`). The corpus capture, the live check and the release (rollout step 5) are still to do. Replaces `2026-11-29-client-owned-message-profiles-design.md` (never
 built). Follows `2026-11-22-client-owned-system-prompt-design.md`, which left the per-message Copilot
 tag parsing out of scope.
 
