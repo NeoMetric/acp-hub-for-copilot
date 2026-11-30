@@ -45,6 +45,10 @@ Claude, Codex and Google through the 2.0.0 server. Notes: session file `spike-an
 
 - Codex reads 0% from the cache after any fork or new session, and Google rewinds in place at about
   50%. Both happen today and are agent-side; this design neither fixes nor worsens them.
+- Google's figures are whole turns: `agy acp` reports only the sums of a turn (see
+  `src/adapters/googleTranscript.ts`). About 50% is a cold first call, which reads nothing from the
+  cache, averaged with warm later calls. A Google run passes when the first call after an edit reads
+  0% and the calls after it read the cache again.
 - **The trap.** Cutting at the *deepest* reply the request still holds would go further than today in
   two rows. For Claude that is a gain. For Google it is a loss: the deeper reply may survive only in a
   copied conversation, and a copy has a new id, which means 0% from the cache. Hence the rule below.

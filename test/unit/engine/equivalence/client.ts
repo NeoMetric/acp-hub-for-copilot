@@ -71,6 +71,8 @@ export class World {
 	readonly agent = new FakeAgent(this.bridge);
 	readonly state = memento();
 	readonly log: Recorded[] = [];
+	/** Every line the engine logged, in order. */
+	readonly lines: string[] = [];
 	/** The saved sessions as they stood at each reload, for the version 2 scenarios of later builds. */
 	readonly snapshots: unknown[] = [];
 	service: ChatService;
@@ -105,7 +107,7 @@ export class World {
 
 	private create(): ChatService {
 		const host: HostPort = {
-			log: () => undefined,
+			log: message => { this.lines.push(message); },
 			state: this.state,
 			secrets: { get: () => Promise.resolve(undefined), set: () => Promise.resolve(), delete: () => Promise.resolve() },
 			settings: { get: () => undefined },

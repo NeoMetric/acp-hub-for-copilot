@@ -13,6 +13,8 @@ export type Step =
 	| { readonly say: string }
 	/** Says the text, if any, then calls the tool; the next step runs once the result is back. */
 	| { readonly call: string; readonly before?: string }
+	/** Says the text, if any, then calls the tools at once; the next step runs once all their results are back. */
+	| { readonly calls: readonly string[]; readonly before?: string }
 	/** Says the text, if any, then waits until the turn is cancelled. */
 	| { readonly stop: string }
 	/** Says the text, if any, then fails. */
@@ -44,6 +46,11 @@ export class FakeAgent {
 	results: string[] = [];
 	/** Called once a `stop` step has said its text, so the test can stop the request. */
 	onStop: (() => void) | undefined;
+	/**
+	 * When set, every step comes from here at the moment the agent needs it, so one turn can
+	 * take its steps from several requests. The agent fails when there is none.
+	 */
+	replay: Step[] | undefined;
 
 	private readonly scripts: Step[][] = [];
 	private readonly executes = new Map<string, Execute>();
@@ -85,8 +92,16 @@ export class FakeAgent {
 		this.prompts.push({ sessionId, texts: blocks.map(block => block.text ?? `[${block.type}]`) });
 		// A real agent answers over a pipe; the turn does not exist yet while this call is starting.
 		await Promise.resolve();
-		const steps = this.scripts.shift() ?? [{ say: `reply ${this.messages + 1}` }];
-		for (const step of steps) {
+		const replay = this.replay;
+		const steps = replay ? [] : this.scripts.shift() ?? [{ say: `reply ${this.messages + 1}` }];
+		for (;;) {
+			const step = replay ? replay.shift() : steps.shift();
+			if (!step) {
+				if (replay) {
+					throw new Error('the replay has no step for this request');
+				}
+				break;
+			}
 			if ('say' in step) {
 				this.emit(sessionId, step.say, handlers);
 				return { stopReason: 'end_turn' };
@@ -108,6 +123,26 @@ export class FakeAgent {
 					return { stopReason: 'cancelled' };
 				}
 				// A real agent hears of the result over the bridge, after the response that carried it has opened.
+				await new Promise(resolve => setTimeout(resolve, 20));
+				continue;
+			}
+			if ('calls' in step) {
+				if (step.before) {
+					this.emit(sessionId, step.before, handlers);
+				}
+				const execute = this.executes.get(sessionId);
+				if (!execute) {
+					throw new Error(`no tools for ${sessionId}`);
+				}
+				try {
+					const results = await Promise.all(step.calls.map((name, index) => {
+						handlers.onUpdate?.({ sessionUpdate: 'tool_call', toolCallId: `t${this.messages}-${index}` } as never);
+						return execute(name, {}, new AbortController().signal);
+					}));
+					this.results.push(...results.map(result => textOfParts(result?.content ?? [])));
+				} catch {
+					return { stopReason: 'cancelled' };
+				}
 				await new Promise(resolve => setTimeout(resolve, 20));
 				continue;
 			}
