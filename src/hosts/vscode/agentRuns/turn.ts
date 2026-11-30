@@ -42,6 +42,10 @@ export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortS
 	let runId = item.runs.at(-1);
 	let fresh = runId === undefined || item.agent !== input.agentKey;
 	for (let attempt = 0; ; attempt++) {
+		// A turn stopped before its prompt is sent must not be sent at all: the server could not cancel it.
+		if (signal.aborted) {
+			return { stopReason: 'cancelled' };
+		}
 		let prompt = input.prompt;
 		if (fresh) {
 			const earlier = ports.items.get(input.resource)?.runs ?? [];
@@ -54,6 +58,9 @@ export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortS
 			if (transcript) {
 				prompt = [{ type: 'text', text: transcript }, ...input.prompt];
 			}
+		}
+		if (signal.aborted) {
+			return { stopReason: 'cancelled' };
 		}
 		try {
 			return await drive(ports, runId!, prompt, input.model, signal);

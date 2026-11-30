@@ -190,6 +190,47 @@ describe('runTurn', () => {
 		expect(client.replies).toEqual([{ id: 'q1', permission: { optionId: 'no' } }]);
 	});
 
+	it('sends nothing when it was stopped before it started', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+		const abort = new AbortController();
+		abort.abort();
+
+		const result = await runTurn(ports, input(), abort.signal);
+
+		expect(result).toEqual({ stopReason: 'cancelled' });
+		expect(client.created).toEqual([]);
+		expect(client.prompts).toEqual([]);
+		expect(client.cancels).toEqual([]);
+	});
+
+	it('sends no prompt when it was stopped while the run was being opened', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+		const abort = new AbortController();
+		const create = client.create.bind(client);
+		client.create = async input => { const created = await create(input); abort.abort(); return created; };
+
+		const result = await runTurn(ports, input(), abort.signal);
+
+		expect(result).toEqual({ stopReason: 'cancelled' });
+		expect(client.prompts).toEqual([]);
+	});
+
+	it('sends no second prompt when it was stopped as the first one found the run closed', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+		await runTurn(ports, input(), NEVER);
+		const abort = new AbortController();
+		client.scripts.push(() => { abort.abort(); return Promise.reject(new RunClosedError('closed')); });
+
+		const result = await runTurn(ports, input(), abort.signal);
+
+		expect(result).toEqual({ stopReason: 'cancelled' });
+		expect(client.prompts).toHaveLength(2);
+		expect(client.created).toHaveLength(1);
+	});
+
 	it('rejects with the message of an error event', async () => {
 		const { client, items, ports } = setup();
 		await openChat(items);
