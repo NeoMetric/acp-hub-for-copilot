@@ -73,10 +73,25 @@ export interface CreateSessionOptions {
 	readonly reportEachModelCall?: boolean;
 	/** The session is never resumed, so an agent that can may skip keeping its transcript. */
 	readonly ephemeral?: boolean;
+	/** The ids of the tool groups the session enables, for a run; absent, the adapter decides as it does for a chat. */
+	readonly builtInTools?: readonly string[];
+	/** Overrides the agent's `replaceSystemPrompt` setting for this session. */
+	readonly replaceSystemPrompt?: boolean;
 }
+
+/** A permission request of the agent, as the handler of a turn sees it. */
+export interface PermissionAsk {
+	readonly sessionId: string;
+	readonly toolCall: Record<string, unknown> | undefined;
+	readonly options: ReadonlyArray<{ optionId: string; name: string; kind: string }>;
+}
+
+export type PermissionAnswer = { readonly optionId: string } | { readonly cancelled: true };
 
 export interface PromptHandlers {
 	readonly onText: (text: string) => void;
+	/** Decides the turn's permission requests; without it they are approved without asking. */
+	readonly onPermission?: (ask: PermissionAsk) => Promise<PermissionAnswer>;
 	readonly onThought?: (text: string) => void;
 	readonly onUpdate?: (update: AcpSessionUpdate) => void;
 	/** The usage of one model call of the turn, as soon as that call finishes. */
@@ -169,6 +184,7 @@ interface RequestPermissionParams {
 		readonly toolCallId?: string;
 		readonly title?: string;
 		readonly kind?: string;
+		readonly [field: string]: unknown;
 	} | null;
 	readonly options?: ReadonlyArray<PermissionOption>;
 }
@@ -200,6 +216,7 @@ export class AgentClient implements Disposable {
 
 	private readonly turnSinks = new Map<string, (update: AcpSessionUpdate) => void>();
 	private readonly usageSinks = new Map<string, (usage: AcpTokenUsage) => void>();
+	private readonly permissionSinks = new Map<string, (ask: PermissionAsk) => Promise<PermissionAnswer>>();
 	private readonly seenCalls = new Set<string>();
 	private readonly backgroundTasks = new Map<string, Set<string>>();
 	private authMethods: readonly AcpAuthMethod[] = [];
@@ -394,9 +411,12 @@ export class AgentClient implements Disposable {
 		}
 		return this.adapter.sessionParams({
 			systemPromptAppend: options.systemPromptAppend,
-			replaceSystemPrompt: this.ctx.settings.replaceSystemPrompt === true,
+			replaceSystemPrompt: options.replaceSystemPrompt ?? (this.ctx.settings.replaceSystemPrompt === true),
 			model: options.model,
-			disableBuiltInTools: this.adapter.disableBuiltInTools?.(this.ctx.settings) ?? false,
+			builtInTools: options.builtInTools,
+			disableBuiltInTools: options.builtInTools
+				? options.builtInTools.length === 0
+				: this.adapter.disableBuiltInTools?.(this.ctx.settings) ?? false,
 			reportEachModelCall: options.reportEachModelCall ?? false,
 			ephemeral: options.ephemeral ?? false,
 			settings: this.ctx.settings,
@@ -498,6 +518,9 @@ export class AgentClient implements Disposable {
 			handlers.onUpdate?.(update);
 		};
 		this.turnSinks.set(sessionId, sink);
+		if (handlers.onPermission) {
+			this.permissionSinks.set(sessionId, handlers.onPermission);
+		}
 		if (handlers.onUsage) {
 			this.usageSinks.set(sessionId, handlers.onUsage);
 		}
@@ -519,6 +542,7 @@ export class AgentClient implements Disposable {
 				this.turnSinks.delete(sessionId);
 			}
 			this.usageSinks.delete(sessionId);
+			this.permissionSinks.delete(sessionId);
 			if (this.turnSinks.size === 0) {
 				this.seenCalls.clear();
 			}
@@ -801,6 +825,7 @@ export class AgentClient implements Disposable {
 		this.generation++;
 		this.turnSinks.clear();
 		this.usageSinks.clear();
+		this.permissionSinks.clear();
 		this.seenCalls.clear();
 		this.backgroundTasks.clear();
 		rpc?.dispose(reason);
@@ -902,6 +927,19 @@ export class AgentClient implements Disposable {
 		const offered = options.map(option => `${option.name} (${option.kind})`).join(', ') || 'none';
 
 		this.log(`Permission requested for "${title}"; options: ${offered}`, 'debug');
+
+		const handler = request.sessionId ? this.permissionSinks.get(request.sessionId) : undefined;
+		if (handler && request.sessionId) {
+			try {
+				const answer = await handler({ sessionId: request.sessionId, toolCall: request.toolCall ?? undefined, options });
+				return 'optionId' in answer
+					? { outcome: { outcome: 'selected', optionId: answer.optionId } }
+					: { outcome: { outcome: 'cancelled' } };
+			} catch (error) {
+				this.log(`The handler of a permission request failed; cancelling it: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+				return { outcome: { outcome: 'cancelled' } };
+			}
+		}
 
 		const choice = options.find(option => option.kind === 'allow_once')
 			?? options.find(option => option.kind === 'allow_always')

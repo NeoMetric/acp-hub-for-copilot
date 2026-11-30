@@ -262,6 +262,28 @@ describe('AgentClient', () => {
 		});
 	});
 
+	it('passes a run\'s tool groups and prompt choice to the hook, over the settings', async () => {
+		const sessionParams = vi.fn(() => ({}));
+		const target = createClient(testAdapter({ sessionParams, disableBuiltInTools: () => true }), launchContext({ replaceSystemPrompt: true }));
+
+		await target.createSession({ cwd: temp, mcpServers: [], builtInTools: ['read'], replaceSystemPrompt: false });
+
+		expect(sessionParams).toHaveBeenCalledWith(expect.objectContaining({
+			builtInTools: ['read'],
+			replaceSystemPrompt: false,
+			disableBuiltInTools: false,
+		}));
+	});
+
+	it('turns the built-in tools off for a run that enables no group', async () => {
+		const sessionParams = vi.fn(() => ({}));
+		const target = createClient(testAdapter({ sessionParams }));
+
+		await target.createSession({ cwd: temp, mcpServers: [], builtInTools: [] });
+
+		expect(sessionParams).toHaveBeenCalledWith(expect.objectContaining({ builtInTools: [], disableBuiltInTools: true }));
+	});
+
 	it('tells the adapter hook when a session is ephemeral', async () => {
 		const sessionParams = vi.fn(() => ({}));
 		const target = createClient(testAdapter({ sessionParams }));
@@ -276,6 +298,47 @@ describe('AgentClient', () => {
 		const session = await target.createSession({ cwd: temp, mcpServers: [] });
 
 		expect(await reply(target, session.sessionId, 'permission')).toContain('allow_once');
+	});
+
+	it('sends a turn\'s permission request to its handler and answers the agent with the choice', async () => {
+		const target = createClient();
+		const session = await target.createSession({ cwd: temp, mcpServers: [] });
+		const asked: Array<{ sessionId: string; options: string[] }> = [];
+		let text = '';
+
+		await target.prompt(session.sessionId, [{ type: 'text', text: 'permission' }], {
+			onText: chunk => { text += chunk; },
+			onPermission: async ask => {
+				asked.push({ sessionId: ask.sessionId, options: ask.options.map(option => option.optionId) });
+				return { optionId: ask.options[ask.options.length - 1].optionId };
+			},
+		});
+
+		expect(asked).toEqual([{ sessionId: session.sessionId, options: ['allow_once', 'reject_once'] }]);
+		expect(text).toContain('reject_once');
+	});
+
+	it('answers the agent that a permission request was cancelled when the handler says so or fails', async () => {
+		const target = createClient();
+		const session = await target.createSession({ cwd: temp, mcpServers: [] });
+		const outcome = async (onPermission: () => Promise<{ cancelled: true }>) => {
+			let text = '';
+			await target.prompt(session.sessionId, [{ type: 'text', text: 'permission' }], { onText: chunk => { text += chunk; }, onPermission });
+			return text;
+		};
+
+		expect(await outcome(async () => ({ cancelled: true }))).toContain('cancelled');
+		expect(await outcome(async () => { throw new Error('gone'); })).toContain('cancelled');
+	});
+
+	it('hands a turn\'s tool call updates on in the order they arrive', async () => {
+		const target = createClient();
+		const session = await target.createSession({ cwd: temp, mcpServers: [] });
+		const updates: string[] = [];
+
+		await target.prompt(session.sessionId, [{ type: 'text', text: 'toolcard' }], { onText: () => { }, onUpdate: update => { updates.push(update.sessionUpdate); } });
+
+		expect(updates.filter(kind => kind.startsWith('tool_call'))).toEqual(['tool_call', 'tool_call_update']);
 	});
 
 	it('restarts a running agent when the launch context changes', async () => {

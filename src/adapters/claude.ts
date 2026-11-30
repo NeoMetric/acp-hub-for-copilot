@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AcpTokenUsage } from '../core/protocol';
-import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../core/adapter';
+import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput, ToolGroupSpec } from '../core/adapter';
 import { AGENT_BASE_IDENTITY, TOOL_SERVER_NAME } from '../core/toolServer';
 import { nativeSessionPolicy } from '../core/nativeSessionPolicy';
 import { REGISTRY, registryAgent } from '../core/registry';
@@ -47,13 +47,36 @@ function mergeConfig(settings: AgentSettings, env: Record<string, string>): Reco
 	return merged;
 }
 
+/**
+ * The tool groups a run can enable, and the agent's tools each one stands for. The names were checked
+ * against the installed agent (0.94.0): it no longer has `BashOutput` or `KillShell`; `TaskStop` ends
+ * a background command now.
+ */
+const TOOL_GROUPS: ReadonlyArray<ToolGroupSpec & { readonly tools: readonly string[] }> = [
+	{ id: 'read', label: 'Read files', category: 'read', tools: ['Read'] },
+	{ id: 'search', label: 'Search files', category: 'search', tools: ['Grep', 'Glob'] },
+	{ id: 'edit', label: 'Edit files', category: 'edit', tools: ['Edit', 'Write', 'NotebookEdit'] },
+	{ id: 'shell', label: 'Run commands', category: 'execute', tools: ['Bash', 'TaskStop'] },
+	{ id: 'web', label: 'Use the web', category: 'fetch', tools: ['WebFetch', 'WebSearch'] },
+	{ id: 'subagent', label: 'Run sub-agents', category: 'subagent', tools: ['Agent'] },
+	{ id: 'todo', label: 'Keep a to-do list', category: 'other', tools: ['TodoWrite'] },
+];
+
+/** The agent's tools for the enabled groups; a group id it does not know is ignored. */
+function toolsOfGroups(groupIds: readonly string[]): string[] {
+	return TOOL_GROUPS.filter(group => groupIds.includes(group.id)).flatMap(group => group.tools);
+}
+
 function sessionParams(input: SessionParamsInput): Record<string, unknown> {
+	const searchTool = stringSetting(input.settings ?? {}, 'toolSearch', 'default') === 'on' ? ['ToolSearch'] : [];
 	const claudeCodeOptions: Record<string, unknown> = {
 		// An empty list removes every built-in tool; the adapter reads `disableBuiltInTools`
 		// as a legacy shorthand for the same, so both are sent and neither can be dropped silently.
 		// Tool search is the one exception: the agent loads every tool in full when its
 		// search tool is missing, so turning tool search on keeps that one.
-		tools: stringSetting(input.settings ?? {}, 'toolSearch', 'default') === 'on' ? ['ToolSearch'] : [],
+		// A run names the groups it enables, and those tools stay; they are not allowed ahead of
+		// time, so each one asks for permission.
+		tools: [...(input.builtInTools ? toolsOfGroups(input.builtInTools) : []), ...searchTool],
 		allowedTools: [`mcp__${TOOL_SERVER_NAME}__*`],
 		strictMcpConfig: true,
 		settingSources: [],
@@ -76,7 +99,7 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 		claudeCode.emitRawSDKMessages = [{ type: 'assistant' }];
 	}
 
-	const meta: Record<string, unknown> = { disableBuiltInTools: true, claudeCode };
+	const meta: Record<string, unknown> = { disableBuiltInTools: input.builtInTools ? input.builtInTools.length === 0 : true, claudeCode };
 	if (input.replaceSystemPrompt) {
 		// A string replaces the Claude Code prompt; the agent keeps one line of its own identity.
 		// A request without a prompt must not fall back to the preset, which the agent does for an empty string.
@@ -193,6 +216,8 @@ export const claudeAdapter: AgentAdapter = {
 		inheritedCredentials: KEY_VARIABLES,
 	},
 	disableBuiltInTools: () => true,
+	toolGroups: TOOL_GROUPS,
+	nativeSubagents: true,
 	mergeConfig,
 	sessionParams,
 	clientCapabilities: {

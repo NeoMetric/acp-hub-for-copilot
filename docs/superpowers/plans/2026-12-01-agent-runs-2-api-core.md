@@ -56,7 +56,7 @@ approvals" (server side) and "History" (server side) sections.
   - every tool group of the agent except category `execute`;
   - also except category `subagent` when the adapter's `nativeSubagents` is not `true`;
   - client tools whose category one of those enabled groups already covers are dropped. Client
-    `execute` tools are always kept.
+    `execute` and `other` tools are always kept (`other` is the catch-all, so no group covers it).
 - Client-tools preset contents: no built-in groups, and every client tool is offered.
 - Commands:
   - targeted: `npx vitest run <file>`;
@@ -162,7 +162,7 @@ export const BUILT_IN_PRESETS: readonly BuiltInPreset[]; // [{ id: 'agent-tools'
 export function presetsOf(adapter: Pick<AgentAdapter, 'toolGroups'>): string[];
 /** Enabled group ids for a preset, or undefined when the agent does not offer that preset. */
 export function enabledGroupsFor(presetId: string, adapter: Pick<AgentAdapter, 'toolGroups' | 'nativeSubagents'>): string[] | undefined;
-/** The client tools to offer beside those groups (drops tools whose category an enabled group covers; keeps every `execute` tool). */
+/** The client tools to offer beside those groups (drops tools whose category an enabled group covers; keeps every `execute` and `other` tool). */
 export function clientToolsFor<T extends { readonly category: ToolCategory }>(enabled: readonly ToolGroupSpec[], clientTools: readonly T[]): T[];
 ```
 

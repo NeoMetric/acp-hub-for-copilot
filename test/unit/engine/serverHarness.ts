@@ -10,6 +10,9 @@ import * as path from 'node:path';
 import type { HeadlessComposition } from '../../../src/composition/headless';
 import type { AgentAdapter, LaunchContext, ModelPolicy } from '../../../src/core/adapter';
 import type { CancellationToken } from '../../../src/engine/acp/emitter';
+import { RunService } from '../../../src/engine/agentRuns/RunService';
+import { RunLogStore } from '../../../src/engine/agentRuns/runLog';
+import { resolveRunTarget, runTargetsOf } from '../../../src/engine/agentRuns/targets';
 import { ChatService } from '../../../src/engine/chat/ChatService';
 import type { ToolBridge } from '../../../src/engine/chat/types';
 import { McpBridge } from '../../../src/engine/mcp/bridge';
@@ -143,6 +146,10 @@ export interface RunningServer {
 	readonly host: HeadlessHost;
 	/** The store root the server writes to, removed with the server. */
 	readonly root: string;
+	/** The runs use case over the same agents. */
+	readonly runs: RunService;
+	/** The chat service of each agent, by id. */
+	readonly services: ReadonlyMap<string, ChatService>;
 	/** Records a context window as the engine does when a turn reports one. */
 	reportWindow(agentId: string, model: string, size: number): void;
 }
@@ -191,11 +198,19 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 			recordTurn: () => undefined,
 		};
 	}
+	const runs = new RunService({
+		resolve: (model, account) => resolveRunTarget(composition, model, account),
+		bridge: toolsOver(loopback),
+		store: new RunLogStore(path.join(root, 'runs')),
+		log: NO_LOG,
+		allTargets: () => runTargetsOf(composition),
+	});
 	const composition: HeadlessComposition = {
 		host,
 		adapters: agents.map(agent => agent.adapter),
 		...prefixesOf(agents.map(agent => agent.adapter), providers?.directory),
 		providers,
+		runs,
 		serviceOf: id => services.get(id),
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => { await Promise.all([...services.values()].map(service => service.close())); },
@@ -207,6 +222,7 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		const closed = new Promise<void>(resolve => server.close(() => resolve()));
 		server.closeAllConnections();
 		await closed;
+		runs.dispose();
 		await composition.close();
 		loopback.dispose();
 		try {
@@ -219,6 +235,8 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		url: `http://127.0.0.1:${address.port}`,
 		host,
 		root,
+		runs,
+		services,
 		reportWindow: (agentId, model, size) => { windowsOf(agentId).set(model, size); },
 	};
 }

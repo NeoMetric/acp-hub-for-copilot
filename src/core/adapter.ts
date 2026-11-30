@@ -1,6 +1,9 @@
 import type { AcpAuthMethod, AcpTokenUsage, ForkPoint } from '../engine/acp/protocol';
 import type { Log } from './logging';
+import type { ToolGroupSpec } from './presets';
 import type { SessionPolicy } from './sessionPolicy';
+
+export type { ToolCategory, ToolGroupSpec } from './presets';
 
 /** Values of an agent's settings, after defaults are applied. */
 export type AgentSettings = Record<string, string | number | boolean | string[]>;
@@ -167,6 +170,8 @@ export interface SessionParamsInput {
 	model?: string;
 	/** True when `disableBuiltInTools(settings)` said so. */
 	disableBuiltInTools: boolean;
+	/** The ids of the tool groups the session enables, for a run; absent, the session behaves as a chat's does. */
+	builtInTools?: readonly string[];
 	reportEachModelCall: boolean;
 	/** True for a session that is never resumed, so the agent need not keep a transcript of it. */
 	ephemeral?: boolean;
@@ -240,6 +245,10 @@ export interface AgentAdapter {
 	declaresBridgeOnModelLookup?: boolean;
 	/** Whether the agent's own tools must be turned off for this session (the chat's tools are used instead). */
 	disableBuiltInTools?(settings: AgentSettings): boolean;
+	/** The groups of the agent's own tools that a run can switch on or off; absent, the agent offers no agent-tools preset. */
+	toolGroups?: readonly ToolGroupSpec[];
+	/** Whether the agent runs sub-agents itself, so its `subagent` tool group may be enabled. */
+	nativeSubagents?: boolean;
 	/** Turns an error from the agent into the error the caller should see; `undefined` keeps the original. */
 	mapError?(error: unknown): Error | undefined;
 	/** Gets the whole child environment (process env plus `launch().env`) and returns the one to spawn with; may also remove variables. */
