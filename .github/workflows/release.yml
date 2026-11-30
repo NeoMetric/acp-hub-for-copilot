@@ -14,6 +14,9 @@ jobs:
   publish:
     if: inputs.confirm == 'publish'
     runs-on: windows-latest
+    # The native VSIX is attached to a GitHub Release, which needs write access to the repository's contents.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,3 +38,12 @@ jobs:
             throw 'Add the VSCE_PAT repository secret before publishing.'
           }
           npx vsce publish --packagePath (Get-ChildItem *.vsix | Select-Object -First 1).FullName
+      - name: Package the native VSIX
+        run: npm run package:native
+      - name: Attach the native VSIX to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          gh release create "v$version" "acp-hub-for-copilot-native-$version.vsix" --target $env:GITHUB_SHA --title "v$version" --notes "Native build of v$version with the ACP Hub session type. Install it from the VSIX and allow its proposed APIs as the README describes. The Marketplace build is unchanged."

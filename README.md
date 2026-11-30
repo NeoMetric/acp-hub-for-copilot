@@ -52,6 +52,24 @@ The optional extension needs **VS Code 1.105+** and **GitHub Copilot Chat**. It 
 
 <img src="primary_sidebar_image.png" alt="The ACP Hub sidebar in VS Code" width="400">
 
+## ACP Hub sessions (native build)
+
+A second build of the extension adds an **ACP Hub** session type to VS Code's chat. An agent runs its own tools there, and VS Code shows its text, thinking and tool cards, asks for permissions with its own confirmation card, and keeps the history. It needs **VS Code 1.148+** and uses proposed APIs, so the Marketplace cannot carry it.
+
+1. Download `acp-hub-for-copilot-native-<version>.vsix` from the [GitHub Releases](https://github.com/NeoMetric/acp-hub-for-copilot/releases).
+2. Run **Extensions: Install from VSIX…** and pick the file.
+3. Run **Preferences: Configure Runtime Arguments** and add this line to `argv.json`:
+
+   ```json
+   "enable-proposed-api": ["NeoMetric.acp-hub-for-copilot"]
+   ```
+
+4. Restart VS Code, open the Chat view, and pick **ACP Hub** in the session dropdown.
+
+Without the `argv.json` line, everything else in the extension works and a notice shows the line to add.
+
+It is the same extension as the Marketplace one (`NeoMetric.acp-hub-for-copilot`), with the same settings, accounts and server. Turn off auto-update for it (**Extensions** view → the extension's gear menu → clear **Auto Update**), or the Marketplace build replaces it.
+
 ## Running the server
 
 | Variable | Meaning | Default |
