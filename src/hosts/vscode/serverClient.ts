@@ -35,7 +35,8 @@ export interface WireUsage {
 
 /** A turn the server could not be talked through, in words the chat can show. */
 export class ServerChatError extends Error {
-	constructor(message: string) {
+	/** The HTTP status and the server's error code, when the server refused the request. */
+	constructor(message: string, readonly status?: number, readonly code?: string) {
 		super(message);
 		this.name = 'ServerChatError';
 	}
@@ -43,7 +44,7 @@ export class ServerChatError extends Error {
 
 /** The models the server publishes, with whatever picker metadata it added. */
 export async function listModels(endpoint: ServerEndpoint, signal?: AbortSignal): Promise<ModelWire[]> {
-	const response = await send(endpoint, MODELS_ROUTE, { method: 'GET', signal }, 'the model list');
+	const response = await sendToServer(endpoint, MODELS_ROUTE, { method: 'GET', signal }, 'the model list');
 	let value: unknown;
 	try {
 		value = JSON.parse(await response.text());
@@ -55,7 +56,7 @@ export async function listModels(endpoint: ServerEndpoint, signal?: AbortSignal)
 
 /** Asks the server to read the agents' models again, and answers the agent ids that gave a list. */
 export async function refreshModels(endpoint: ServerEndpoint, signal?: AbortSignal): Promise<string[]> {
-	const response = await send(endpoint, MODELS_REFRESH_ROUTE, { method: 'POST', signal }, 'the model refresh');
+	const response = await sendToServer(endpoint, MODELS_REFRESH_ROUTE, { method: 'POST', signal }, 'the model refresh');
 	const value = parseJson(await response.text()) as { refreshed?: unknown } | undefined;
 	return Array.isArray(value?.refreshed) ? value.refreshed.filter((id): id is string => typeof id === 'string') : [];
 }
@@ -70,7 +71,7 @@ export async function refreshModels(endpoint: ServerEndpoint, signal?: AbortSign
 export async function streamChat(endpoint: ServerEndpoint, body: unknown, signal: AbortSignal, onEvent: (event: WireEvent) => void): Promise<void> {
 	let response: Response;
 	try {
-		response = await send(endpoint, CHAT_ROUTE, {
+		response = await sendToServer(endpoint, CHAT_ROUTE, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(body ?? {}),
@@ -200,7 +201,7 @@ function modelsOf(value: unknown): ModelWire[] {
 }
 
 /** One request to the server, answered or refused in words the chat can show. */
-async function send(endpoint: ServerEndpoint, route: string, init: RequestInit, what: string): Promise<Response> {
+export async function sendToServer(endpoint: ServerEndpoint, route: string, init: RequestInit, what: string): Promise<Response> {
 	const headers: Record<string, string> = { accept: 'application/json, text/event-stream', ...(init.headers as Record<string, string> | undefined) };
 	if (endpoint.token !== undefined) {
 		headers.authorization = `Bearer ${endpoint.token}`;
@@ -219,27 +220,27 @@ async function send(endpoint: ServerEndpoint, route: string, init: RequestInit, 
 
 /** What a server that said no answered, in one readable sentence. */
 async function refusalOf(endpoint: ServerEndpoint, response: Response, what: string): Promise<ServerChatError> {
-	const detail = await detailOf(response);
+	const { detail, code } = await detailOf(response);
 	const answer = `${what}: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}${detail ? ` — ${detail}` : ''}`;
 	// Never the token itself: it is the one thing that must not reach a log or a chat.
 	const hint = response.status !== 401 && response.status !== 403 ? ''
 		: endpoint.token === undefined
 			? ' The request carried no bearer token, so the server refused it.'
 			: ' The bearer token was refused; the token file the server was started with may be stale, so restart the server.';
-	return new ServerChatError(`The server at ${endpoint.baseUrl} refused ${answer}.${hint}`);
+	return new ServerChatError(`The server at ${endpoint.baseUrl} refused ${answer}.${hint}`, response.status, code);
 }
 
 /** The server's own words for a refusal, from its error body when it wrote one. */
-async function detailOf(response: Response): Promise<string> {
+async function detailOf(response: Response): Promise<{ detail: string; code?: string }> {
 	let text: string;
 	try {
 		text = await response.text();
 	} catch {
-		return '';
+		return { detail: '' };
 	}
 	const value = parseJson(text);
-	const message = isObject(value) && isObject(value.error) ? textOf(value.error.message) : undefined;
-	return (message ?? text).trim().slice(0, 300);
+	const error = isObject(value) && isObject(value.error) ? value.error : undefined;
+	return { detail: (textOf(error?.message) ?? text).trim().slice(0, 300), code: textOf(error?.code) };
 }
 
 function unreadable(endpoint: ServerEndpoint, error: unknown): ServerChatError {
