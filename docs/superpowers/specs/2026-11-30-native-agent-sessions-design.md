@@ -338,7 +338,7 @@ The evidence is in the brainstorm record. The design above already reflects ever
 | G3 | Antigravity native child tracking and completion. | **Partial, so the fallback applies.** There is no completion signal, and the answer arrives only through a follow-up or `session/load`. Its native subagent tool is off and children use the hub tool. |
 | G4 | The Customizations panel's tool toggles reach `request.tools`. | **Fails, fallback applies.** The panel switches only whole groups, and switching "VS Code" off left the run's 25 tools on. The chat tool picker is the control. |
 | G5 | Offer only VS Code tools that have an implementation. | **No API signal.** The only sign is the `invokeTool` error. The view offers every enabled tool and drops one after that error (my call, instead of a fixed allow-list). |
-| G6 | History rebuilt from the event log renders real turns. | Moved to plan 3, which needs the event log. Fallback: text-only history for older turns. |
+| G6 | History rebuilt from the event log renders real turns. | **Passes** (plan 3, Task 10, 2026-12-01). After a window reload the reopened chat showed both turns with their tool cards, rebuilt from the run logs. |
 | G7 | The confirmation card offers allow-for-session for non-terminal requests. | **Passes.** "Allow in this Session" is the card's main button, and a repeat request was approved in 15 ms with no card. |
 
 **Risk found in G1:** Codex's `apply_patch` was slow or stalled in 4 of 5 edit runs, and the turn

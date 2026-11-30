@@ -405,3 +405,27 @@ session's evidence folder, not in the repository.
     before and after.
   - The first manual window quit by itself 2 s after opening, and a retry worked. The cause is
     unknown.
+
+## Plan 3 end-to-end check (2026-12-01)
+
+Native VSIX from `feat/agent-runs-view`, installed in an isolated VS Code 1.148.0 profile with
+`--enable-proposed-api NeoMetric.acp-hub-for-copilot`. Its own store root (`ACP_HUB_HOME`) and port
+(8792) were used, with a link to the existing Claude sign-in. The user drove the window.
+
+- **Passed:**
+  - The ACP Hub session type, Claude models in its picker, and the Tools dropdown (both presets, then
+    locked after the first reply).
+  - Read README → a native Read tool card and the right answer.
+  - A fetch → VS Code's confirmation card.
+  - A window reload → history rebuilt with tool cards (G6).
+  - The run closed with `DELETE` → the next message in the same chat continued in a new run with the
+    same preset, and its first prompt began with the client's transcript.
+- **Found and fixed during the check:**
+  - `6205686`: the base activation rewrites the installed manifest's vendors at start and dropped
+    `acp-hub-runs`. The next start then logged "UNKNOWN vendor acp-hub-runs" and the session type
+    said "No models available". The native entry now names the vendor to keep.
+  - `e335dfa`: VS Code hands a new chat the previous chat's input state, so a preset group locked by
+    an earlier chat greyed out the dropdown of every later chat. New chats now get a fresh, unlocked
+    group that keeps only the previous choice.
+- **Test-setup mistake, not a product bug:** a hand-written `config.json` gave account records as
+  objects instead of lists. A migration failed, and the test server listed no models.
