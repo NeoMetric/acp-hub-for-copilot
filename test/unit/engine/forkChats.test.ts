@@ -685,6 +685,20 @@ describe('forking a chat at a checkpoint', () => {
 		expect(agent.prompts.at(-1)?.texts).toEqual(['question 2']);
 	});
 
+	it('does not fork another chat whose replies merely read the same', async () => {
+		const { agent, send } = harness();
+		const cats = (turn: number) => chat(turn, { 1: 'question 1 about cats', 2: 'question 2 about cats', 3: 'question 3 about cats' });
+		await send(cats(1));
+		await send(cats(2));
+		await send(cats(3));
+
+		// Another conversation, whose replies read "reply 1" and "reply 2" as well.
+		await send(chat(3), 'c2');
+
+		expect(agent.forks).toEqual([]);
+		expect(agent.created).toEqual(['s1', 's2']);
+	});
+
 	it('starts a new session with the transcript when no checkpoint matches', async () => {
 		const { agent, send } = harness();
 		await send(chat(1));

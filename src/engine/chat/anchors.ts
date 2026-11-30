@@ -12,12 +12,19 @@ import { shortHash } from './sessionFingerprint';
  * One assistant message the session holds: a reply the engine streamed, or one it handed
  * the session in a transcript. A client sends the engine's outputs back unchanged, so the
  * request still holding them in order is how a chat is recognised; the client's own text
- * is never compared. `key` is the short hash of the message's anchor key.
+ * is compared only to tell a copy of another chat from an unrelated one. `key` is the short
+ * hash of the message's anchor key.
  */
 export interface AnchorRecord {
 	readonly key: string;
 	/** A reply cut short (stopped, or failed after some text); a client may drop it, which is no rewrite. */
 	readonly partial?: true;
+	/**
+	 * The short hash of what the session took between the anchor before and this one. Replies of
+	 * the same text occur in unrelated chats, so a request counts as a copy of another chat only
+	 * when it has the same messages before each reply. The chat's own requests are not held to it.
+	 */
+	readonly lead?: string;
 }
 
 /**
@@ -79,13 +86,19 @@ export function appendAnchor(state: AnchorState, key: string | undefined, partia
 	if (key === undefined) {
 		return;
 	}
-	const record: AnchorRecord = { key: shortHash(key), ...(partial ? { partial: true as const } : {}) };
+	const lastPartial = state.tail.map(entry => entry.startsWith(PARTIAL)).lastIndexOf(true);
+	const record: AnchorRecord = { key: shortHash(key), lead: leadOf(state.tail.slice(lastPartial + 1)), ...(partial ? { partial: true as const } : {}) };
 	state.anchors.push(record);
 	if (partial) {
 		state.tail.push(`${PARTIAL}${record.key}`);
 	} else {
 		state.tail = [];
 	}
+}
+
+/** The {@link AnchorRecord.lead} of the tail entries that came before an anchor. */
+function leadOf(entries: readonly string[]): string {
+	return shortHash(entries.join('\n'));
 }
 
 /** What a request means for the session of its chat. */
@@ -133,11 +146,15 @@ export function takeContinuation(state: AnchorState, messages: readonly ChatMess
 			return;
 		}
 		if (state.anchors[index].partial) {
-			state.anchors[index] = { key: state.anchors[index].key };
+			state.anchors[index] = wholeOf(state.anchors[index]);
 		}
 		after = position + 1;
 	});
 	state.tail = messages.slice(after, Math.max(after, taken)).map(tailEntryOf);
+}
+
+function wholeOf(anchor: AnchorRecord): AnchorRecord {
+	return { key: anchor.key, ...(anchor.lead === undefined ? {} : { lead: anchor.lead }) };
 }
 
 /**
@@ -176,7 +193,7 @@ export function recordTaken(state: AnchorState, messages: readonly ChatMessage[]
 			const lastWhole = state.anchors.map(anchor => !anchor.partial).lastIndexOf(true);
 			const own = state.anchors.findIndex((anchor, at) => at > lastWhole && anchor.partial && anchor.key === hash);
 			if (own >= 0) {
-				state.anchors[own] = { key: hash };
+				state.anchors[own] = wholeOf(state.anchors[own]);
 				state.tail = [];
 			} else {
 				appendAnchor(state, key, false);
@@ -238,7 +255,9 @@ export function matchAnchors(anchors: readonly AnchorRecord[], messages: readonl
  * How much of another chat's anchors a request holds as its own opening: they must be the
  * request's first assistant messages, in order, with none of its own in between. A copied chat
  * starts with the replies of the chat it was copied from; one that merely shares a reply's
- * text somewhere further on is another chat. A partial anchor may be missing.
+ * text somewhere further on is another chat. A partial anchor may be missing. Each reply must
+ * also follow the same messages as in the other chat: unrelated chats can share replies' text.
+ * After a partial reply the copy dropped, that cannot be told, so the next reply is not held to it.
  */
 export function matchLeading(anchors: readonly AnchorRecord[], messages: readonly ChatMessage[]): AnchorMatch {
 	const replies = keysOf(messages).flatMap((key, position) => key === undefined ? [] : [{ key, position }]);
@@ -246,10 +265,14 @@ export function matchLeading(anchors: readonly AnchorRecord[], messages: readonl
 	let held = 0;
 	let position = 0;
 	let end = 0;
+	let checkLead = true;
 	for (let index = 0; index < anchors.length; index++) {
 		const reply = replies[next];
-		if (reply?.key !== anchors[index].key) {
-			if (anchors[index].partial) {
+		const anchor = anchors[index];
+		const leads = reply !== undefined && (!checkLead || anchor.lead === undefined || leadOf(messages.slice(end, reply.position).map(tailEntryOf)) === anchor.lead);
+		if (reply?.key !== anchor.key || !leads) {
+			if (anchor.partial) {
+				checkLead = false;
 				continue;
 			}
 			return { held, complete: false, position, end };
@@ -257,7 +280,8 @@ export function matchLeading(anchors: readonly AnchorRecord[], messages: readonl
 		next++;
 		held = index + 1;
 		end = reply.position + 1;
-		if (!anchors[index].partial) {
+		checkLead = true;
+		if (!anchor.partial) {
 			position = end;
 		}
 	}

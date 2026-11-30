@@ -119,7 +119,12 @@ For a chat with a live or saved session holding anchors `A = a1..an`, and the re
    before `ak` (`findEditFork` / `forkReuse`), with each agent's fork policy as today. `k = 0` means
    no checkpoint: new session plus transcript, as today.
 4. No session under this key: today's fork search over the other saved sessions, with "the candidate's
-   anchors up to the checkpoint are a prefix of `R`" in place of the message-hash prefix.
+   anchors up to the checkpoint are a prefix of `R`" in place of the message-hash prefix. Each anchor
+   also carries a hash of the raw messages the session took before it (its lead), and a candidate
+   counts only when the request has the same messages before each anchor. Unrelated chats can get
+   replies of the same text (found live on 2026-11-30: two scripted chats whose replies were all
+   "ok 1".."ok 4"), and a copy keeps its messages verbatim. The chat's own session is never held to
+   leads, since a client may render its own earlier messages afresh.
 
 **The tail (my call).** A session can already have read user messages after its last anchor: a turn
 that ended before any output (stopped, or failed), or messages forwarded with tool results. The

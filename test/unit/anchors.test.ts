@@ -4,13 +4,15 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import { anchorKeyOfMessage, anchorKeyOfResponse, appendAnchor, matchAnchors, rawFingerprintOf, recordTaken, takeTail, type AnchorRecord } from '../../src/engine/chat/anchors';
+import { anchorKeyOfMessage, anchorKeyOfResponse, appendAnchor, matchAnchors, matchLeading, rawFingerprintOf, recordTaken, takeTail, type AnchorRecord } from '../../src/engine/chat/anchors';
 import { shortHash } from '../../src/engine/chat/sessionStore';
 import type { ChatMessage } from '../../src/engine/model/chat';
 
 const user = (text: string): ChatMessage => ({ role: 'user', parts: [{ type: 'text', text }] });
 const reply = (text: string): ChatMessage => ({ role: 'assistant', parts: [{ type: 'text', text }] });
 const anchor = (text: string, partial = false): AnchorRecord => ({ key: shortHash(anchorKeyOfResponse(text, []) ?? ''), ...(partial ? { partial: true as const } : {}) });
+/** The anchors without what came before each, for tests about which replies were recorded. */
+const bare = (anchors: readonly AnchorRecord[]): AnchorRecord[] => anchors.map(({ key, partial }) => ({ key, ...(partial ? { partial } : {}) }));
 
 describe('anchor keys', () => {
 	it('keys a response with calls by its ids and one without by its text', () => {
@@ -62,7 +64,7 @@ describe('recording anchors', () => {
 	it('starts the tail afresh after a whole anchor, and marks a partial one inside it', () => {
 		const state = { anchors: [] as AnchorRecord[], tail: ['x'] };
 		appendAnchor(state, anchorKeyOfResponse('half', []), true);
-		expect(state.anchors).toEqual([anchor('half', true)]);
+		expect(bare(state.anchors)).toEqual([anchor('half', true)]);
 		expect(state.tail).toEqual(['x', `~${anchor('half').key}`]);
 		appendAnchor(state, anchorKeyOfResponse('whole', []), false);
 		expect(state.tail).toEqual([]);
@@ -74,7 +76,7 @@ describe('recording anchors', () => {
 		const messages = [user('q1'), reply('a'), user('q2'), reply('b'), user('q3')];
 		const state = { anchors: [] as AnchorRecord[], tail: [] as string[] };
 		recordTaken(state, messages, 0, 5, { from: 0, to: 4 });
-		expect(state.anchors).toEqual([anchor('a'), anchor('b')]);
+		expect(bare(state.anchors)).toEqual([anchor('a'), anchor('b')]);
 		expect(state.tail).toEqual([rawFingerprintOf(user('q3'))]);
 	});
 
@@ -92,6 +94,26 @@ describe('recording anchors', () => {
 		recordTaken(state, [...messages, user('q3')], 3, 4);
 		expect(state.anchors).toEqual([anchor('a')]);
 		expect(state.tail).toEqual([rawFingerprintOf(user('q2')), rawFingerprintOf(user('q3'))]);
+	});
+});
+
+describe('matching another chat\'s anchors', () => {
+	it('holds each reply to the messages before it', () => {
+		const messages = [user('q1'), reply('a'), user('q2'), reply('b'), user('q3')];
+		const state = { anchors: [] as AnchorRecord[], tail: [] as string[] };
+		recordTaken(state, messages, 0, 5, { from: 0, to: 4 });
+		expect(matchLeading(state.anchors, messages)).toMatchObject({ complete: true, held: 2 });
+		expect(matchLeading(state.anchors, [user('q1'), reply('a'), user('q2, another chat'), reply('b'), user('q3')])).toMatchObject({ complete: false, held: 1 });
+	});
+
+	it('does not hold a reply to what came before a partial reply the copy dropped', () => {
+		const state = { anchors: [] as AnchorRecord[], tail: [rawFingerprintOf(user('q1'))] };
+		appendAnchor(state, anchorKeyOfResponse('a', []), false);
+		state.tail.push(rawFingerprintOf(user('q2')));
+		appendAnchor(state, anchorKeyOfResponse('half', []), true);
+		state.tail.push(rawFingerprintOf(user('q3')));
+		appendAnchor(state, anchorKeyOfResponse('b', []), false);
+		expect(matchLeading(state.anchors, [user('q1'), reply('a'), user('q2'), user('q3'), reply('b'), user('q4')])).toMatchObject({ complete: true, held: 3 });
 	});
 });
 

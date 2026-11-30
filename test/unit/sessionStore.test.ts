@@ -138,9 +138,11 @@ describe('finding a saved session to continue', () => {
 		expect(find(storeOf(source), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3'), a('a3'), u('u4')])?.checkpoint?.anchors).toBe(3);
 	});
 
-	it('holds a checkpoint to its reply, whatever the user messages say', () => {
+	it('holds another chat\'s checkpoint to its reply and to the messages before it, not to the newest message', () => {
 		expect(find(storeOf(source), 'copy', [sys, u('u1'), a('a1, other'), u('u2')])).toBeUndefined();
-		expect(find(storeOf(source), 'copy', [sys, u('u1, rewrapped'), a('a1'), u('u2, edited')])?.checkpoint?.anchors).toBe(1);
+		expect(find(storeOf(source), 'copy', [sys, u('u1'), a('a1'), u('u2, edited')])?.checkpoint?.anchors).toBe(1);
+		// The same reply after other words is another conversation.
+		expect(find(storeOf(source), 'copy', [sys, u('u1, reworded'), a('a1'), u('u2')])).toBeUndefined();
 	});
 
 	it('ignores other tools and guidance, which a fork opens with anew, but not another folder', () => {
