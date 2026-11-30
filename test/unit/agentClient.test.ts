@@ -262,6 +262,28 @@ describe('AgentClient', () => {
 		});
 	});
 
+	it('passes a run\'s tool groups and prompt choice to the hook, over the settings', async () => {
+		const sessionParams = vi.fn(() => ({}));
+		const target = createClient(testAdapter({ sessionParams, disableBuiltInTools: () => true }), launchContext({ replaceSystemPrompt: true }));
+
+		await target.createSession({ cwd: temp, mcpServers: [], builtInTools: ['read'], replaceSystemPrompt: false });
+
+		expect(sessionParams).toHaveBeenCalledWith(expect.objectContaining({
+			builtInTools: ['read'],
+			replaceSystemPrompt: false,
+			disableBuiltInTools: false,
+		}));
+	});
+
+	it('turns the built-in tools off for a run that enables no group', async () => {
+		const sessionParams = vi.fn(() => ({}));
+		const target = createClient(testAdapter({ sessionParams }));
+
+		await target.createSession({ cwd: temp, mcpServers: [], builtInTools: [] });
+
+		expect(sessionParams).toHaveBeenCalledWith(expect.objectContaining({ builtInTools: [], disableBuiltInTools: true }));
+	});
+
 	it('tells the adapter hook when a session is ephemeral', async () => {
 		const sessionParams = vi.fn(() => ({}));
 		const target = createClient(testAdapter({ sessionParams }));

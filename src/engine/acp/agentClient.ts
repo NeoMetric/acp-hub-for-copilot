@@ -73,6 +73,10 @@ export interface CreateSessionOptions {
 	readonly reportEachModelCall?: boolean;
 	/** The session is never resumed, so an agent that can may skip keeping its transcript. */
 	readonly ephemeral?: boolean;
+	/** The ids of the tool groups the session enables, for a run; absent, the adapter decides as it does for a chat. */
+	readonly builtInTools?: readonly string[];
+	/** Overrides the agent's `replaceSystemPrompt` setting for this session. */
+	readonly replaceSystemPrompt?: boolean;
 }
 
 export interface PromptHandlers {
@@ -394,9 +398,12 @@ export class AgentClient implements Disposable {
 		}
 		return this.adapter.sessionParams({
 			systemPromptAppend: options.systemPromptAppend,
-			replaceSystemPrompt: this.ctx.settings.replaceSystemPrompt === true,
+			replaceSystemPrompt: options.replaceSystemPrompt ?? (this.ctx.settings.replaceSystemPrompt === true),
 			model: options.model,
-			disableBuiltInTools: this.adapter.disableBuiltInTools?.(this.ctx.settings) ?? false,
+			builtInTools: options.builtInTools,
+			disableBuiltInTools: options.builtInTools
+				? options.builtInTools.length === 0
+				: this.adapter.disableBuiltInTools?.(this.ctx.settings) ?? false,
 			reportEachModelCall: options.reportEachModelCall ?? false,
 			ephemeral: options.ephemeral ?? false,
 			settings: this.ctx.settings,
