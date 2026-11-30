@@ -18,6 +18,9 @@ import { findInstalled } from '../core/installers';
 import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
 import { killStrayAgents } from '../core/processes';
 import { readAgentSettings } from '../core/settings';
+import { RunService } from '../engine/agentRuns/RunService';
+import { RunLogStore } from '../engine/agentRuns/runLog';
+import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
 import { ChatService } from '../engine/chat/ChatService';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
 import type { ToolBridge } from '../engine/chat/types';
@@ -113,6 +116,8 @@ export interface HeadlessComposition {
 	reservedBases(): ReadonlySet<string>;
 	/** The key-based providers and their models; a composition without one serves agents alone. */
 	readonly providers?: ProviderRuntime;
+	/** The agent runs use case; a composition without one serves no `/v1/runs` route. */
+	readonly runs?: RunService;
 	/** Stops every agent and releases the sessions of every chat. */
 	close(): Promise<void>;
 }
@@ -472,10 +477,20 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}
 	})().catch(error => log(`Could not remove the saved agent API keys: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 
+	const targets: RunTargetSource = { adapters, prefixOwners, serviceOf: agentId => services.get(agentId) };
+	const runs = new RunService({
+		resolve: (model, account) => resolveRunTarget(targets, model, account),
+		bridge: options.bridge,
+		store: new RunLogStore(path.join(root, 'runs')),
+		log,
+		allTargets: () => runTargetsOf(targets),
+	});
+
 	return {
 		host,
 		adapters,
 		providers,
+		runs,
 		serviceOf: agentId => services.get(agentId),
 		prefixOwners,
 		prefixOf: key => prefixOwners().find(owner => owner.key === key)?.prefix ?? key,
@@ -491,6 +506,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => {
 			await Promise.all(startup);
+			runs.dispose();
 			await Promise.all([...services.values()].map(service => service.close()));
 			// The turns of the last couple of seconds are still in memory; they reach the folder before the process goes.
 			await ledger.close();

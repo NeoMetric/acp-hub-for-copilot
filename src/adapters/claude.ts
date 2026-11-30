@@ -1,10 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { AcpTokenUsage } from '../core/protocol';
-import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../core/adapter';
+import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput, ToolGroupSpec } from '../core/adapter';
 import { AGENT_BASE_IDENTITY, TOOL_SERVER_NAME } from '../core/toolServer';
 import { nativeSessionPolicy } from '../core/nativeSessionPolicy';
-import type { ToolGroupSpec } from '../core/presets';
 import { REGISTRY, registryAgent } from '../core/registry';
 import type { SessionPolicy } from '../core/sessionPolicy';
 import { vendorOf } from '../core/vendors';

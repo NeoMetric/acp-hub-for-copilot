@@ -46,7 +46,11 @@ describe('the server bundle', () => {
 		}
 	});
 
-	it.todo('serves the runs route');
+	it('serves the runs route', async () => {
+		const code = await bundleServer();
+
+		expect(code.includes('/v1/runs')).toBe(true);
+	});
 
 	it('names no tag of a client\'s prompt', async () => {
 		const code = await bundleServer();

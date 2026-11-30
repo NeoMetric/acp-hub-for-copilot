@@ -198,15 +198,6 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 			recordTurn: () => undefined,
 		};
 	}
-	const composition: HeadlessComposition = {
-		host,
-		adapters: agents.map(agent => agent.adapter),
-		...prefixesOf(agents.map(agent => agent.adapter), providers?.directory),
-		providers,
-		serviceOf: id => services.get(id),
-		reportedWindowsOf: agentId => windowsOf(agentId),
-		close: async () => { await Promise.all([...services.values()].map(service => service.close())); },
-	};
 	const runs = new RunService({
 		resolve: (model, account) => resolveRunTarget(composition, model, account),
 		bridge: toolsOver(loopback),
@@ -214,6 +205,16 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		log: NO_LOG,
 		allTargets: () => runTargetsOf(composition),
 	});
+	const composition: HeadlessComposition = {
+		host,
+		adapters: agents.map(agent => agent.adapter),
+		...prefixesOf(agents.map(agent => agent.adapter), providers?.directory),
+		providers,
+		runs,
+		serviceOf: id => services.get(id),
+		reportedWindowsOf: agentId => windowsOf(agentId),
+		close: async () => { await Promise.all([...services.values()].map(service => service.close())); },
+	};
 	const server = createServer({ composition, token: options.token, toolCallWaitMs: options.toolCallWaitMs });
 	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
 	const address = server.address() as AddressInfo;

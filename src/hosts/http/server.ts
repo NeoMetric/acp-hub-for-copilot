@@ -27,6 +27,7 @@ import { ACTION_ROUTE, EVENTS_ROUTE, STATE_ROUTE } from '../../ui/transport';
 import { rememberExtras, ToolCallParking, type RequestExtras } from './host';
 import { forwardProviderChat } from './providerRoute';
 import { createModelsSurface, type ModelsSurfaceDeps } from './modelsSurface';
+import { handleRuns } from './runsRoute';
 import { API_VERSION, SERVER_NAME, MODELS_REFRESH_ROUTE, SHUTDOWN_ROUTE, WARM_ROUTE, type AcpPromptSection, type AcpRequestExtras, type HealthWire, type ModelWire, type ModelsRefreshWire } from './wire';
 
 /** The package version esbuild bakes into the bundle; it is undefined when the sources run unbundled. */
@@ -364,6 +365,9 @@ async function handle(context: ServerContext, request: http.IncomingMessage, res
 				return;
 			}
 			await complete(context, request, response);
+			return;
+		}
+		if (composition.runs && await handleRuns(composition.runs, route, method, request, response, context.keepAliveMs)) {
 			return;
 		}
 		sendUnknownRoute(response, route, { page: page !== undefined, shutdown: onShutdown !== undefined }, `${method} ${pathname}`);
@@ -1591,7 +1595,7 @@ async function readBody(request: http.IncomingMessage): Promise<Record<string, u
 }
 
 /** The body a request carries, and how many bytes it was, so a chat request can report what it cost to read. */
-async function readJsonBody(request: http.IncomingMessage): Promise<{ body: Record<string, unknown>; bytes: number }> {
+export async function readJsonBody(request: http.IncomingMessage): Promise<{ body: Record<string, unknown>; bytes: number }> {
 	const chunks: Buffer[] = [];
 	let size = 0;
 	for await (const chunk of request) {

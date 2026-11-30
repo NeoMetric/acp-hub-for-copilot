@@ -3,6 +3,8 @@ import type { Log } from './logging';
 import type { ToolGroupSpec } from './presets';
 import type { SessionPolicy } from './sessionPolicy';
 
+export type { ToolCategory, ToolGroupSpec } from './presets';
+
 /** Values of an agent's settings, after defaults are applied. */
 export type AgentSettings = Record<string, string | number | boolean | string[]>;
 
