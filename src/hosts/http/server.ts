@@ -928,6 +928,8 @@ function chatRequestOf(composition: HeadlessComposition, request: http.IncomingM
 		model: model === AGENT_DEFAULT_MODEL ? undefined : model,
 		effort: effortOf(body.reasoning_effort),
 		systemPrompt: promptOf(body, messages, extras),
+		...(extras.acp?.instructions === undefined ? {} : { instructions: extras.acp.instructions }),
+		...(extras.acp?.transientTail === undefined ? {} : { transientTail: extras.acp.transientTail }),
 	};
 	rememberExtras(draft, extras);
 	// A stock OpenAI client sends no session key, so the host names the chat by its
@@ -962,6 +964,8 @@ function acpExtrasOf(value: unknown): AcpRequestExtras {
 		systemGuidance: text(value.systemGuidance),
 		chatContext: text(value.chatContext),
 		readOnlyTools: stringsOf(value.readOnlyTools),
+		instructions: text(value.instructions),
+		transientTail: Number.isSafeInteger(value.transientTail) && (value.transientTail as number) >= 0 ? value.transientTail as number : undefined,
 	};
 }
 
@@ -1410,7 +1414,8 @@ function partsOf(message: Record<string, unknown>, role: ChatRole): Part[] {
 	// result part, not beside it as text the user said.
 	if (role !== 'tool') {
 		if (typeof message.content === 'string') {
-			if (message.content.length > 0) {
+			// An empty user message keeps its place: a client may send one it emptied of text the agent does not need.
+			if (message.content.length > 0 || role === 'user') {
 				parts.push({ type: 'text', text: message.content });
 			}
 		} else if (Array.isArray(message.content)) {

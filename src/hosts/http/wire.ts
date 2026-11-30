@@ -16,7 +16,7 @@ export const SERVER_NAME = 'acp-hub';
  * The version of this contract. A server that does not name a version is older
  * than this one and cannot be talked to.
  */
-export const API_VERSION = 4;
+export const API_VERSION = 5;
 
 /** `POST /shutdown`: asks a server that was given a way to stop to close, agents and all. */
 export const SHUTDOWN_ROUTE = '/shutdown';
@@ -115,4 +115,14 @@ export interface AcpRequestExtras {
 	readOnlyTools?: string[];
 	/** The key of the account the chat is for; with it the model's prefix is ignored, and a key no account has is refused. */
 	account?: string;
+	/**
+	 * The user's own instructions for the chat, as the client wants the agent to read them.
+	 * The session is sent them once, and again whenever their text changes.
+	 */
+	instructions?: string;
+	/**
+	 * How many messages at the end of the request the client will not send again. They are
+	 * forwarded with this request, but the session does not count them as part of the chat.
+	 */
+	transientTail?: number;
 }

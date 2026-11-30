@@ -22,6 +22,8 @@ describe('the wire contract', () => {
 		expect(body.name).toBe(SERVER_NAME);
 		expect(body.name).toBe('acp-hub');
 		expect(body.apiVersion).toBe(API_VERSION);
+		// Version 5 added the instructions and the transient tail to the request extras.
+		expect(API_VERSION).toBe(5);
 		expect(typeof body.version).toBe('string');
 		expect(body.status).toBe('ok');
 		expect(body.openSessions).toBe(0);

@@ -436,6 +436,7 @@ export class ChatService {
 			// chat, so they come here, after the part that is cached.
 			chatContext: restoreContext ? [session.hasPrompt ? chatPartOf(session.context.prompt) : undefined, this.deps.host.chatWideContextOf(messages.slice(0, lastUser))].filter(Boolean).join('\n\n') || undefined : undefined,
 			stripHostSections: this.deps.host.stripHostSections,
+			instructions: request.instructions,
 		});
 		if (blocks.length === 0) {
 			this.log(`The request contained no user text to forward to ${this.deps.adapter.displayName}.`, 'warn');

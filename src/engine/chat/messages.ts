@@ -64,32 +64,6 @@ export function promptTextOf(message: ChatMessage, stripHostSections: StripHostS
 	return kept.filter(part => part).join('\n\n');
 }
 
-/**
- * The instructions of the user and of the mode in the user messages of a
- * request, each once however many messages repeat it. The host renders them
- * afresh for every request, so the caller sends the block only when its text
- * differs from the one the session already has.
- */
-export function customInstructionsBlock(messages: readonly ChatMessage[]): AcpTextBlock | undefined {
-	const parts: string[] = [];
-
-	for (const message of messages) {
-		if (message.role !== 'user') {
-			continue;
-		}
-		// What the user attached is not an instruction of the host's, even when it contains the tag.
-		const text = textOf(message).replace(new RegExp(ATTACHMENTS.source, 'g'), '');
-		for (const match of text.matchAll(CUSTOM_INSTRUCTIONS)) {
-			const part = match[0].trim();
-			if (!parts.includes(part)) {
-				parts.push(part);
-			}
-		}
-	}
-
-	return parts.length === 0 ? undefined : { type: 'text', text: parts.join('\n\n') };
-}
-
 /** The image blocks of a message, in the order the images were attached. */
 export function imageBlocksOf(message: ChatMessage): AcpImageBlock[] {
 	return imagePartsOf(message).map(part => ({

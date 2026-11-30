@@ -7,7 +7,7 @@ import type { AcpContentBlock, AcpTextBlock } from '../acp/protocol';
 import type { ChatMessage } from '../model/chat';
 import type { Log } from '../ports/host';
 import { shortHash } from './sessionStore';
-import { customInstructionsBlock, firstUserWordsIn, toAcpContentBlocks, toTranscriptBlock, DEFAULT_TRANSCRIPT_OPTIONS, NO_HOST_SECTIONS, type StripHostSections, type TranscriptOptions } from './messages';
+import { firstUserWordsIn, toAcpContentBlocks, toTranscriptBlock, DEFAULT_TRANSCRIPT_OPTIONS, NO_HOST_SECTIONS, type StripHostSections, type TranscriptOptions } from './messages';
 import type { ChatSession, GuidanceChange } from './types';
 
 /** Roomy enough for the instructions of a long custom mode, which must arrive whole. */
@@ -54,6 +54,8 @@ export interface HostPrompt {
 	readonly chatContext?: string;
 	/** Takes the host's own sections out of the text forwarded; the `stripHostSections` of the host port. */
 	readonly stripHostSections?: StripHostSections;
+	/** The user's own instructions the client sent with the request, sent once and again when they change. */
+	readonly instructions?: string;
 }
 
 /**
@@ -75,11 +77,11 @@ export function buildPromptBlocks(messages: readonly ChatMessage[], startIndex: 
 		preamble.push(guidanceChangeBlock(session.guidanceChange));
 		session.guidanceChange = undefined;
 	}
-	const instructions = customInstructionsBlock(messages);
-	const instructionsHash = instructions ? shortHash(instructions.text) : undefined;
-	if (instructions && instructionsHash !== session.instructionsHash) {
-		log(`Forwarding ${instructions.text.length} character(s) of user and mode instructions.`, 'debug');
-		preamble.push(instructions);
+	const instructions = hostPrompt.instructions?.trim() ? hostPrompt.instructions : undefined;
+	const instructionsHash = instructions === undefined ? undefined : shortHash(instructions);
+	if (instructions !== undefined && instructionsHash !== session.instructionsHash) {
+		log(`Forwarding ${instructions.length} character(s) of the user's instructions.`, 'debug');
+		preamble.push({ type: 'text', text: instructions });
 		session.instructionsHash = instructionsHash;
 	}
 	if (restoreContext && lastUser > 0) {
