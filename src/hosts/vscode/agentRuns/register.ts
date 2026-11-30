@@ -14,7 +14,7 @@ import { historyOf } from './history';
 import { RunItemStore } from './itemStore';
 import { runModelsOf } from './models';
 import { toolPartOf } from './parts';
-import { lockedPresetGroup, PRESET_GROUP } from './presetGroup';
+import { PRESET_GROUP, presetGroupsOf, presetName } from './presetGroup';
 import { runsClient } from './runsClient';
 
 const SESSION_TYPE = 'acp-hub';
@@ -109,12 +109,10 @@ function build(deps: AgentRunsDeps, disposables: vscode.Disposable[]): void {
 	};
 	controller.getChatSessionInputState = async (resource, inputContext) => {
 		const item = resource ? store.get(resource.toString()) : undefined;
-		const runOptions = options ?? await currentOptions().catch(() => undefined);
-		const groups = presetGroupsOf(runOptions, item?.preset);
-		if (item?.preset) {
-			return controller.createChatSessionInputState(groups);
-		}
-		return inputContext.previousInputState ?? controller.createChatSessionInputState(groups);
+		// Options read while no agent was ready list none; those are read again rather than kept.
+		const runOptions = options?.agents.length ? options : await currentOptions().catch(() => undefined);
+		const previous = inputContext.previousInputState?.groups.find(group => group.id === PRESET_GROUP)?.selected?.id;
+		return controller.createChatSessionInputState(presetGroupsOf(runOptions, item?.preset, previous));
 	};
 	disposables.push(controller);
 
@@ -149,17 +147,3 @@ function itemOf(controller: vscode.ChatSessionItemController, resource: string, 
 	return item;
 }
 
-function presetName(options: RunOptionsWire | undefined, id: string): string {
-	return options?.presets.find(preset => preset.id === id)?.name ?? id;
-}
-
-/** The one option group: the tool presets some agent offers; once a preset is chosen, only that one, locked. */
-function presetGroupsOf(options: RunOptionsWire | undefined, chosen: string | undefined): vscode.ChatSessionProviderOptionGroup[] {
-	const offered = options ? options.presets.filter(preset => options.agents.some(agent => agent.presets.includes(preset.id))) : [];
-	if (chosen) {
-		return [lockedPresetGroup(chosen, presetName(options, chosen))];
-	}
-	const initial = offered.find(preset => preset.id === 'agent-tools') ?? offered.find(preset => preset.id === 'client-tools') ?? offered[0];
-	const items = offered.map(preset => ({ id: preset.id, name: preset.name, default: preset.id === initial?.id }));
-	return [{ id: PRESET_GROUP, name: 'Tools', description: 'Which tools the agent may use', items, selected: items.find(item => item.default) }];
-}
