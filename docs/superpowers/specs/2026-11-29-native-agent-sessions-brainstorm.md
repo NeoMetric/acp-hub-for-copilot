@@ -361,3 +361,47 @@ its command line contains `hub-session-spike`.
 - `C:\Users\cnmid\.vscode\argv.json` has `"log-level": ["neometric.claude-acp-for-copilot=info"]`, which
   looks like the extension's old id (now `NeoMetric.acp-hub-for-copilot`).
 - The spike's temp folder (`%TEMP%\hub-session-spike`) can be deleted; its source is saved in the repo.
+
+## Gate results (2026-11-30 / 2026-12-01)
+
+Plan 1 ([../plans/2026-11-30-agent-runs-1-technical-checks.md](../plans/2026-11-30-agent-runs-1-technical-checks.md)),
+spike commits `8b9a7d2`, `93cc32f`, `05e520a` and `2363ede`, plus the G4 manual mode. The consequences are
+in the design's "Technical gates" table. The sanitized `result.json` files are kept in the working
+session's evidence folder, not in the repository.
+
+- **G1, edits:** `probe-acp.js claude codex google --edit [--client-fs]`.
+  - No agent called `fs/write_text_file`, even when it was offered.
+  - Claude: the diff is in the `pending` tool call and is followed by a permission request. The file
+    changed at `completed`, with no `in_progress`.
+  - Codex: the diff comes with `in_progress`, before the write. The default mode reviews the edit
+    itself, with no ACP permission request. `workspace-write` mode requests permission. `apply_patch`
+    stalled in 4 of 5 runs, and the one edit that landed took about 130 s.
+  - Antigravity: `in_progress` has no diff. `completed` carries old and new text, at the same moment
+    as the write.
+- **G2, native children:** `--cancel-child=parent|child` and `--child-model=<id>`.
+  - Claude: both cancels stopped the child, which went idle and stopped ticking. The child advertises
+    `capabilities.cancel`. `haiku` resolved to claude-haiku-5-5 and `opus` to claude-opus-5-5, both
+    from `toolResponse.resolvedModel`.
+  - Codex: after a parent cancel the child's state said cancelled, but its `slow.ps1` kept ticking
+    (23 ticks in 20 s). A child cancel was ignored and the script ran all 60 ticks. The child
+    advertises `capabilities: {}`. `gpt-6-luna` showed up in the child's `config_option_update`.
+- **G3, Antigravity:** `google --prompt --follow=180`.
+  - No notifications arrived during the 180 s idle wait.
+  - A follow-up prompt answered 17.
+  - `session/load` of the child id replayed the child's tool calls and its answer of 17.
+  - Outcome: partial.
+- **G5:** `getTools` in VS Code 1.148.0 never checks for an implementation, and the API has no field
+  for it. The only sign is the `invokeTool` error `Tool <id> does not have an implementation
+  registered.` 7 tools were invoked safely and all have implementations. 32 were skipped as unsafe
+  or needing input, so their status is unknown.
+- **G7:** the basic confirmation card's buttons are "Allow in this Session", a menu (Allow Once,
+  Allow in this Workspace, Always Allow) and Skip. The first answer was "yes" in 293 ms. The second
+  identical request was "yes" in 15 ms, with no card drawn.
+- **G4, manual** (`PROBE_VISIBLE=1 PROBE_MANUAL=1 run-probe.js --normal`):
+  - The Customizations "Tools" panel lists groups (VS Code 4/4, Tasks and Problems 3/3, Integrated
+    Browser 10/10) and the Copilot runtime built-ins, which are marked "Always Available" and greyed
+    out. `manage_todo_list` isn't listed.
+  - Switching the "VS Code" group off left the run's `request.tools` unchanged: 25 listed, 25 on,
+    before and after.
+  - The first manual window quit by itself 2 s after opening, and a retry worked. The cause is
+    unknown.

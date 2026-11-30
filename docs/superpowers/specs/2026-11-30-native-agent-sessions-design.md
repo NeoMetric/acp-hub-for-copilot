@@ -174,6 +174,8 @@ shell is `client` turns the agent's shell off and offers the client's `execute` 
     shell for live output and VS Code's approvals. For Codex this also turns its file reads into
     terminal commands (accepted by the user).
   - **VS Code tools**: built-ins off, which is today's behaviour.
+  - In both presets, **Codex's and Antigravity's own subagent tools are off**, so their children go
+    through the hub tool (G2, G3). Claude keeps its own.
 - Presets are **global names with contents for each agent** (my call). "Agent tools" and "VS Code
   tools" exist for every agent. A user preset defines contents for the agents it names; any agent it
   doesn't name falls back to that agent's "Agent tools". So the Tools dropdown shows the same list
@@ -203,7 +205,10 @@ shell is `client` turns the agent's shell off and offers the client's `execute` 
   - `request.permissionLevel` and global auto-approve approve everything when they are on.
   - Fetches and other kinds show the confirmation card.
   - The Agent Runs view never asks where Copilot would not.
-- Allow-for-session for non-terminal requests is gate G7.
+- **Allow-for-session comes from VS Code (G7 passed).** The basic confirmation card's primary button
+  is "Allow in this Session". Its menu offers Allow Once, Allow in this Workspace and Always Allow. A
+  second identical request was answered "yes" in 15 ms with no card. The Agent Runs view keeps no
+  approval memory of its own.
 
 ### Live terminal
 
@@ -222,11 +227,18 @@ with before and after content.** the Agent Runs view then makes the change itsel
 `before` if the file on disk differs, then writes `after` inside the callback. This works whether or
 not the agent already wrote, and needs no agent cooperation.
 
-How the Agent Runs API obtains before and after content is a gate (G1). In order of preference:
-1. ACP client file-system capability (`fs.writeTextFile`), if the agent routes its writes through
-   the client.
-2. The agent's tool-call diff content (ACP `diff` blocks).
-3. Snapshotting the paths a tool call names before and after it runs.
+**Source of the content: ACP `diff` blocks (G1).**
+- None of the three agents writes through the client's file system, even when it is offered.
+- All three put old and new text in the tool call's `diff` content. The timing differs:
+  - Claude: in the `pending` tool call, before the write.
+  - Codex: with `in_progress`, before the write.
+  - Antigravity: only in `completed`, after the write.
+- The rule above (write `before`, then `after` inside the callback) needs no barrier, so late diffs
+  work too.
+- Plan 4 must check whether `oldText` is the whole file or only the changed snippet. The fixture
+  was one line, so the checks couldn't tell. If it is a snippet, rebuild `before` by reversing the
+  replacement in the current file. If that doesn't match, snapshot the path when the tool call first
+  names it.
 
 ### Subagents (hybrid)
 
@@ -235,10 +247,17 @@ How the Agent Runs API obtains before and after content is a gate (G1). In order
   tool can already reach. The hub opens a child run in the same folder, with the same
   preset and the parent's allow-for-session grants. It streams the child's events as `subagent` plus
   nested tool calls, and returns the child's final answer as the tool result.
-- **Native route:** each adapter normalizes its agent's native child events into `subagent` events
-  (Claude `subagent_update`, Codex `subagent_spawned` / `subagent_state_update` and child permission
-  requests, Antigravity `invoke_subagent`, pending G3). Native child permission requests go through
-  the same `permission` path.
+- **Native route: Claude only in V1** (G2, G3).
+  - Claude's adapter normalizes `subagent_update` and child-session tool calls into `subagent`
+    events. Claude's native child can pick `haiku`, `sonnet` or `opus` (seen as
+    `toolResponse.resolvedModel`).
+  - Cancelling either the parent or the child stops the child.
+  - Native child permission requests go through the same `permission` path.
+  - Codex's native children ignore cancellation: their running command kept going after both a
+    parent and a child cancel.
+  - Antigravity's children send no completion signal; their result shows up only when asked again
+    or through `session/load`.
+  - Both are therefore turned off in presets, and their children use the hub route.
 - **Routing:** a preference written into the tool description, not enforced.
 - **Limits (my call):** depth 2, at most 3 children running per root session. Read-only children may
   run in parallel, and children that edit run one at a time.
@@ -271,8 +290,12 @@ across agents and already include the hub's own subagent and edit events.
   - Switching to **another agent's** model keeps the same run and history. Behind it,
     a new agent session continues from the rebuilt transcript, using the engine's existing `rebuild`
     continuation.
-  - The preset stays locked across the switch. VS Code tools come from
-  `request.tools`, filtered to tools that really have an implementation (gate G5).
+  - The preset stays locked across the switch.
+- VS Code tools come from `request.tools`. The chat's own tool picker controls that map. The
+  Customizations panel's group switches do not (G4).
+- VS Code's API cannot tell whether a listed tool has an implementation (G5). The view therefore
+  offers every enabled tool (my call). When a call fails with "does not have an implementation
+  registered", it returns a tool error to the agent and drops that tool for the rest of the run.
 - Event mapping:
   - message chunks → markdown and thinking parts
   - `tool_call` and update → `ChatToolInvocationPart` (`invocationMessage` / `pastTenseMessage` /
@@ -302,17 +325,25 @@ across agents and already include the hub's own subagent and edit events.
   version and attaches the native VSIX, which needs `contents: write` for that job. The README explains
   installing it, the `argv.json` line, and turning off Marketplace auto-update for this extension.
 
-## Technical gates (first plan tasks; each may change the design above)
+## Technical gates
 
-| Gate | Question | If it fails |
+Checked on 2026-11-30 and 2026-12-01 by plan 1
+([../plans/2026-11-30-agent-runs-1-technical-checks.md](../plans/2026-11-30-agent-runs-1-technical-checks.md)).
+The evidence is in the brainstorm record. The design above already reflects every result.
+
+| Gate | Question | Result |
 |---|---|---|
-| G1 | A reliable before/after source for each agent's edits (fs capability, diff blocks, snapshots), including auto-approved edits. | Fall back to snapshots for that agent. |
-| G2 | Native child cancellation and model selection for Claude and Codex. | Route those children through the hub tool. |
-| G3 | Antigravity native child tracking and completion. | Turn off its native subagent tool in presets and always use the hub tool. |
-| G4 | The Customizations panel's manual tool toggles reach `request.tools`. | Document it; the chat tool picker still works. |
-| G5 | Filter offered VS Code tools to those with a real implementation. | Offer a fixed allow-list. |
-| G6 | History rebuilt from the event log renders real turns, including tool and subagent cards. | Show text-only history for older turns. |
-| G7 | Whether VS Code's confirmation card offers "allow for this session" for non-terminal requests, as it does for terminal commands. | The Agent Runs view remembers an Allow on the confirmation card for identical requests in that session, and the card's message says so. |
+| G1 | A source of before and after content for each agent's edits. | **Diff blocks for all three.** No agent uses the client's file system. Antigravity's diff arrives only after the write, which the before-then-after rule handles. Whole file versus snippet is checked in plan 4. |
+| G2 | Native child cancellation and model selection (Claude, Codex). | **Claude passes.** Cancelling the parent or the child stops it, and it can reach haiku and opus. **Codex fails:** its child's command kept running after both cancels, so its native subagent tool is off and children use the hub tool. Codex could pick a child model (`gpt-6-luna`), but that no longer matters. |
+| G3 | Antigravity native child tracking and completion. | **Partial, so the fallback applies.** There is no completion signal, and the answer arrives only through a follow-up or `session/load`. Its native subagent tool is off and children use the hub tool. |
+| G4 | The Customizations panel's tool toggles reach `request.tools`. | **Fails, fallback applies.** The panel switches only whole groups, and switching "VS Code" off left the run's 25 tools on. The chat tool picker is the control. |
+| G5 | Offer only VS Code tools that have an implementation. | **No API signal.** The only sign is the `invokeTool` error. The view offers every enabled tool and drops one after that error (my call, instead of a fixed allow-list). |
+| G6 | History rebuilt from the event log renders real turns. | Moved to plan 3, which needs the event log. Fallback: text-only history for older turns. |
+| G7 | The confirmation card offers allow-for-session for non-terminal requests. | **Passes.** "Allow in this Session" is the card's main button, and a repeat request was approved in 15 ms with no card. |
+
+**Risk found in G1:** Codex's `apply_patch` was slow or stalled in 4 of 5 edit runs, and the turn
+ended before the edit. The one edit that landed took about 130 s after its diff. Plan 6 (Codex lanes)
+starts by reproducing this outside the probe.
 
 ## Decided after review (user, 2026-11-30)
 
