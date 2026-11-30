@@ -1,0 +1,51 @@
+{
+	"requests": [
+		{
+			"op": "new:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>",
+					"<context>\nThe current date and time is 2026-11-30T10:00:01.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 1"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "result",
+			"prompts": [],
+			"results": [
+				"read: ok"
+			]
+		},
+		{
+			"op": "result",
+			"prompts": [],
+			"results": [
+				"write: ok"
+			]
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<context>\nThe current date and time is 2026-11-30T10:00:02.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 2"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "resume:x1 prompt",
+			"prompts": [
+				[
+					"x1",
+					"When generating code, please follow these user provided coding instructions.\n<instructions>\nPrefer small functions.\n</instructions>",
+					"<context>\nThe current date and time is 2026-11-30T10:00:03.\n</context>\n\n<reminderInstructions>\nBe concise.\n</reminderInstructions>\n\nquestion 2, reworded"
+				]
+			],
+			"results": []
+		}
+	],
+	"saved": []
+}

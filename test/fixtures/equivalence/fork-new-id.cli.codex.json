@@ -1,0 +1,55 @@
+{
+	"requests": [
+		{
+			"op": "new:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 1</ide_selection>\nquestion 1"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 2</ide_selection>\nquestion 2"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 3</ide_selection>\nquestion 3"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "fork:s1@s1-m2#1 prompt",
+			"prompts": [
+				[
+					"f2",
+					"<ide_selection>line 4</ide_selection>\nquestion 3, in the fork"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "fork:s1@s1-m3#1 prompt",
+			"prompts": [
+				[
+					"f3",
+					"<ide_selection>line 4</ide_selection>\nquestion 4, in a copy"
+				]
+			],
+			"results": []
+		}
+	],
+	"saved": []
+}

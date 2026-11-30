@@ -1,0 +1,35 @@
+{
+	"requests": [
+		{
+			"op": "new:s1 prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 1</ide_selection>\nquestion 1"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 2</ide_selection>\nquestion 2"
+				]
+			],
+			"results": []
+		},
+		{
+			"op": "prompt",
+			"prompts": [
+				[
+					"s1",
+					"<ide_selection>line 3</ide_selection>\nquestion 3"
+				]
+			],
+			"results": []
+		}
+	],
+	"saved": []
+}
