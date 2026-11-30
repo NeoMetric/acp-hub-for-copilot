@@ -5,7 +5,7 @@
 
 import type { Log } from '../ports/host';
 import type { ChatMessage, PromptSection, ToolDef } from '../model/chat';
-import { anchorKeyOfMessage, matchAnchors, tailEntryOf, takeTail, type AnchorRecord } from './anchors';
+import { anchorKeyOfMessage, matchAnchors, matchLeading, tailEntryOf, takeTail, type AnchorRecord } from './anchors';
 import { isVersion2, legacyAgreement, upgradeV2 } from './legacyMatch';
 import { mismatchOf, SAVED_SESSION_VERSION, shortHash, toolsHashOf, type Checkpoint, type ReuseCheck, type SavedSession, type SavedSessionStore } from './sessionStore';
 import { describeToolChange, toolChangeOf } from './keys';
@@ -63,7 +63,7 @@ export function findReusable(saved: SavedSessionStore, key: string, messages: re
 
 	// A chat that has a session of its own can only have been edited; any other may be a copy of another chat.
 	const others = all.filter(entry => entry.key !== key);
-	const fork = forkReuse(own ? [own] : others, messages, taken, lastUser, check, context, log);
+	const fork = forkReuse(own ? [own] : others, messages, taken, lastUser, check, context, log, !own);
 	if (fork) {
 		return fork;
 	}
@@ -110,16 +110,20 @@ export function findEditFork(saved: SavedSessionStore, key: string, messages: re
 		log(`[reuse] The messages of ${key} changed but no session is saved under it; nothing to fork.`, 'debug');
 		return undefined;
 	}
-	return forkReuse([own], messages, takenOf(messages, transient), lastUser, check, context, log);
+	return forkReuse([own], messages, takenOf(messages, transient), lastUser, check, context, log, false);
 }
 
-/** Where in the request a checkpoint of a version 3 entry ends, when the request holds every anchor through it. */
-function checkpointEnd(entry: SavedSession, checkpoint: Checkpoint, messages: readonly ChatMessage[]): number | undefined {
+/**
+ * Where in the request a checkpoint of a version 3 entry ends, when the request holds every anchor
+ * through it. Another chat's anchors (copy) must open the request; the chat's own may have another
+ * model's replies between them.
+ */
+function checkpointEnd(entry: SavedSession, checkpoint: Checkpoint, messages: readonly ChatMessage[], copy: boolean): number | undefined {
 	const count = checkpoint.anchors ?? 0;
 	if (count <= 0 || !entry.anchors || entry.anchors.length < count) {
 		return undefined;
 	}
-	const match = matchAnchors(entry.anchors.slice(0, count), messages);
+	const match = (copy ? matchLeading : matchAnchors)(entry.anchors.slice(0, count), messages);
 	return match.complete && match.held === count ? match.end : undefined;
 }
 
@@ -133,9 +137,10 @@ interface CheckpointMatch {
 /**
  * The deepest checkpoint, across `candidates`, that the request still holds and that leaves the
  * newest user message for the prompt. A session counts only when it is in the same folder; the
- * tools and the guidance may differ, since a fork opens with the ones of the request.
+ * tools and the guidance may differ, since a fork opens with the ones of the request. copy says the
+ * candidates are other chats, which the request must open with, not merely contain.
  */
-function findCheckpoint(candidates: readonly SavedSession[], messages: readonly ChatMessage[], taken: number, lastUser: number, check: ReuseCheck): CheckpointMatch | undefined {
+function findCheckpoint(candidates: readonly SavedSession[], messages: readonly ChatMessage[], taken: number, lastUser: number, check: ReuseCheck, copy: boolean): CheckpointMatch | undefined {
 	let best: CheckpointMatch | undefined;
 	const consider = (match: CheckpointMatch): void => {
 		if (!best || match.end > best.end || (match.end === best.end && match.saved.savedAt > best.saved.savedAt)) {
@@ -148,16 +153,19 @@ function findCheckpoint(candidates: readonly SavedSession[], messages: readonly 
 		}
 		if (isVersion2(saved)) {
 			// A checkpoint inside the history is held to its reply too, and the one at its end only to the messages before it.
+			// Only its replies can be compared, so another chat's entry needs one before the checkpoint that agrees.
 			const agreed = legacyAgreement(saved, messages, taken);
 			for (const checkpoint of saved.checkpoints ?? []) {
-				if (checkpoint.messages > 0 && checkpoint.messages <= lastUser && Math.min(checkpoint.messages, saved.history.length) <= agreed) {
+				const reach = Math.min(checkpoint.messages, saved.history.length);
+				const verified = !copy || messages.slice(0, reach).some(message => message.role === 'assistant');
+				if (checkpoint.messages > 0 && checkpoint.messages <= lastUser && reach <= agreed && verified) {
 					consider({ saved, checkpoint, end: checkpoint.messages });
 				}
 			}
 			continue;
 		}
 		for (const checkpoint of saved.checkpoints ?? []) {
-			const end = checkpointEnd(saved, checkpoint, messages);
+			const end = checkpointEnd(saved, checkpoint, messages, copy);
 			if (end !== undefined && end <= lastUser) {
 				consider({ saved, checkpoint, end });
 			}
@@ -167,12 +175,12 @@ function findCheckpoint(candidates: readonly SavedSession[], messages: readonly 
 }
 
 /** The fork from the deepest checkpoint of `candidates` that the request holds, with every candidate logged. */
-function forkReuse(candidates: readonly SavedSession[], messages: readonly ChatMessage[], taken: number, lastUser: number, check: ReuseCheck, context: ChatContext, log: Log): Reuse | undefined {
+function forkReuse(candidates: readonly SavedSession[], messages: readonly ChatMessage[], taken: number, lastUser: number, check: ReuseCheck, context: ChatContext, log: Log, copy: boolean): Reuse | undefined {
 	for (const entry of candidates) {
 		const reason = mismatchOf(entry, check, { ignoreGuidance: true, ignoreTools: true }) ?? ((entry.checkpoints?.length ?? 0) === 0 ? 'it has no checkpoints' : undefined);
 		log(`[reuse] Fork candidate ${entry.sessionId} (${entry.anchors?.length ?? `version 2, ${entry.history?.length ?? 0} message`} reply/replies, ${entry.checkpoints?.length ?? 0} checkpoint(s)): ${reason ?? 'in this folder'}.`, 'debug');
 	}
-	const match = findCheckpoint(candidates, messages, taken, lastUser, check);
+	const match = findCheckpoint(candidates, messages, taken, lastUser, check, copy);
 	if (!match) {
 		log(`[reuse] No checkpoint is held by this request (${messages.length} message(s), the newest user message at ${lastUser}).`, 'debug');
 		return undefined;
@@ -220,12 +228,13 @@ function forkSourceOf(candidates: readonly SavedSession[], messages: readonly Ch
 		let view = candidate;
 		if (isVersion2(candidate)) {
 			const length = candidate.history.length;
-			if (length > 0 && length <= lastUser && legacyAgreement(candidate, messages, taken) === length) {
+			const verified = messages.slice(0, length).some(message => message.role === 'assistant');
+			if (length > 0 && length <= lastUser && verified && legacyAgreement(candidate, messages, taken) === length) {
 				depth = length;
 				view = upgradeV2(candidate, messages, length);
 			}
 		} else {
-			const match = matchAnchors(candidate.anchors ?? [], messages);
+			const match = matchLeading(candidate.anchors ?? [], messages);
 			const start = match.complete ? takeTail(candidate.tail ?? [], messages, match.position, transient) : undefined;
 			if (start !== undefined && start > 0 && start <= lastUser) {
 				depth = start;

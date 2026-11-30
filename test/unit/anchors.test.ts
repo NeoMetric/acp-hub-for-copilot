@@ -78,6 +78,14 @@ describe('recording anchors', () => {
 		expect(state.tail).toEqual([rawFingerprintOf(user('q3'))]);
 	});
 
+	it('makes a partial reply whole when a transcript hands it to the session again', () => {
+		const messages = [user('q1'), reply('a'), user('q2'), reply('half'), user('q3')];
+		const state = { anchors: [anchor('a'), anchor('half', true)], tail: [] as string[] };
+		recordTaken(state, messages, 2, 5, { from: 2, to: 4 });
+		expect(state.anchors).toEqual([anchor('a'), anchor('half')]);
+		expect(state.tail).toEqual([rawFingerprintOf(user('q3'))]);
+	});
+
 	it('adds every message it took to the tail when no transcript held them', () => {
 		const messages = [user('q1'), reply('a'), user('q2')];
 		const state = { anchors: [anchor('a')], tail: [rawFingerprintOf(user('q2'))] };

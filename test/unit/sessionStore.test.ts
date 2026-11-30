@@ -194,6 +194,16 @@ describe('finding a saved session to continue', () => {
 		expect(find(storeOf(other), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3, in the copy')])?.checkpoint).toMatchObject({ messages: 5, anchors: 2 });
 	});
 
+	it('does not fork another chat from a version 2 entry that holds no reply to check', () => {
+		const oneTurn = v2Of('y', [sys, u('context'), u('Y1')], { checkpoints: [{ messages: 4, messageId: 'm1', fingerprint: messageFingerprintOf('m1'), occurrence: 1 }] });
+		expect(find(storeOf(oneTurn), 'z', [sys, u('context'), u('Z1'), a('ZA1'), u('Z2')])).toBeUndefined();
+	});
+
+	it('does not fork a chat that only shares the text of one reply with another', () => {
+		const other = heldBy('y', [sys, u('q'), a('Done.'), u('q2')], { checkpoints: [checkpointAt(1)] });
+		expect(find(storeOf(other), 'z', [sys, u('rename foo'), a('Renamed foo.'), u('and bar'), a('Done.'), u('next')])).toBeUndefined();
+	});
+
 	it('starts fresh for a version 2 entry whose reply held a tag the old fingerprint cut out', () => {
 		const tagged = [sys, u('u1'), a('see <instructions>x</instructions> here'), u('u2')];
 		const own = v2Of('k', tagged, { history: tagged.map(message => message.role === 'assistant' ? shortHash('2:see  here::') : v2Hash(message)), checkpoints: [] });

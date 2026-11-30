@@ -171,7 +171,16 @@ export function recordTaken(state: AnchorState, messages: readonly ChatMessage[]
 	for (let index = Math.max(from, 0); index < Math.min(end, messages.length); index++) {
 		const key = held && index >= held.from && index < held.to ? anchorKeyOfMessage(messages[index]) : undefined;
 		if (key !== undefined) {
-			appendAnchor(state, key, false);
+			// A partial reply of the session's own that the client kept is made whole, not held twice.
+			const hash = shortHash(key);
+			const lastWhole = state.anchors.map(anchor => !anchor.partial).lastIndexOf(true);
+			const own = state.anchors.findIndex((anchor, at) => at > lastWhole && anchor.partial && anchor.key === hash);
+			if (own >= 0) {
+				state.anchors[own] = { key: hash };
+				state.tail = [];
+			} else {
+				appendAnchor(state, key, false);
+			}
 		} else {
 			state.tail.push(tailEntryOf(messages[index]));
 		}
@@ -223,6 +232,36 @@ export function matchAnchors(anchors: readonly AnchorRecord[], messages: readonl
 		}
 	}
 	return { held, complete: true, position, end: after };
+}
+
+/**
+ * How much of another chat's anchors a request holds as its own opening: they must be the
+ * request's first assistant messages, in order, with none of its own in between. A copied chat
+ * starts with the replies of the chat it was copied from; one that merely shares a reply's
+ * text somewhere further on is another chat. A partial anchor may be missing.
+ */
+export function matchLeading(anchors: readonly AnchorRecord[], messages: readonly ChatMessage[]): AnchorMatch {
+	const replies = keysOf(messages).flatMap((key, position) => key === undefined ? [] : [{ key, position }]);
+	let next = 0;
+	let held = 0;
+	let position = 0;
+	let end = 0;
+	for (let index = 0; index < anchors.length; index++) {
+		const reply = replies[next];
+		if (reply?.key !== anchors[index].key) {
+			if (anchors[index].partial) {
+				continue;
+			}
+			return { held, complete: false, position, end };
+		}
+		next++;
+		held = index + 1;
+		end = reply.position + 1;
+		if (!anchors[index].partial) {
+			position = end;
+		}
+	}
+	return { held, complete: true, position, end };
 }
 
 /**
