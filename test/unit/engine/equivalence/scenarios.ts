@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { Client, type Mode, type World } from './client';
+import { type Client, type Mode, type World } from './client';
 
 /** One scripted chat, replayed for every agent; its requests must lead to the decisions recorded for it. */
 export interface Scenario {

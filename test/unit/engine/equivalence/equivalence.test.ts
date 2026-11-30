@@ -33,19 +33,21 @@ for (const adapter of [claudeAdapter, codexAdapter, googleAdapter]) {
 	describe(`the decisions for ${adapter.id}`, () => {
 		for (const scenario of SCENARIOS) {
 			it(`are today's for ${scenario.name}`, async () => {
-				const world = new World(adapter, storageDir);
+				const file = path.join(GOLDENS, `${scenario.name}.${adapter.id}.json`);
+				const recording = process.env.UPDATE_GOLDENS === '1';
+				const golden = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as { requests: unknown; saved: unknown[] } : undefined;
+				const world = new World(adapter, storageDir, golden?.saved);
 				try {
 					await scenario.run(world, new Client(world, scenario.mode));
 				} finally {
 					await world.close();
 				}
-				const file = path.join(GOLDENS, `${scenario.name}.${adapter.id}.json`);
-				if (process.env.UPDATE_GOLDENS === '1') {
-					fs.writeFileSync(file, `${JSON.stringify({ requests: world.log, saved: world.snapshots }, undefined, '\t')}\n`, 'utf8');
+				if (recording) {
+					// The saved sessions stay the ones the first recording took, which the version 2 scenarios start from.
+					fs.writeFileSync(file, `${JSON.stringify({ requests: world.log, saved: golden?.saved ?? world.snapshots }, undefined, '\t')}\n`, 'utf8');
 					return;
 				}
-				const golden = JSON.parse(fs.readFileSync(file, 'utf8')) as { requests: unknown };
-				expect(world.log).toEqual(golden.requests);
+				expect(world.log).toEqual(golden?.requests);
 			});
 		}
 	});

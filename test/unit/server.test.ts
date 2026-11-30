@@ -690,7 +690,6 @@ describe('the HTTP server', () => {
 		]));
 
 		expect(body.choices[0].message.content).toBe('hello');
-		expect(logs.some(line => line.includes('left only tool results behind'))).toBe(true);
 		expect(logs.some(line => line.includes('Chat history changed')), 'the chat was not treated as edited').toBe(false);
 		// One session for the warm-up lookup and one for the chat; a rebuilt chat would open a third.
 		expect(logs.filter(line => line.includes('Opened ACP session'))).toHaveLength(2);

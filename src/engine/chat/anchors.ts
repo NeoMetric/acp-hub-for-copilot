@@ -54,14 +54,148 @@ export function rawFingerprintOf(message: ChatMessage): string {
 	return shortHash(`${message.role}:${textOf(message)}:${imageFingerprint(message)}:${ids.join(',')}`);
 }
 
+/** What a session holds besides its transcript: its anchors, and what it took after the last whole one. */
+export interface AnchorState {
+	readonly anchors: AnchorRecord[];
+	/** {@link rawFingerprintOf} of each message taken since the last whole anchor; a partial anchor among them is `~<key>`. */
+	tail: string[];
+}
+
+const PARTIAL = '~';
+/** Marks a tail entry that holds tool results alone, which a client may rewrite once it stopped waiting for them. */
+const RESULTS = '!';
+
+/** The tail entry of a message: its raw fingerprint, marked when it carries nothing but tool results. */
+export function tailEntryOf(message: ChatMessage): string {
+	const resultsOnly = message.role !== 'assistant' && message.parts.length > 0 && message.parts.every(part => part.type === 'tool-result');
+	return resultsOnly ? `${RESULTS}${rawFingerprintOf(message)}` : rawFingerprintOf(message);
+}
+
+/**
+ * Adds the anchor of a response the session holds. A whole one starts the tail afresh. A partial
+ * one is marked in the tail instead, since the client may drop it and still send what came before.
+ */
+export function appendAnchor(state: AnchorState, key: string | undefined, partial: boolean): void {
+	if (key === undefined) {
+		return;
+	}
+	const record: AnchorRecord = { key: shortHash(key), ...(partial ? { partial: true as const } : {}) };
+	state.anchors.push(record);
+	if (partial) {
+		state.tail.push(`${PARTIAL}${record.key}`);
+	} else {
+		state.tail = [];
+	}
+}
+
+/** What a request means for the session of its chat. */
+export type Cut =
+	/** The session holds nothing yet: it gets the newest message and the chat before it as a transcript. */
+	| { readonly kind: 'fresh' }
+	/** The chat goes on after what the session holds; the new input starts at `start`. */
+	| { readonly kind: 'continue'; readonly start: number }
+	/** The chat was rewritten after what the request still holds of the session. */
+	| { readonly kind: 'rewrite'; readonly reason: string };
+
+/**
+ * The cut rule: the chat goes on when the request holds every anchor of the session in
+ * order, and after the last one exactly what the session took then; anything else is a
+ * rewrite, which forks at the last output the session still holds. A request that adds
+ * nothing is a retry, and a retry is a rewrite of the last turn.
+ */
+export function cutOf(state: AnchorState, messages: readonly ChatMessage[], transient: number): Cut {
+	if (state.anchors.length === 0 && state.tail.length === 0) {
+		return { kind: 'fresh' };
+	}
+	const match = matchAnchors(state.anchors, messages);
+	if (!match.complete) {
+		return { kind: 'rewrite', reason: `the request holds ${match.held} of the ${state.anchors.length} reply/replies the session gave, and not the next` };
+	}
+	const start = takeTail(state.tail, messages, match.position, transient);
+	if (start === undefined) {
+		return { kind: 'rewrite', reason: `the ${state.tail.length} message(s) after the session's last reply changed` };
+	}
+	if (start >= messages.length - Math.max(transient, 0)) {
+		return { kind: 'rewrite', reason: 'the request adds nothing to what the session holds' };
+	}
+	return { kind: 'continue', start };
+}
+
+/**
+ * For a request that continues the running turn: the responses it answers the calls of are
+ * held for good now, so their anchors are made whole, and what follows the last becomes the tail.
+ */
+export function takeContinuation(state: AnchorState, messages: readonly ChatMessage[], taken: number): void {
+	const found = locate(state.anchors, messages);
+	let after = 0;
+	found.forEach((position, index) => {
+		if (position < 0) {
+			return;
+		}
+		if (state.anchors[index].partial) {
+			state.anchors[index] = { key: state.anchors[index].key };
+		}
+		after = position + 1;
+	});
+	state.tail = messages.slice(after, Math.max(after, taken)).map(tailEntryOf);
+}
+
+/**
+ * Where each anchor is in the request, searched in order, or -1 for one that is missing.
+ * The search stops at the first missing anchor that is not partial; the rest are -1.
+ */
+function locate(anchors: readonly AnchorRecord[], messages: readonly ChatMessage[]): number[] {
+	const keys = keysOf(messages);
+	const positions = anchors.map(() => -1);
+	let after = 0;
+	for (let index = 0; index < anchors.length; index++) {
+		const found = keys.indexOf(anchors[index].key, after);
+		if (found < 0) {
+			if (anchors[index].partial) {
+				continue;
+			}
+			break;
+		}
+		positions[index] = found;
+		after = found + 1;
+	}
+	return positions;
+}
+
+/**
+ * Notes the messages `[from, end)` of a request as taken by the session. The assistant messages
+ * the session was handed in a transcript (`held`) become anchors, as the session now holds them;
+ * every other message joins the tail.
+ */
+export function recordTaken(state: AnchorState, messages: readonly ChatMessage[], from: number, end: number, held?: { readonly from: number; readonly to: number }): void {
+	for (let index = Math.max(from, 0); index < Math.min(end, messages.length); index++) {
+		const key = held && index >= held.from && index < held.to ? anchorKeyOfMessage(messages[index]) : undefined;
+		if (key !== undefined) {
+			appendAnchor(state, key, false);
+		} else {
+			state.tail.push(tailEntryOf(messages[index]));
+		}
+	}
+}
+
 /** How much of a session's anchors a request still holds. */
 export interface AnchorMatch {
 	/** How many of the anchors, from the first, the request holds: the place of the last one found. */
 	readonly held: number;
 	/** Whether every anchor that is not partial was found. */
 	readonly complete: boolean;
-	/** The index in the request right after the last anchor found; 0 when none was. */
+	/** The index in the request right after the last whole anchor found, where the tail starts; 0 when none was. */
 	readonly position: number;
+	/** The index in the request right after the last anchor found, partial or whole; 0 when none was. */
+	readonly end: number;
+}
+
+/** The short hash of each message's anchor key, by index; undefined for a message that has none. */
+function keysOf(messages: readonly ChatMessage[]): Array<string | undefined> {
+	return messages.map(message => {
+		const key = anchorKeyOfMessage(message);
+		return key === undefined ? undefined : shortHash(key);
+	});
 }
 
 /**
@@ -70,37 +204,54 @@ export interface AnchorMatch {
  * rewritten there. Messages with no matching key, such as another model's replies, are passed over.
  */
 export function matchAnchors(anchors: readonly AnchorRecord[], messages: readonly ChatMessage[]): AnchorMatch {
-	const keys = messages.map(message => {
-		const key = anchorKeyOfMessage(message);
-		return key === undefined ? undefined : shortHash(key);
-	});
+	const keys = keysOf(messages);
 	let held = 0;
+	let after = 0;
 	let position = 0;
 	for (let index = 0; index < anchors.length; index++) {
-		const found = keys.indexOf(anchors[index].key, position);
+		const found = keys.indexOf(anchors[index].key, after);
 		if (found < 0) {
 			if (anchors[index].partial) {
 				continue;
 			}
-			return { held, complete: false, position };
+			return { held, complete: false, position, end: after };
 		}
 		held = index + 1;
-		position = found + 1;
+		after = found + 1;
+		if (!anchors[index].partial) {
+			position = after;
+		}
 	}
-	return { held, complete: true, position };
+	return { held, complete: true, position, end: after };
 }
 
 /**
- * Where the new input of a request starts, given the messages the session took after its
- * last anchor (`tail`, as {@link rawFingerprintOf}) and where that anchor is (`from`).
- * The last `transient` messages are ones the client will not send again, so they take no
- * part. Undefined means a rewrite: the tail is not where it was, or nothing follows it.
+ * Where the new input of a request starts, given the tail of the session and where it starts
+ * in the request (`from`). The last `transient` messages are ones the client will not send
+ * again, so they take no part. A partial reply marked in the tail is passed over whether the
+ * client kept it or not. Tool results the client rewrote once it stopped waiting for them end
+ * the tail there, when nothing but results follows them in it: the session holds what came
+ * before. Undefined means a rewrite: the tail is not where it was. A request that adds
+ * nothing past the tail starts at its end, which the caller reads as a retry.
  */
 export function takeTail(tail: readonly string[], messages: readonly ChatMessage[], from: number, transient: number): number | undefined {
 	const end = Math.max(from, messages.length - Math.max(transient, 0));
-	const incoming = messages.slice(from, end).map(rawFingerprintOf);
-	if (incoming.length <= tail.length || tail.some((hash, index) => hash !== incoming[index])) {
-		return undefined;
+	const keys = keysOf(messages);
+	let index = from;
+	for (let at = 0; at < tail.length; at++) {
+		const entry = tail[at];
+		if (entry.startsWith(PARTIAL)) {
+			if (index < end && keys[index] === entry.slice(PARTIAL.length)) {
+				index++;
+			}
+			continue;
+		}
+		if (index < end && tailEntryOf(messages[index]) === entry) {
+			index++;
+			continue;
+		}
+		const onlyResultsLeft = tail.slice(at).every(later => later.startsWith(RESULTS) || later.startsWith(PARTIAL));
+		return entry.startsWith(RESULTS) && onlyResultsLeft ? index : undefined;
 	}
-	return from + tail.length;
+	return index;
 }

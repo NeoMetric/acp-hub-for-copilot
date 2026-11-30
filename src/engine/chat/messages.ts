@@ -7,13 +7,6 @@ import type { AcpContentBlock, AcpImageBlock, AcpTextBlock } from '../acp/protoc
 import type { ChatMessage, Part } from '../model/chat';
 import type { ConfigReader } from '../ports/state';
 
-/**
- * The roles as the host's own message API numbers them. A fingerprint of a
- * message is persisted with the saved session, so it keeps the shape it has
- * always had and a chat saved by an earlier build still resumes.
- */
-const ROLE_NUMBER = { user: 1, assistant: 2, system: 3, tool: 4 } as const;
-
 const USER_REQUEST = /<userRequest>([\s\S]*?)<\/userRequest>/;
 const ATTACHMENTS = /<attachments>[\s\S]*?<\/attachments>/;
 /**
@@ -23,10 +16,6 @@ const ATTACHMENTS = /<attachments>[\s\S]*?<\/attachments>/;
  * ever sent with the turn it belongs to.
  */
 const TURN_STATE = /<(context|editorContext|reminderInstructions|toolReferences|notebookFormatInstructions)>[\s\S]*?<\/\1>/g;
-/** Reminders the host adds to a user message, such as the tools or guidance in force. */
-const SYSTEM_REMINDERS = /<system_reminder>[\s\S]*?<\/system_reminder>\s*/g;
-/** What the editor had selected or open when the message was sent; it changes with the cursor, not with what was said. */
-const IDE_CONTEXT = /<(ide_selection|ide_opened_file)>[\s\S]*?<\/\1>\s*/g;
 const CUSTOM_INSTRUCTIONS = /(?:^[^\n<]*user provided coding instructions[^\n]*\r?\n)?<instructions>[\s\S]*?<\/instructions>|<modeInstructions>[\s\S]*?<\/modeInstructions>/gm;
 
 /**
@@ -139,86 +128,6 @@ function hashBytes(bytes: Uint8Array): string {
 export function isSystemMessage(message: ChatMessage): boolean {
 	return message.role === 'system';
 }
-
-/**
- * A stable description of one message, used to notice history changes.
- *
- * A system message is described by its role alone. The host renders it afresh
- * for every request, and it has been seen to change between requests of one
- * chat (the casing of a drive letter, for one), which is no change to what was
- * said. Treating that as a rewritten history would start a new session on
- * every turn and lose what the agent had learned.
- */
-export function fingerprint(message: ChatMessage): string {
-	if (isSystemMessage(message)) {
-		return `${ROLE_NUMBER[message.role]}:system`;
-	}
-
-	const parts = [
-		...toolCallsOf(message).map(call => `call:${call.callId}:${call.name}`),
-		...toolResultsOf(message).map(result => `result:${result.callId}`),
-	];
-
-	// The instructions of the mode change when the user switches modes, which is no rewrite of the chat.
-	// The host also adds reminders about the tools and guidance to a user message, so a tool toggle
-	// rewrites an earlier message; those reminders are no change to what was said either. Nor is the
-	// IDE selection, which a resend carries as it is at that moment.
-	return `${ROLE_NUMBER[message.role]}:${textOf(message).replace(CUSTOM_INSTRUCTIONS, '').replace(SYSTEM_REMINDERS, '').replace(IDE_CONTEXT, '')}:${imageFingerprint(message)}:${parts.join(',')}`;
-}
-
-/**
- * The fingerprints of the messages that stay in the chat. While tools are deferred, the host
- * ends a request with a user message that holds nothing but a `<system_reminder>` listing them,
- * and leaves it out of the next request, so it is no part of the conversation.
- */
-export function persistentFingerprints(messages: readonly ChatMessage[]): string[] {
-	let end = messages.length;
-
-	while (end > 0 && isReminderOnly(messages[end - 1])) {
-		end--;
-	}
-
-	return messages.slice(0, end).map(fingerprint);
-}
-
-function isReminderOnly(message: ChatMessage): boolean {
-	if (message.role !== 'user' || isSystemMessage(message)) {
-		return false;
-	}
-	if (!message.parts.every(part => part.type === 'text')) {
-		return false;
-	}
-	const text = textOf(message);
-	return text.includes('<system_reminder>') && text.replace(SYSTEM_REMINDERS, '').trim().length === 0;
-}
-
-/** Whether the messages the session has seen are no longer a prefix of the chat. */
-export function diverged(history: readonly string[], fingerprints: readonly string[]): boolean {
-	for (let index = 0; index < history.length; index++) {
-		if (history[index] !== fingerprints[index]) {
-			return true;
-		}
-	}
-	return false;
-}
-
-/**
- * Where an abandoned turn leaves the chat that the session has really seen: the index of the first
- * message the request changed, when it and every message the session had after it are tool results
- * and nothing else. The client rewrote the result of a call it stopped waiting for (the user stopped
- * the chat, say), so the turn that ended is the only thing that differs and the session still holds
- * everything before it. Any other change is an edit of the conversation, and has no such point.
- */
-export function settledPrefixOf(history: readonly string[], fingerprints: readonly string[]): number | undefined {
-	const at = history.findIndex((entry, index) => entry !== fingerprints[index]);
-	if (at < 0 || at >= fingerprints.length) {
-		return undefined;
-	}
-	return history.slice(at).every(entry => TOOL_RESULT_ONLY.test(entry)) ? at : undefined;
-}
-
-/** A fingerprint of a message that holds tool results and no text, image or call (see `fingerprint`). */
-const TOOL_RESULT_ONLY = /^\d+:::result:/;
 
 /**
  * The newest user message that says something. Messages that only carry tool

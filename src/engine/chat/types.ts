@@ -8,6 +8,7 @@ import type { AcpTokenUsage } from '../acp/protocol';
 import type { Part, PromptSection, ToolDef, ToolResult } from '../model/chat';
 import type { StreamEvent } from '../model/stream';
 import type { ChatIdentity } from './cache';
+import type { AnchorRecord, AnchorState } from './anchors';
 import type { AgentMessage } from './checkpoints';
 import type { Checkpoint, SavedSession } from './sessionStore';
 import type { AgentAdapter, LastModelCall } from '../../core/adapter';
@@ -87,6 +88,10 @@ export interface ActiveTurn {
 	contextSent: number;
 	/** What the agent said this turn, message by message, for the checkpoint the turn leaves. */
 	readonly agentMessages: AgentMessage[];
+	/** How many anchors the session held when the turn started; a failed turn marks the ones after partial. */
+	anchorsFrom?: number;
+	/** The tail the session had taken before the turn's user message; a failed turn goes back to it, so a retry sends that message again. */
+	tailBeforeUser?: string[];
 	/** Completion tokens already reported to the host. */
 	reportedTokens: number;
 	startedAt: number;
@@ -124,11 +129,13 @@ export interface Reuse {
 	readonly checkpoint?: Checkpoint;
 	/** Set when the chat resumes its own session although the guidance differs; the change is sent with the next prompt. */
 	readonly guidanceChange?: GuidanceChange;
-	/** The messages of the request that the stored conversation already holds. */
-	readonly history: readonly string[];
+	/** The anchors the stored conversation holds, up to the fork point for a fork. */
+	readonly anchors: readonly AnchorRecord[];
+	/** What it took after its last whole anchor (see {@link AnchorState}). */
+	readonly tail: readonly string[];
 }
 
-export interface ChatSession {
+export interface ChatSession extends AnchorState {
 	/** The agent process the session lives in; a chat rooted in another workspace has another one. */
 	readonly agent: AgentApi;
 	/** The client the chat belongs to; the sessions kept at once are counted per owner. */
@@ -137,7 +144,6 @@ export interface ChatSession {
 	readonly endpoint: BridgeEndpoint;
 	/** The guidance in it is what the agent has been told, so it follows the guidance changes sent to the session. */
 	context: ChatContext;
-	readonly history: string[];
 	/** The ends of the turns the session holds, which a later request can fork from. */
 	checkpoints: Checkpoint[];
 	/** How often each agent message text occurs in the session, to number the occurrences in a fork point. */

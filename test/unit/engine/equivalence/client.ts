@@ -53,7 +53,11 @@ export class World {
 	service: ChatService;
 	private externalForks = 0;
 
-	constructor(readonly adapter: AgentAdapter, private readonly storageDir: string) {
+	/**
+	 * seeds replaces the saved sessions at each reload with the ones today's build saved then,
+	 * so the version 2 scenarios start from entries of version 2.
+	 */
+	constructor(readonly adapter: AgentAdapter, private readonly storageDir: string, private readonly seeds: readonly unknown[] = []) {
 		this.service = this.create();
 	}
 
@@ -64,7 +68,11 @@ export class World {
 	async reload(): Promise<void> {
 		await this.service.close();
 		const saved = (this.state.get<Array<Record<string, unknown>>>(this.storeKey) ?? []).map(entry => ({ ...entry, savedAt: 0 }));
+		const seed = this.seeds[this.snapshots.length] as Array<Record<string, unknown>> | undefined;
 		this.snapshots.push(saved);
+		if (seed) {
+			await this.state.update(this.storeKey, seed.map(entry => ({ ...entry, savedAt: Date.now() })));
+		}
 		this.service = this.create();
 	}
 

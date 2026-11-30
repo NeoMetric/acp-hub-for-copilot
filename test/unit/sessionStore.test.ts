@@ -10,26 +10,21 @@ import { guidanceChangeBlock } from '../../src/engine/chat/assemble';
 import { findReusable } from '../../src/engine/chat/reuse';
 import { savedSectionsOf, sectionsHashOf } from '../../src/engine/chat/promptSections';
 import { describeToolChange, toolChangeOf } from '../../src/engine/chat/keys';
-import { findCheckpoint, findForkSource, hashAll, isPrefixOf, messageFingerprintOf, mismatchOf, SavedSessionStore, toolsHashOf, type ReuseCheck, type SavedSession } from '../../src/engine/chat/sessionStore';
+import { messageFingerprintOf, mismatchOf, SavedSessionStore, shortHash, toolsHashOf, type ReuseCheck, type SavedSession } from '../../src/engine/chat/sessionStore';
+import { recordTaken, type AnchorRecord } from '../../src/engine/chat/anchors';
+import { lastUserMessageIndex } from '../../src/engine/chat/messages';
+import type { ChatMessage } from '../../src/engine/model/chat';
 
 const check: ReuseCheck = { cwd: '/work', toolsHash: toolsHashOf(['a', 'b']), guidanceHash: 'g1' };
 
 function saved(key: string, history: string[], overrides: Partial<SavedSession> = {}): SavedSession {
-	return { key, sessionId: `s-${key}`, cwd: '/work', history: hashAll(history), toolsHash: check.toolsHash, guidanceHash: check.guidanceHash, promptHash: 'p', savedAt: 1, ...overrides };
+	return { key, sessionId: `s-${key}`, cwd: '/work', history: history.map(shortHash), toolsHash: check.toolsHash, guidanceHash: check.guidanceHash, promptHash: 'p', savedAt: 1, ...overrides };
 }
 
 describe('toolsHashOf', () => {
 	it('ignores the order of the tools', () => {
 		expect(toolsHashOf(['b', 'a'])).toBe(toolsHashOf(['a', 'b']));
 		expect(toolsHashOf(['a'])).not.toBe(toolsHashOf(['a', 'b']));
-	});
-});
-
-describe('isPrefixOf', () => {
-	it('accepts the start of a longer list and rejects a change', () => {
-		expect(isPrefixOf(hashAll(['u1', 'a1']), hashAll(['u1', 'a1', 'u2']))).toBe(true);
-		expect(isPrefixOf(hashAll(['u1', 'x']), hashAll(['u1', 'a1', 'u2']))).toBe(false);
-		expect(isPrefixOf(hashAll(['u1', 'a1', 'u2']), hashAll(['u1', 'a1']))).toBe(false);
 	});
 });
 
@@ -93,70 +88,116 @@ describe('guidanceChangeBlock', () => {
 	});
 });
 
-describe('findForkSource', () => {
-	const incoming = hashAll(['sys', 'u1', 'a1', 'u2']);
+const sys: ChatMessage = { role: 'system', parts: [{ type: 'text', text: 'rules' }] };
+const u = (text: string): ChatMessage => ({ role: 'user', parts: [{ type: 'text', text }] });
+const a = (text: string): ChatMessage => ({ role: 'assistant', parts: [{ type: 'text', text }] });
+const offered = [{ name: 'a', description: '', inputSchema: {} }, { name: 'b', description: '', inputSchema: {} }];
+const here = { folders: undefined, cwd: '/work', prompt: undefined };
 
-	it('finds the session whose messages start the forked chat', () => {
-		const source = saved('src', ['sys', 'u1']);
-		expect(findForkSource([source], incoming, 3, check)).toBe(source);
+/** A version 3 entry of a session that holds `messages`: their replies as anchors, the rest after the last as its tail. */
+function heldBy(key: string, messages: readonly ChatMessage[], overrides: Partial<SavedSession> = {}): SavedSession {
+	const state = { anchors: [] as AnchorRecord[], tail: [] as string[] };
+	recordTaken(state, messages, 0, messages.length, { from: 0, to: messages.length });
+	return { version: 3, key, sessionId: `s-${key}`, cwd: '/work', anchors: state.anchors, tail: state.tail, toolsHash: check.toolsHash, guidanceHash: sectionsHashOf(undefined), promptHash: 'p', savedAt: Date.now(), ...overrides };
+}
+
+/** How version 2 fingerprinted a message with no tags in it, frozen here. */
+function v2Hash(message: ChatMessage): string {
+	if (message.role === 'system') {
+		return shortHash('3:system');
+	}
+	const text = message.parts.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n');
+	return shortHash(`${message.role === 'user' ? 1 : 2}:${text}::`);
+}
+
+/** A version 2 entry saved at the start of the turn that ends in its last message, with a checkpoint after each reply. */
+function v2Of(key: string, messages: readonly ChatMessage[], overrides: Partial<SavedSession> = {}): SavedSession {
+	const replies = messages.flatMap((message, index) => message.role === 'assistant' ? [index + 1] : []);
+	return {
+		version: 2, key, sessionId: `s-${key}`, cwd: '/work', history: messages.map(v2Hash), toolsHash: check.toolsHash, guidanceHash: sectionsHashOf(undefined), promptHash: 'p', savedAt: Date.now(),
+		checkpoints: replies.map((messages, index) => ({ messages, messageId: `m${index + 1}`, fingerprint: messageFingerprintOf(`m${index + 1}`), occurrence: 1 })),
+		...overrides,
+	};
+}
+
+const checkpointAt = (anchors: number) => ({ messages: 0, anchors, messageId: `m${anchors}`, fingerprint: messageFingerprintOf(`m${anchors}`), occurrence: 1 });
+
+function storeOf(...entries: SavedSession[]): SavedSessionStore {
+	const values = new Map<string, unknown>([['test.saved', entries]]);
+	return new SavedSessionStore({ keys: () => [...values.keys()], get: <T>(key: string) => values.get(key) as T, update: (key, value) => { values.set(key, value); return Promise.resolve(); } }, 'test.saved');
+}
+
+const find = (store: SavedSessionStore, key: string, messages: readonly ChatMessage[]) =>
+	findReusable(store, key, messages, 0, lastUserMessageIndex(messages), offered, here, true, () => undefined);
+
+describe('finding a saved session to continue', () => {
+	const source = heldBy('src', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3'), a('a3')], { checkpoints: [checkpointAt(1), checkpointAt(2), checkpointAt(3)] });
+
+	it('forks a copied chat at the deepest checkpoint it holds, leaving the newest message for the prompt', () => {
+		expect(find(storeOf(source), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3, edited')])?.checkpoint?.anchors).toBe(2);
+		expect(find(storeOf(source), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3'), a('a3'), u('u4')])?.checkpoint?.anchors).toBe(3);
 	});
 
-	it('prefers the longest match', () => {
-		const short = saved('short', ['sys']);
-		const long = saved('long', ['sys', 'u1']);
-		expect(findForkSource([short, long], incoming, 3, check)).toBe(long);
+	it('holds a checkpoint to its reply, whatever the user messages say', () => {
+		expect(find(storeOf(source), 'copy', [sys, u('u1'), a('a1, other'), u('u2')])).toBeUndefined();
+		expect(find(storeOf(source), 'copy', [sys, u('u1, rewrapped'), a('a1'), u('u2, edited')])?.checkpoint?.anchors).toBe(1);
 	});
 
-	it('rejects a fork taken before the latest turn of its source', () => {
-		const source = saved('src', ['sys', 'u1', 'a1', 'u2', 'a2', 'u3']);
-		expect(findForkSource([source], incoming, 3, check)).toBeUndefined();
-	});
-
-	it('rejects a source with other messages, other tools, or another folder', () => {
-		expect(findForkSource([saved('x', ['sys', 'other'])], incoming, 3, check)).toBeUndefined();
-		expect(findForkSource([saved('x', ['sys', 'u1'], { toolsHash: 'y' })], incoming, 3, check)).toBeUndefined();
-		expect(findForkSource([saved('x', ['sys', 'u1'], { cwd: '/o' })], incoming, 3, check)).toBeUndefined();
-	});
-});
-
-describe('findCheckpoint', () => {
-	const checkpoint = (messages: number, id = `m${messages}`) => ({ messages, messageId: id, fingerprint: messageFingerprintOf(id), occurrence: 1 });
-	// The session ran u1 a1 u2 a2 u3, so it holds sys u1 a1 u2 a2 u3 and has a checkpoint after each reply.
-	const source = saved('src', ['sys', 'u1', 'a1', 'u2', 'a2', 'u3'], { checkpoints: [checkpoint(3), checkpoint(5), checkpoint(7)] });
-
-	it('picks the deepest checkpoint the request starts with', () => {
-		const incoming = hashAll(['sys', 'u1', 'a1', 'u2', 'a2', 'u3', 'a3', 'u4']);
-		expect(findCheckpoint([source], incoming, 7, check)?.checkpoint.messages).toBe(7);
-		expect(findCheckpoint([source], hashAll(['sys', 'u1', 'a1', 'u2', 'a2', 'u3x']), 5, check)?.checkpoint.messages).toBe(5);
-	});
-
-	it('leaves the newest user message for the prompt', () => {
-		const incoming = hashAll(['sys', 'u1', 'a1', 'u2', 'a2', 'u3']);
-		expect(findCheckpoint([source], incoming, 5, check)?.checkpoint.messages).toBe(5);
-		expect(findCheckpoint([source], hashAll(['sys']), 0, check)).toBeUndefined();
-	});
-
-	it('holds a checkpoint inside the history to the reply message as well', () => {
-		const edited = hashAll(['sys', 'u1', 'a1-other', 'u2x']);
-		expect(findCheckpoint([source], edited, 3, check)).toBeUndefined();
-		expect(findCheckpoint([source], hashAll(['sys', 'u1', 'a1', 'u2x']), 3, check)?.checkpoint.messages).toBe(3);
-	});
-
-	it('finds nothing for an edit above the first checkpoint, another folder, or a session without checkpoints', () => {
-		expect(findCheckpoint([source], hashAll(['sys', 'u1x', 'a1', 'u2']), 3, check)).toBeUndefined();
-		expect(findCheckpoint([{ ...source, cwd: '/other' }], hashAll(['sys', 'u1', 'a1', 'u2']), 3, check)).toBeUndefined();
-		expect(findCheckpoint([saved('old', ['sys', 'u1'])], hashAll(['sys', 'u1', 'a1', 'u2']), 3, check)).toBeUndefined();
-	});
-
-	it('ignores other tools and guidance, which a fork opens with anew', () => {
-		const other = { ...source, toolsHash: 'other', guidanceHash: 'other' };
-		expect(findCheckpoint([other], hashAll(['sys', 'u1', 'a1', 'u2']), 3, check)?.checkpoint.messages).toBe(3);
+	it('ignores other tools and guidance, which a fork opens with anew, but not another folder', () => {
+		expect(find(storeOf({ ...source, toolsHash: 'other', guidanceHash: 'other' }), 'copy', [sys, u('u1'), a('a1'), u('u2')])?.checkpoint?.anchors).toBe(1);
+		expect(find(storeOf({ ...source, cwd: '/other' }), 'copy', [sys, u('u1'), a('a1'), u('u2')])).toBeUndefined();
 	});
 
 	it('prefers the more recent session when two reach the same depth', () => {
-		const older = { ...source, sessionId: 'older', savedAt: 1 };
-		const newer = { ...source, sessionId: 'newer', savedAt: 2 };
-		expect(findCheckpoint([older, newer], hashAll(['sys', 'u1', 'a1', 'u2']), 3, check)?.saved.sessionId).toBe('newer');
+		const older = { ...source, sessionId: 'older', savedAt: Date.now() - 1000 };
+		const newer = { ...source, key: 'src2', sessionId: 'newer' };
+		expect(find(storeOf(older, newer), 'copy', [sys, u('u1'), a('a1'), u('u2')])?.saved.sessionId).toBe('newer');
+	});
+
+	it('prefers the deeper checkpoint across two sessions whose replies say the same', () => {
+		const deep = heldBy('deep', [sys, u('u1'), a('Done.'), u('u2'), a('Done.'), u('u3')], { checkpoints: [checkpointAt(1), checkpointAt(2)] });
+		const shallow = heldBy('shallow', [sys, u('u1'), a('Done.'), u('u2')], { checkpoints: [checkpointAt(1)] });
+		const reuse = find(storeOf(shallow, deep), 'copy', [sys, u('u1'), a('Done.'), u('u2'), a('Done.'), u('u3, edited')]);
+		expect(reuse?.saved.sessionId).toBe('s-deep');
+		expect(reuse?.checkpoint?.anchors).toBe(2);
+	});
+
+	it('forks a session saved without checkpoints only at its end, with its tools and folder', () => {
+		const plain = heldBy('plain', [sys, u('u1'), a('a1'), u('u2')]);
+		expect(find(storeOf(plain), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3')])?.saved.sessionId).toBe('s-plain');
+		expect(find(storeOf(heldBy('later', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3')])), 'copy', [sys, u('u1'), a('a1'), u('u2')])).toBeUndefined();
+		expect(find(storeOf({ ...plain, toolsHash: 'other' }), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3')])).toBeUndefined();
+	});
+
+	it('resumes the chat\'s own session when every reply and what followed are in place', () => {
+		const own = heldBy('k', [sys, u('u1'), a('a1'), u('u2'), a('a2')]);
+		expect(find(storeOf(own), 'k', [sys, u('u1, rewrapped'), a('a1'), u('u2'), a('a2'), u('u3')])?.kind).toBe('resume');
+	});
+
+	it('resumes a version 2 entry whose replies are all in place, read as version 3', () => {
+		const own = v2Of('k', [sys, u('u1'), a('a1'), u('u2')]);
+		const reuse = find(storeOf(own), 'k', [sys, u('u1, rewrapped'), a('a1'), u('u2'), a('a2'), u('u3')]);
+		expect(reuse?.kind).toBe('resume');
+		expect(reuse?.saved.version).toBe(3);
+		expect(reuse?.anchors).toHaveLength(2);
+	});
+
+	it('forks a version 2 entry at the deepest checkpoint before the first changed reply', () => {
+		const own = v2Of('k', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3')]);
+		const reuse = find(storeOf(own), 'k', [sys, u('u1'), a('a1'), u('u2, edited')]);
+		expect(reuse?.kind).toBe('fork');
+		expect(reuse?.checkpoint).toMatchObject({ messages: 3, anchors: 1 });
+	});
+
+	it('finds a version 2 checkpoint for a copied chat', () => {
+		const other = v2Of('src', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3')]);
+		expect(find(storeOf(other), 'copy', [sys, u('u1'), a('a1'), u('u2'), a('a2'), u('u3, in the copy')])?.checkpoint).toMatchObject({ messages: 5, anchors: 2 });
+	});
+
+	it('starts fresh for a version 2 entry whose reply held a tag the old fingerprint cut out', () => {
+		const tagged = [sys, u('u1'), a('see <instructions>x</instructions> here'), u('u2')];
+		const own = v2Of('k', tagged, { history: tagged.map(message => message.role === 'assistant' ? shortHash('2:see  here::') : v2Hash(message)), checkpoints: [] });
+		expect(find(storeOf(own), 'k', [...tagged, a('a2'), u('u3')])).toBeUndefined();
 	});
 });
 
@@ -261,13 +302,13 @@ describe('resuming a session saved before prompt sections existed', () => {
 
 	it('resumes a session saved with guidanceLines only, sending the lines it never saw', () => {
 		const state = memento();
-		const old = saved('k', ['u1', 'a1'], { guidanceHash: 'before', guidanceLines: lineHashes('Rules\nUse tabs'), savedAt: Date.now() });
+		const old = heldBy('k', [u('u1'), a('a1')], { guidanceHash: 'before', guidanceLines: lineHashes('Rules\nUse tabs'), toolsHash: toolsHashOf(['view']) });
 		void state.update('test.savedSessions', [old]);
 		const store = new SavedSessionStore(state, 'test.savedSessions');
 		const prompt = [{ id: 'guidance', text: 'Rules\nUse spaces' }];
 		const context = { folders: undefined, cwd: '/work', prompt };
 
-		const reuse = findReusable(store, 'k', ['u1', 'a1', 'u2'], 2, tools, context, false, () => undefined);
+		const reuse = findReusable(store, 'k', [u('u1'), a('a1'), u('u2')], 0, 2, tools, context, false, () => undefined);
 
 		expect(reuse?.kind).toBe('resume');
 		expect(reuse?.guidanceChange?.added).toEqual(['Use spaces']);
@@ -277,13 +318,13 @@ describe('resuming a session saved before prompt sections existed', () => {
 
 	it('rebuilds an old direct session and resumes a session with the current catalog presentation', () => {
 		const state = memento();
-		const old = saved('k', ['u1', 'a1'], { savedAt: Date.now() });
+		const old = heldBy('k', [u('u1'), a('a1')], { toolsHash: toolsHashOf(['view']), guidanceHash: sectionsHashOf(undefined) });
 		void state.update('test.savedSessions', [old]);
 		const store = new SavedSessionStore(state, 'test.savedSessions');
 		const context = { folders: undefined, cwd: '/work', prompt: undefined };
-		const find = () => findReusable(store, 'k', ['u1', 'a1', 'u2'], 2, tools, context, true, () => undefined, 'catalog');
-		expect(find()).toBeUndefined();
+		const findIt = () => findReusable(store, 'k', [u('u1'), a('a1'), u('u2')], 0, 2, tools, context, true, () => undefined, 'catalog');
+		expect(findIt()).toBeUndefined();
 		store.save({ ...old, toolPresentation: 'catalog' });
-		expect(find()?.kind).toBe('resume');
+		expect(findIt()?.kind).toBe('resume');
 	});
 });

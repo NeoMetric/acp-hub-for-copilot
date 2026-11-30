@@ -47,6 +47,10 @@ export interface ChatRequest {
 	readonly effort?: string;
 	/** The system prompt the client sent, as labelled sections. */
 	readonly systemPrompt?: readonly PromptSection[];
+	/** The user's own instructions for the chat, which the session is sent once and again when they change. */
+	readonly instructions?: string;
+	/** How many messages at the end of the request the client will not send again; they are forwarded but not remembered. */
+	readonly transientTail?: number;
 }
 
 /** What running a tool produced. */
