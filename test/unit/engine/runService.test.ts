@@ -1,0 +1,258 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentAdapter } from '../../../src/core/adapter';
+import { permissionDetailOf, permissionKindOf } from '../../../src/engine/agentRuns/permissionKind';
+import { RunError, type RunService } from '../../../src/engine/agentRuns/RunService';
+import type { RunClientToolWire, RunContentBlockWire, RunEventWire, RunReplyWire, RunRequestWire } from '../../../src/hosts/http/wire';
+import { closeServers, mockAdapter, start, type RunningServer } from './serverHarness';
+
+afterEach(closeServers);
+
+const TOOL: RunClientToolWire = { name: 'do_a_thing', description: 'Does a thing', inputSchema: { type: 'object', properties: { answer: { type: 'number' } } }, category: 'other' };
+
+function text(value: string): RunContentBlockWire[] {
+	return [{ type: 'text', text: value }];
+}
+
+/** A turn of a run, as a client sees it: the events so far, and the promise of the turn's end. */
+interface Turn {
+	readonly events: RunEventWire[];
+	readonly done: Promise<void>;
+	readonly abort: AbortController;
+}
+
+function turnOf(runs: RunService, runId: string, prompt: string): Turn {
+	const events: RunEventWire[] = [];
+	const abort = new AbortController();
+	return { events, abort, done: runs.prompt(runId, { prompt: text(prompt) }, event => events.push(event), abort.signal) };
+}
+
+async function until<T>(read: () => T | undefined, what: string): Promise<T> {
+	const deadline = Date.now() + 10_000;
+	for (;;) {
+		const value = read();
+		if (value !== undefined) {
+			return value;
+		}
+		if (Date.now() > deadline) {
+			throw new Error(`Timed out waiting for ${what}.`);
+		}
+		await new Promise(resolve => setTimeout(resolve, 10));
+	}
+}
+
+function requestOf(turn: Turn, kind: RunRequestWire['kind']): Promise<RunRequestWire> {
+	return until(() => {
+		const event = turn.events.find(candidate => candidate.type === 'request' && candidate.request.kind === kind);
+		return event?.type === 'request' ? event.request : undefined;
+	}, `a ${kind} request`);
+}
+
+function messageOf(events: readonly RunEventWire[]): string {
+	return events.flatMap(event => {
+		const update = event.type === 'update' ? event.update as { sessionUpdate?: string; content?: { text?: string } } : undefined;
+		return update?.sessionUpdate === 'agent_message_chunk' && update.content?.text ? [update.content.text] : [];
+	}).join('');
+}
+
+async function open(adapter: AgentAdapter = mockAdapter(), preset = 'client-tools', clientTools: RunClientToolWire[] = []): Promise<{ server: RunningServer; runId: string }> {
+	const server = await start([{ adapter }]);
+	const created = await server.runs.create({ model: `${adapter.id}/mock-1`, cwd: server.root, preset, clientTools });
+	return { server, runId: created.runId };
+}
+
+describe('RunService', () => {
+	it('streams the agent\'s text and ends the turn', async () => {
+		const { server, runId } = await open();
+
+		const turn = turnOf(server.runs, runId, 'hello');
+		await turn.done;
+
+		expect(messageOf(turn.events)).toBe('hello');
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('refuses a preset the agent does not offer, and names the ones it does', async () => {
+		const server = await start([{ adapter: mockAdapter() }]);
+
+		const failure = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [] }).catch((error: unknown) => error);
+
+		expect(failure).toBeInstanceOf(RunError);
+		expect((failure as RunError).status).toBe(400);
+		expect((failure as RunError).message).toContain('client-tools');
+	});
+
+	it('refuses a model no agent has', async () => {
+		const server = await start([{ adapter: mockAdapter() }]);
+
+		const failure = await server.runs.create({ model: 'nobody/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] }).catch((error: unknown) => error);
+
+		expect((failure as RunError).status).toBe(404);
+	});
+
+	it('passes a tool call and its completion on in order', async () => {
+		const { server, runId } = await open();
+
+		const turn = turnOf(server.runs, runId, 'toolcard');
+		await turn.done;
+
+		const kinds = turn.events.flatMap(event => event.type === 'update' ? [String(event.update.sessionUpdate)] : []).filter(kind => kind.startsWith('tool_call'));
+		expect(kinds).toEqual(['tool_call', 'tool_call_update']);
+	});
+
+	it('asks the client for a permission and gives the agent the answer, once', async () => {
+		const { server, runId } = await open();
+
+		const turn = turnOf(server.runs, runId, 'permission');
+		const request = await requestOf(turn, 'permission');
+		if (request.kind !== 'permission') {
+			throw new Error('Expected a permission request.');
+		}
+		expect(request).toMatchObject({ title: 'Write a.txt', permissionKind: 'edit', toolCallId: 'call-1' });
+		expect(request.id.startsWith(`${runId}:`)).toBe(true);
+		const reply: RunReplyWire = { id: request.id, permission: { optionId: request.options[1].optionId } };
+
+		expect(server.runs.reply(runId, reply)).toBe(true);
+		await turn.done;
+
+		expect(messageOf(turn.events)).toContain('reject_once');
+		expect(server.runs.reply(runId, reply)).toBe(false);
+	});
+
+	it('runs a client tool through the client and gives the agent its result', async () => {
+		const { server, runId } = await open(mockAdapter(), 'client-tools', [TOOL]);
+
+		const turn = turnOf(server.runs, runId, 'tool');
+		const request = await requestOf(turn, 'client_tool_call');
+		expect(request).toMatchObject({ kind: 'client_tool_call', name: 'do_a_thing', input: { answer: 42 } });
+
+		expect(server.runs.reply(runId, { id: request.id, toolResult: { content: [{ type: 'text', text: 'X1' }] } })).toBe(true);
+		await turn.done;
+
+		expect(messageOf(turn.events)).toContain('X1');
+	});
+
+	it('does not take a permission answer for a tool request', async () => {
+		const { server, runId } = await open(mockAdapter(), 'client-tools', [TOOL]);
+		const turn = turnOf(server.runs, runId, 'tool');
+		const request = await requestOf(turn, 'client_tool_call');
+
+		expect(server.runs.reply(runId, { id: request.id, permission: { optionId: 'allow_once' } })).toBe(false);
+
+		server.runs.reply(runId, { id: request.id, toolResult: { content: [{ type: 'text', text: 'ok' }] } });
+		await turn.done;
+	});
+
+	it('cancels a running turn, which ends with a stop reason of cancelled', async () => {
+		const { server, runId } = await open(mockAdapter({ env: { MOCK_ACP_MODE: 'slow' } }));
+
+		const turn = turnOf(server.runs, runId, 'go');
+		await until(() => messageOf(turn.events) === 'working' ? true : undefined, 'the agent to start');
+
+		expect(server.runs.cancel(runId)).toBe(true);
+		await turn.done;
+
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
+		expect(server.runs.cancel('00000000-0000-4000-8000-000000000000')).toBe(false);
+	});
+
+	it('settles a pending permission when the client goes away, and takes the next prompt', async () => {
+		const { server, runId } = await open();
+
+		const turn = turnOf(server.runs, runId, 'permission');
+		await requestOf(turn, 'permission');
+		turn.abort.abort();
+		await turn.done;
+
+		const next = turnOf(server.runs, runId, 'hello');
+		await next.done;
+		expect(messageOf(next.events)).toBe('hello');
+	});
+
+	it('refuses a second prompt while a turn runs, and lets the first go on', async () => {
+		const { server, runId } = await open(mockAdapter({ env: { MOCK_ACP_MODE: 'slow' } }));
+		const first = turnOf(server.runs, runId, 'go');
+		await until(() => messageOf(first.events) === 'working' ? true : undefined, 'the agent to start');
+
+		expect(() => server.runs.prompt(runId, { prompt: text('again') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 409 }));
+		server.runs.cancel(runId);
+		await first.done;
+
+		expect(first.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
+	});
+
+	it('ends the stream with an error when the agent restarted between turns, and refuses later prompts', async () => {
+		const { server, runId } = await open();
+		await turnOf(server.runs, runId, 'hello').done;
+
+		await server.services.get('mock')!.restart();
+		const turn = turnOf(server.runs, runId, 'hello');
+		await turn.done;
+
+		expect(turn.events).toEqual([{ type: 'error', message: expect.stringContaining('restarted') }]);
+		expect(() => server.runs.prompt(runId, { prompt: text('hello') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 409 }));
+	});
+
+	it('refuses a prompt for a run it does not know', async () => {
+		const server = await start([{ adapter: mockAdapter() }]);
+
+		expect(() => server.runs.prompt('00000000-0000-4000-8000-000000000000', { prompt: text('hi') }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 404 }));
+	});
+
+	it('refuses to switch a run to another agent', async () => {
+		const server = await start([{ adapter: mockAdapter() }, { adapter: mockAdapter({ id: 'other' }) }]);
+		const { runId } = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] });
+
+		expect(() => server.runs.prompt(runId, { prompt: text('hi'), model: 'other/mock-1' }, () => undefined, new AbortController().signal)).toThrow(expect.objectContaining({ status: 400, message: expect.stringContaining('Switching agents') }));
+	});
+
+	it('stores the prompt and every event of each turn, numbered by turn', async () => {
+		const { server, runId } = await open();
+		await turnOf(server.runs, runId, 'hello').done;
+		await turnOf(server.runs, runId, 'hello').done;
+
+		const log = server.runs.read(runId)!;
+
+		expect(log).toMatchObject({ runId, agent: 'mock', model: 'mock/mock-1', preset: 'client-tools' });
+		const shape = log.entries.map(entry => `${entry.turn}:${entry.type}`);
+		expect(shape[0]).toBe('1:prompt');
+		expect(shape.at(-1)).toBe('2:end');
+		expect(shape).toContain('1:update');
+		expect(shape.indexOf('2:prompt')).toBeGreaterThan(shape.lastIndexOf('1:end'));
+	});
+
+	it('lists the presets, and the ones each agent offers', async () => {
+		const grouped: AgentAdapter = { ...mockAdapter({ id: 'grouped' }), toolGroups: [{ id: 'read', label: 'Read', category: 'read' }] };
+		const server = await start([{ adapter: mockAdapter() }, { adapter: grouped }]);
+
+		expect(server.runs.options()).toEqual({
+			presets: [{ id: 'agent-tools', name: 'Agent tools' }, { id: 'client-tools', name: 'Client tools' }],
+			agents: [
+				{ key: 'mock', displayName: 'mock', presets: ['client-tools'] },
+				{ key: 'grouped', displayName: 'grouped', presets: ['agent-tools', 'client-tools'] },
+			],
+		});
+	});
+});
+
+describe('permission requests', () => {
+	it('classify the tool call', () => {
+		expect(permissionKindOf({ kind: 'delete' })).toBe('edit');
+		expect(permissionKindOf({ kind: 'move' })).toBe('edit');
+		expect(permissionKindOf({ kind: 'execute' })).toBe('execute');
+		expect(permissionKindOf({ kind: 'fetch' })).toBe('fetch');
+		expect(permissionKindOf({ kind: 'think' })).toBe('other');
+		expect(permissionKindOf(undefined)).toBe('other');
+	});
+
+	it('name the files, or else the command', () => {
+		expect(permissionDetailOf({ locations: [{ path: 'a' }, { path: 'b' }] })).toBe('a, b');
+		expect(permissionDetailOf({ rawInput: { command: 'ls' } })).toBe('ls');
+		expect(permissionDetailOf({ locations: [], rawInput: { command: 7 } })).toBeUndefined();
+		expect(permissionDetailOf(undefined)).toBeUndefined();
+	});
+});

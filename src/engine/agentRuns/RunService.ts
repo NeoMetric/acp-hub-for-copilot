@@ -1,0 +1,438 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { randomUUID } from 'node:crypto';
+import type { AgentAdapter } from '../../core/adapter';
+import { BUILT_IN_PRESETS, clientToolsFor, enabledGroupsOf, presetsOf } from '../../core/presets';
+import type { RunClientToolWire, RunContentBlockWire, RunCreatedWire, RunCreateWire, RunEventWire, RunLogWire, RunOptionsWire, RunPermissionOptionWire, RunPromptWire, RunReplyWire } from '../../hosts/http/wire';
+import { AdapterNotInstalledError, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
+import type { CancellationToken } from '../acp/emitter';
+import type { AcpContentBlock, AgentSession } from '../acp/protocol';
+import type { ChatService } from '../chat/ChatService';
+import { findModelOption } from '../chat/modelOptions';
+import { openingPromptOf } from '../chat/promptSections';
+import { bridgeServer } from '../chat/warmSession';
+import type { AgentApi, BridgeEndpoint, ToolBridge } from '../chat/types';
+import type { Part, ToolDef, ToolResult } from '../model/chat';
+import type { Log } from '../ports/host';
+import { permissionDetailOf, permissionKindOf } from './permissionKind';
+import type { RunLogStore } from './runLog';
+
+/** The agent a run is for, as the model id and account name it. */
+export interface RunTarget {
+	readonly service: ChatService;
+	/** The model value the agent itself knows. */
+	readonly agentModel: string;
+	/** The key of the account the model belongs to. */
+	readonly key: string;
+}
+
+export interface RunServiceDeps {
+	resolve(model: string, account?: string): RunTarget | { readonly error: string };
+	readonly bridge: ToolBridge;
+	readonly store: RunLogStore;
+	readonly log: Log;
+	allTargets(): ReadonlyArray<{ readonly key: string; readonly displayName: string; readonly adapter: AgentAdapter }>;
+}
+
+/** A request the client can fix by changing it (400), name something that is not there (404), or retry later (409). */
+export class RunError extends Error {
+
+	constructor(message: string, readonly status: 400 | 404 | 409) {
+		super(message);
+		this.name = 'RunError';
+	}
+}
+
+const CLIENT_WENT_AWAY = 'The client went away.';
+const RUN_LOST = 'The agent restarted, so this run\'s session is gone. Start a new run.';
+
+/** What a request that waits on the client is settled with when no answer will come. */
+interface Abandoned {
+	readonly abandoned: string;
+}
+
+interface PendingRequest {
+	readonly kind: 'permission' | 'client_tool_call';
+	settle(answer: RunReplyWire | Abandoned): void;
+}
+
+/** The token a turn is cancelled through. */
+class TurnCancellation implements CancellationToken {
+
+	private readonly listeners = new Set<() => unknown>();
+	private requested = false;
+
+	get isCancellationRequested(): boolean {
+		return this.requested;
+	}
+
+	onCancellationRequested(listener: () => unknown): { dispose(): void } {
+		this.listeners.add(listener);
+		return { dispose: () => { this.listeners.delete(listener); } };
+	}
+
+	cancel(): void {
+		if (!this.requested) {
+			this.requested = true;
+			for (const listener of [...this.listeners]) {
+				listener();
+			}
+		}
+	}
+}
+
+interface Turn {
+	readonly number: number;
+	readonly emit: (event: RunEventWire) => void;
+	readonly pending: Map<string, PendingRequest>;
+	readonly cancellation: TurnCancellation;
+}
+
+interface Run {
+	readonly id: string;
+	readonly target: RunTarget;
+	readonly account: string | undefined;
+	readonly agent: AgentApi;
+	readonly session: AgentSession;
+	readonly endpoint: BridgeEndpoint;
+	readonly changes: { dispose(): void };
+	/** The model id the client named, which a later prompt may change. */
+	model: string;
+	agentModel: string;
+	turns: number;
+	requests: number;
+	turn: Turn | undefined;
+	/** Set when the agent process changed under the run, which ends its session. */
+	changed: boolean;
+	/** Set once the client was told, so every later prompt is refused. */
+	lost: boolean;
+}
+
+/**
+ * The agent runs use case: a session a client drives turn by turn. It forwards the session's
+ * updates, permission requests and tool calls as neutral events, asks the client for what the
+ * agent waits on, and stores what happened. It reads a client tool's category and nothing else
+ * about it.
+ */
+export class RunService {
+
+	private readonly runs = new Map<string, Run>();
+
+	constructor(private readonly deps: RunServiceDeps) { }
+
+	async create(input: RunCreateWire): Promise<RunCreatedWire> {
+		const target = this.deps.resolve(input.model, input.account);
+		if ('error' in target) {
+			throw new RunError(target.error, 404);
+		}
+		const { service } = target;
+		if (!service.enabled) {
+			throw new RunError(`The agent of model "${input.model}" is turned off or has no account; turn it on or add an account to use it.`, 404);
+		}
+		const adapter = service.adapter;
+		const enabled = enabledGroupsOf(input.preset, adapter);
+		if (!enabled) {
+			throw new RunError(`The agent does not offer the preset "${input.preset}"; it offers ${presetsOf(adapter).join(', ')}.`, 400);
+		}
+		const tools = clientToolsFor(enabled, input.clientTools).map(toolDefOf);
+
+		let agent: AgentApi;
+		try {
+			agent = await service.client();
+		} catch (error) {
+			throw error instanceof AdapterNotInstalledError ? new RunError(error.message, 404) : error;
+		}
+		const id = randomUUID();
+		let run: Run | undefined;
+		const endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => this.callClientTool(run, name, toolInput, signal), {
+			maxResultChars: adapter.maxToolResultChars,
+			toolPresentation: adapter.toolPresentation?.(service.adapterSettings ?? {}),
+		});
+		let changes: { dispose(): void } | undefined;
+		try {
+			const session = await agent.createSession({
+				cwd: input.cwd,
+				mcpServers: [bridgeServer(endpoint)],
+				model: target.agentModel,
+				builtInTools: enabled.map(group => group.id),
+				replaceSystemPrompt: false,
+				systemPromptAppend: openingPromptOf(input.instructions),
+			});
+			await this.applyModel(agent, session, target.agentModel);
+			const created: Run = {
+				id, target, account: input.account, agent, session, endpoint,
+				changes: { dispose: () => changes?.dispose() },
+				model: input.model, agentModel: target.agentModel,
+				turns: 0, requests: 0, turn: undefined, changed: false, lost: false,
+			};
+			changes = agent.onDidChange(() => { created.changed = true; });
+			run = created;
+			this.deps.store.start({ runId: id, agent: target.key, model: input.model, preset: input.preset });
+			this.runs.set(id, created);
+			this.deps.log(`Run ${id} opened on ${target.key}, preset ${input.preset}, ${tools.length} client tool(s).`);
+			return { runId: id, agent: target.key, model: input.model, preset: input.preset };
+		} catch (error) {
+			changes?.dispose();
+			this.deps.bridge.unregisterSession(endpoint.token);
+			throw error;
+		}
+	}
+
+	/** Starts one turn and streams its events to `emit`; settles when the turn has ended. */
+	prompt(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal): Promise<void> {
+		return this.begin(runId, input, emit, signal)();
+	}
+
+	/**
+	 * Reserves the run for a turn, which refuses a request that cannot run at once (an unknown run,
+	 * a turn already running, a run that is lost, a model of another agent) before anything is sent.
+	 * The returned function runs the turn; the caller must call it.
+	 */
+	begin(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal): () => Promise<void> {
+		const run = this.runs.get(runId);
+		if (!run) {
+			throw new RunError('Unknown run.', 404);
+		}
+		if (run.turn) {
+			throw new RunError('A turn is already running in this run.', 409);
+		}
+		if (run.lost) {
+			throw new RunError(RUN_LOST, 409);
+		}
+		if (input.model !== undefined && input.model !== run.model) {
+			const target = this.deps.resolve(input.model, run.account);
+			if ('error' in target) {
+				throw new RunError(target.error, 400);
+			}
+			if (target.key !== run.target.key) {
+				throw new RunError('Switching agents within a run comes later.', 400);
+			}
+		}
+		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation() };
+		run.turn = turn;
+		return () => this.runTurn(run, turn, input, signal);
+	}
+
+	/** Answers a request of the running turn; false when no such request is waiting. */
+	reply(runId: string, reply: RunReplyWire): boolean {
+		const pending = this.runs.get(runId)?.turn?.pending.get(reply.id);
+		if (!pending || pending.kind !== ('permission' in reply ? 'permission' : 'client_tool_call')) {
+			return false;
+		}
+		pending.settle(reply);
+		return true;
+	}
+
+	/** Stops the running turn, if there is one; false for an unknown run. */
+	cancel(runId: string): boolean {
+		const run = this.runs.get(runId);
+		if (!run) {
+			return false;
+		}
+		if (run.turn) {
+			this.stopTurn(run.turn, 'The turn was cancelled.');
+		}
+		return true;
+	}
+
+	read(runId: string): RunLogWire | undefined {
+		return this.deps.store.read(runId);
+	}
+
+	options(): RunOptionsWire {
+		return {
+			presets: BUILT_IN_PRESETS.map(preset => ({ id: preset.id, name: preset.name })),
+			agents: this.deps.allTargets().map(target => ({ key: target.key, displayName: target.displayName, presets: presetsOf(target.adapter) })),
+		};
+	}
+
+	dispose(): void {
+		for (const run of this.runs.values()) {
+			if (run.turn) {
+				this.stopTurn(run.turn, CLIENT_WENT_AWAY);
+			}
+			run.changes.dispose();
+			this.deps.bridge.unregisterSession(run.endpoint.token);
+		}
+		this.runs.clear();
+	}
+
+	private async runTurn(run: Run, turn: Turn, input: RunPromptWire, signal: AbortSignal): Promise<void> {
+		// The client leaving mid-turn ends the turn and answers what it left unanswered.
+		const onAbort = (): void => this.stopTurn(turn, CLIENT_WENT_AWAY);
+		signal.addEventListener('abort', onAbort, { once: true });
+		try {
+			this.record(run, turn, { type: 'prompt', prompt: input.prompt });
+			if (signal.aborted) {
+				return;
+			}
+			if (run.changed) {
+				run.lost = true;
+				this.push(run, turn, { type: 'error', message: RUN_LOST });
+				return;
+			}
+			run.target.service.touch();
+			if (input.model !== undefined && input.model !== run.model) {
+				await this.switchModel(run, input.model);
+			}
+			if (turn.cancellation.isCancellationRequested) {
+				this.push(run, turn, { type: 'end', stopReason: 'cancelled' });
+				return;
+			}
+			const result = await run.agent.prompt(run.session.sessionId, input.prompt.map(blockOf), {
+				onText: () => undefined,
+				onUpdate: update => this.push(run, turn, { type: 'update', update: update as unknown as Record<string, unknown> }),
+				onPermission: ask => this.askPermission(run, turn, ask),
+				token: turn.cancellation,
+			});
+			this.push(run, turn, { type: 'end', stopReason: result.stopReason });
+		} catch (error) {
+			this.push(run, turn, { type: 'error', message: error instanceof Error ? error.message : String(error) });
+		} finally {
+			signal.removeEventListener('abort', onAbort);
+			this.settleAll(turn, CLIENT_WENT_AWAY);
+			run.turn = undefined;
+		}
+	}
+
+	/** Cancels the agent's turn and answers every request it still waits on. */
+	private stopTurn(turn: Turn, reason: string): void {
+		turn.cancellation.cancel();
+		this.settleAll(turn, reason);
+	}
+
+	private settleAll(turn: Turn, reason: string): void {
+		for (const pending of [...turn.pending.values()]) {
+			pending.settle({ abandoned: reason });
+		}
+	}
+
+	/** Sends one event to the client and stores it. */
+	private push(run: Run, turn: Turn, event: RunEventWire): void {
+		this.record(run, turn, event);
+		try {
+			turn.emit(event);
+		} catch (error) {
+			this.deps.log(`Could not send an event of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
+		}
+	}
+
+	private record(run: Run, turn: Turn, entry: { type: 'prompt'; prompt: RunContentBlockWire[] } | RunEventWire): void {
+		try {
+			this.deps.store.append(run.id, { at: Date.now(), turn: turn.number, ...entry });
+		} catch (error) {
+			this.deps.log(`Could not store an event of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+		}
+	}
+
+	/** Waits for the client to answer a request the stream carries. */
+	private ask(run: Run, turn: Turn, kind: PendingRequest['kind'], request: (id: string) => RunEventWire & { type: 'request' }, signal?: AbortSignal): Promise<RunReplyWire | Abandoned> {
+		const id = `${run.id}:${++run.requests}`;
+		return new Promise(resolve => {
+			const abandon = (): void => turn.pending.get(id)?.settle({ abandoned: CLIENT_WENT_AWAY });
+			turn.pending.set(id, {
+				kind,
+				settle: answer => {
+					turn.pending.delete(id);
+					signal?.removeEventListener('abort', abandon);
+					resolve(answer);
+				},
+			});
+			signal?.addEventListener('abort', abandon, { once: true });
+			this.push(run, turn, request(id));
+		});
+	}
+
+	private async askPermission(run: Run, turn: Turn, ask: PermissionAsk): Promise<PermissionAnswer> {
+		const title = ask.toolCall?.title;
+		const toolCallId = ask.toolCall?.toolCallId;
+		const answer = await this.ask(run, turn, 'permission', id => ({
+			type: 'request',
+			request: {
+				kind: 'permission',
+				id,
+				title: typeof title === 'string' && title.length > 0 ? title : 'Permission',
+				permissionKind: permissionKindOf(ask.toolCall),
+				detail: permissionDetailOf(ask.toolCall),
+				toolCallId: typeof toolCallId === 'string' ? toolCallId : undefined,
+				options: ask.options.map(option => ({ optionId: option.optionId, name: option.name, kind: option.kind as RunPermissionOptionWire['kind'] })),
+			},
+		}));
+		return 'permission' in answer && 'optionId' in answer.permission ? { optionId: answer.permission.optionId } : { cancelled: true };
+	}
+
+	/** The executor of the run's client tools on the bridge: the call goes to the client, which runs it. */
+	private async callClientTool(run: Run | undefined, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
+		const turn = run?.turn;
+		if (!run || !turn) {
+			return errorResult('No turn is running.');
+		}
+		if (signal.aborted) {
+			return errorResult(CLIENT_WENT_AWAY);
+		}
+		const answer = await this.ask(run, turn, 'client_tool_call', id => ({ type: 'request', request: { kind: 'client_tool_call', id, name, input } }), signal);
+		if ('abandoned' in answer) {
+			return errorResult(answer.abandoned);
+		}
+		if (!('toolResult' in answer)) {
+			return errorResult('The client answered with something other than a tool result.');
+		}
+		return { content: answer.toolResult.content.map(partOf), isError: answer.toolResult.isError };
+	}
+
+	/** Puts the model the run's agent should run on its session, as a chat does; a refusal leaves the model in place. */
+	private async applyModel(agent: AgentApi, session: AgentSession, agentModel: string): Promise<void> {
+		const option = findModelOption(session.configOptions);
+		if (!option || String(option.currentValue) === agentModel) {
+			return;
+		}
+		try {
+			const configOptions = await agent.setConfigOption(session.sessionId, option.id, agentModel);
+			if (configOptions) {
+				session.configOptions = configOptions;
+			}
+		} catch (error) {
+			this.deps.log(`Could not set the model "${agentModel}" on a run (${error instanceof Error ? error.message : String(error)}); the session keeps its own.`, 'warn');
+		}
+	}
+
+	private async switchModel(run: Run, model: string): Promise<void> {
+		const target = this.deps.resolve(model, run.account);
+		if ('error' in target) {
+			throw new Error(target.error);
+		}
+		await this.applyModel(run.agent, run.session, target.agentModel);
+		run.model = model;
+		run.agentModel = target.agentModel;
+	}
+}
+
+function toolDefOf(tool: RunClientToolWire): ToolDef {
+	return { name: tool.name, description: tool.description, inputSchema: tool.inputSchema };
+}
+
+function errorResult(text: string): ToolResult {
+	return { content: [{ type: 'text', text }], isError: true };
+}
+
+function partOf(content: { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }): Part {
+	return content.type === 'text'
+		? { type: 'text', text: content.text }
+		: { type: 'image', data: Buffer.from(content.data, 'base64'), mimeType: content.mimeType };
+}
+
+/** A prompt block as ACP carries it; a link or a resource reaches the agent as text. */
+function blockOf(block: RunContentBlockWire): AcpContentBlock {
+	switch (block.type) {
+		case 'text':
+		case 'image':
+			return block;
+		case 'resource_link':
+			return { type: 'text', text: `${block.name}: ${block.uri}` };
+		case 'resource':
+			return { type: 'text', text: `${block.resource.uri}\n${block.resource.text}` };
+	}
+}

@@ -195,6 +195,11 @@ export class ChatService {
 		return this.launch?.settings;
 	}
 
+	/** The agent's settings as it was last launched, for a use case that opens sessions of its own. */
+	get adapterSettings(): AgentSettings | undefined {
+		return this.settings;
+	}
+
 	/**
 	 * How long a tool call of this agent may wait for the host's result, from the
 	 * adapter's policy; `Infinity` waits for as long as the agent does. A host that
