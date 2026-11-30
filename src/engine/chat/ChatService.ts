@@ -22,7 +22,7 @@ import { clearToolDeadline, disposeCancellations, failPendingToolCalls, handOver
 import { agentIdleMs, IDLE_SWEEP_MS, idleTimeoutMs, maxChatSessions, WARM_SESSION_IDLE_MS } from './idle';
 import { describeToolChange, toolChangeOf, toolsDiffer } from './keys';
 import { cutOf, recordTaken, takeContinuation } from './anchors';
-import { carriesToolResults, DEFAULT_TRANSCRIPT_OPTIONS, firstUserWordsIn, HUB_CALL_ID_PREFIX, lastUserMessageIndex, skillContextAfterReply, userWordsAfterReply, type TranscriptOptions } from './messages';
+import { carriesToolResults, DEFAULT_TRANSCRIPT_OPTIONS, firstMessageAfterReply, firstUserWordsIn, HUB_CALL_ID_PREFIX, lastUserMessageIndex, type TranscriptOptions } from './messages';
 import { acpModelValue, effortFor } from './modelOptions';
 import { PromptArchive } from './promptArchive';
 import { chatPartOf, mergePromptChange, openingPromptOf, promptChangeOf, promptsDiffer, savedSectionsOf, sectionsHashOf } from './promptSections';
@@ -353,17 +353,10 @@ export class ChatService {
 		// The host ran the tools of the pending turn: hand the results back to the
 		// agent and keep streaming the same turn into this response. The tools of the
 		// session stay as they are until the turn ends, so a result is never dropped.
-		// A message the user typed while the turn ran comes next to those results. As
-		// natively, it ends the turn and starts a new one, so it falls through below.
-		const userWords = session?.turn ? userWordsAfterReply(messages, this.deps.host.stripHostSections) : [];
-		const skillContext = session?.turn ? skillContextAfterReply(messages) : undefined;
-		if (skillContext && session?.turn && !session.turn.pending.has(skillContext.callId)) {
-			this.log(`Skill context could not be matched to a pending tool call for ${key}.`, 'error');
-			await this.turns.abort(session);
-			throw new ChatError('Skill context could not be matched to its tool call. Please retry your request.');
-		}
+		// Whatever arrived with the results, a message the user typed while the turn
+		// ran included, joins the turn next to them.
 		const resolved = session?.turn ? resolveToolResults(session.turn, messages, this.log) : false;
-		if (session && session.turn && userWords.length === 0 && resolved) {
+		if (session && session.turn && resolved) {
 			takeContinuation(session, messages, taken);
 			this.applyTools(session, tools);
 			await applyEffort(client, this.deps.adapter.modelPolicy, session, effort, this.log);
@@ -372,7 +365,9 @@ export class ChatService {
 		}
 		// The result of a call that already ended, such as one that timed out: the agent
 		// went on without it, so the running turn is still the one to answer this request.
-		if (session && session.turn && !session.turn.finished && userWords.length === 0 && carriesToolResults(messages)) {
+		// A message of the user's with it is a new request, which ends the turn below.
+		const userWords = firstUserWordsIn(messages, firstMessageAfterReply(messages), messages.length) >= 0;
+		if (session && session.turn && !session.turn.finished && !userWords && carriesToolResults(messages)) {
 			if (session.turn.pending.size > 0 && session.turn.held.length === 0) {
 				await this.turns.abort(session);
 				throw new ChatError("A tool result could not be matched to the pending call. Please retry your request.");
