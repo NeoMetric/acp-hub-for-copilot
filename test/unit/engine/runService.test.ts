@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentAdapter } from '../../../src/core/adapter';
 import { permissionDetailOf, permissionKindOf } from '../../../src/engine/agentRuns/permissionKind';
@@ -346,6 +348,25 @@ describe('RunService', () => {
 		const labelled = turn.events.flatMap(event => event.type === 'update' && typeof event.update.toolCallId === 'string' ? [[event.update.toolCallId, event.clientTool]] : []);
 		expect(labelled).toEqual([['t1', 'run_in_terminal'], ['t1', 'run_in_terminal'], ['t2', undefined]]);
 		expect(turn.events.filter(event => event.type === 'update' && 'clientTool' in event && event.update.toolCallId === 't2')).toEqual([]);
+	});
+
+	it('edit events precede the completing update and are stored', async () => {
+		const { server, runId } = await open();
+		const file = path.join(server.root, 'edited.txt');
+		fs.writeFileSync(file, 'a\nb\nc\n');
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: file, oldText: 'b', newText: 'B' }] },
+			{ write: { path: file, text: 'a\nB\nc\n' } },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		await turn.done;
+
+		const shape = turn.events.flatMap(event => event.type === 'edit' ? ['edit'] : event.type === 'update' && event.update.toolCallId === 'e1' ? [String(event.update.status ?? event.update.sessionUpdate)] : []);
+		expect(shape).toEqual(['pending', 'edit', 'completed']);
+		expect(turn.events.find(event => event.type === 'edit')).toEqual({ type: 'edit', edit: { toolCallId: 'e1', path: file, before: 'a\nb\nc\n', after: 'a\nB\nc\n' } });
+		expect(server.runs.read(runId)?.entries.map(entry => entry.type)).toContain('edit');
 	});
 
 	it('lists the presets, and the ones each agent offers', async () => {

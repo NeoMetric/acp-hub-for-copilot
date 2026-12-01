@@ -22,8 +22,8 @@ describe('the wire contract', () => {
 		expect(body.name).toBe(SERVER_NAME);
 		expect(body.name).toBe('acp-hub');
 		expect(body.apiVersion).toBe(API_VERSION);
-		// Version 6 added the Agent Runs API.
-		expect(API_VERSION).toBe(6);
+		// Version 6 added the Agent Runs API; version 7 added edit events and clientTool.
+		expect(API_VERSION).toBe(7);
 		expect(body.runs).toBe(true);
 		expect(typeof body.version).toBe('string');
 		expect(body.status).toBe('ok');

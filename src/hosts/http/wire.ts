@@ -16,7 +16,7 @@ export const SERVER_NAME = 'acp-hub';
  * The version of this contract. A server that does not name a version is older
  * than this one and cannot be talked to.
  */
-export const API_VERSION = 6;
+export const API_VERSION = 7;
 
 /** `POST /shutdown`: asks a server that was given a way to stop to close, agents and all. */
 export const SHUTDOWN_ROUTE = '/shutdown';
@@ -197,12 +197,25 @@ export type RunRequestWire =
 	| { kind: 'client_tool_call'; id: string; name: string; input: unknown };
 
 /**
+ * A file an agent's tool call changed, with what it held before and after. A text is the file's
+ * UTF-8 content, and `null` says the file does not exist.
+ */
+export interface RunEditWire {
+	toolCallId: string;
+	/** The file's absolute path. */
+	path: string;
+	before: string | null;
+	after: string | null;
+}
+
+/**
  * One event of a turn's stream. `update` carries an ACP session update as the agent sent it;
  * `clientTool` is set when the tool call is the agent calling one of the client's tools, by the
- * name the client listed it under.
+ * name the client listed it under. An `edit` precedes the update that completes its tool call.
  */
 export type RunEventWire =
 	| { type: 'update'; update: Record<string, unknown>; clientTool?: string }
+	| { type: 'edit'; edit: RunEditWire }
 	| { type: 'request'; request: RunRequestWire }
 	| { type: 'end'; stopReason: string }
 	| { type: 'error'; message: string };

@@ -20,6 +20,7 @@ import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
 import { agentToolNameOf, clientToolOf } from './clientToolCalls';
+import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
 
 /** The agent a run is for, as the model id and account name it. */
@@ -103,12 +104,14 @@ interface Turn {
 	readonly cancellation: TurnCancellation;
 	/** The client tool each tool call of the turn is for, by tool call id; `undefined` for the agent's own. */
 	readonly clientTools: Map<string, string | undefined>;
+	readonly edits: EditTracker;
 }
 
 interface Run {
 	readonly id: string;
 	readonly target: RunTarget;
 	readonly account: string | undefined;
+	readonly cwd: string;
 	readonly agent: AgentApi;
 	readonly session: AgentSession;
 	readonly endpoint: BridgeEndpoint;
@@ -187,7 +190,7 @@ export class RunService {
 			});
 			await this.applyModel(agent, session, target.agentModel);
 			const created: Run = {
-				id, target, account: input.account, agent, session, endpoint,
+				id, target, account: input.account, cwd: input.cwd, agent, session, endpoint,
 				changes: { dispose: () => changes?.dispose() },
 				clientToolNames: tools.map(tool => tool.name),
 				toolTemplate: registryAgentOf(target.key)?.mcpToolName,
@@ -240,7 +243,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map() };
+		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable) };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -374,9 +377,16 @@ export class RunService {
 		}
 	}
 
-	/** Sends a session update, labelled with the client tool its tool call is for. */
+	/** Sends a session update, labelled with the client tool its tool call is for, after the edits its completion reveals. */
 	private pushUpdate(run: Run, turn: Turn, update: Record<string, unknown>): void {
 		const clientTool = this.clientToolOfCall(run, turn, update);
+		try {
+			for (const edit of turn.edits.observe(update)) {
+				this.push(run, turn, { type: 'edit', edit });
+			}
+		} catch (error) {
+			this.deps.log(`Could not read the edits of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
+		}
 		this.push(run, turn, clientTool === undefined ? { type: 'update', update } : { type: 'update', update, clientTool });
 	}
 
