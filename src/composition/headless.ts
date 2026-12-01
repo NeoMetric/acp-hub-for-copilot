@@ -19,6 +19,7 @@ import { runMigrations, type Migration, type MigrationReport } from '../core/mig
 import { killStrayAgents } from '../core/processes';
 import { readAgentSettings } from '../core/settings';
 import { modelsStateKey, type ModelEntry } from '../core/modelInfo';
+import { ClientFolders } from '../core/clientFolders';
 import { RunService } from '../engine/agentRuns/RunService';
 import { RunLogStore } from '../engine/agentRuns/runLog';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
@@ -119,6 +120,8 @@ export interface HeadlessComposition {
 	readonly providers?: ProviderRuntime;
 	/** The agent runs use case; a composition without one serves no `/v1/runs` route. */
 	readonly runs?: RunService;
+	/** The folders the connected clients say they have open; a composition without it serves no `/v1/client/folders` route. */
+	readonly clientFolders?: ClientFolders;
 	/** Stops every agent and releases the sessions of every chat. */
 	close(): Promise<void>;
 }
@@ -497,6 +500,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		adapters,
 		providers,
 		runs,
+		clientFolders: new ClientFolders(),
 		serviceOf: agentId => services.get(agentId),
 		prefixOwners,
 		prefixOf: key => prefixOwners().find(owner => owner.key === key)?.prefix ?? key,

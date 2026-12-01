@@ -450,6 +450,12 @@ describe('RunService', () => {
 			],
 		});
 	});
+
+	it('lists the saved models', async () => {
+		const models = [{ id: 'mock/mock-1', agent: 'mock', name: 'Mock One' }];
+		expect((await start([{ adapter: mockAdapter() }], { models })).runs.models()).toEqual(models);
+		expect((await start()).runs.models()).toEqual([]);
+	});
 });
 
 describe('permission requests', () => {

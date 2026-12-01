@@ -373,6 +373,11 @@ export class RunService {
 		};
 	}
 
+	/** The saved models a run may use, by the id a run is created with. */
+	models(): ReadonlyArray<SubagentModel> {
+		return this.deps.models?.() ?? [];
+	}
+
 	dispose(): void {
 		clearInterval(this.sweeper);
 		for (const run of this.runs.values()) {

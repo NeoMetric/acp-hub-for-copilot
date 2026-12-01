@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as path from 'node:path';
 import { createHeadlessComposition, migrateServerFiles } from '../composition/headless';
 import type { CancellationToken } from '../engine/acp/emitter';
 import type { ToolBridge } from '../engine/chat/types';
@@ -111,7 +112,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env): Promise
 	});
 	let boundPort = port;
 	const surface = createServerSurface({ config, token, env, port: () => boundPort, stop: () => stop('SIGTERM') });
-	const server = createServer({ composition, token, page: { control: composition.control, server: surface, providers: composition.providerControl }, onShutdown: () => stop('SIGTERM') });
+	const server = createServer({ composition, token, page: { control: composition.control, server: surface, providers: composition.providerControl }, onShutdown: () => stop('SIGTERM'), ahpStore: path.join(root, 'ahp') });
 
 	server.listen(port, '127.0.0.1', () => {
 		const address = server.address();

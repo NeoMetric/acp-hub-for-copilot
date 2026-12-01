@@ -16,7 +16,7 @@ export const SERVER_NAME = 'acp-hub';
  * The version of this contract. A server that does not name a version is older
  * than this one and cannot be talked to.
  */
-export const API_VERSION = 7;
+export const API_VERSION = 8;
 
 /** `POST /shutdown`: asks a server that was given a way to stop to close, agents and all. */
 export const SHUTDOWN_ROUTE = '/shutdown';
@@ -254,6 +254,15 @@ export interface RunLogWire {
 	model: string;
 	preset: string;
 	entries: RunLogEntryWire[];
+}
+
+/** `PUT /v1/client/folders`: a client reports the folders it has open. */
+export const CLIENT_FOLDERS_ROUTE = '/v1/client/folders';
+
+/** The body of `PUT /v1/client/folders`; no folders makes the server forget the client. */
+export interface ClientFoldersWire {
+	clientId: string;
+	folders: string[];
 }
 
 /** The WebSocket path of the Agent Host Protocol endpoint. */

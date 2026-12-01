@@ -9,7 +9,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { HeadlessComposition } from '../../../src/composition/headless';
 import type { AgentAdapter, LaunchContext, ModelPolicy } from '../../../src/core/adapter';
+import { ClientFolders } from '../../../src/core/clientFolders';
 import type { CancellationToken } from '../../../src/engine/acp/emitter';
+import type { SubagentModel } from '../../../src/engine/agentRuns/subagentTools';
+import type { AhpHost } from '../../../src/hosts/ahp/host';
 import { RunService } from '../../../src/engine/agentRuns/RunService';
 import { RunLogStore } from '../../../src/engine/agentRuns/runLog';
 import { resolveRunTarget, runTargetsOf } from '../../../src/engine/agentRuns/targets';
@@ -140,6 +143,8 @@ export interface ServerOptions {
 	readonly providers?: HarnessProviders;
 	/** The clock and idle limit of the runs use case. */
 	readonly runClock?: { readonly now: () => number; readonly idleMs: number };
+	/** The saved models the runs use case lists. */
+	readonly models?: ReadonlyArray<SubagentModel>;
 }
 
 /** A server that is listening, with what the test needs to drive it. */
@@ -150,6 +155,12 @@ export interface RunningServer {
 	readonly root: string;
 	/** The runs use case over the same agents. */
 	readonly runs: RunService;
+	/** The folders clients reported over `PUT /v1/client/folders`. */
+	readonly clientFolders: ClientFolders;
+	/** The Agent Host Protocol host attached to the server. */
+	readonly ahp: AhpHost;
+	/** The WebSocket address of the Agent Host Protocol endpoint. */
+	readonly ahpUrl: string;
 	/** The chat service of each agent, by id. */
 	readonly services: ReadonlyMap<string, ChatService>;
 	/** Records a context window as the engine does when a turn reports one. */
@@ -208,21 +219,26 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		allTargets: () => runTargetsOf(composition),
 		now: options.runClock?.now,
 		idleMs: options.runClock?.idleMs,
+		models: options.models && (() => options.models ?? []),
 	});
+	const clientFolders = new ClientFolders();
+	let ahp: AhpHost | undefined;
 	const composition: HeadlessComposition = {
 		host,
 		adapters: agents.map(agent => agent.adapter),
 		...prefixesOf(agents.map(agent => agent.adapter), providers?.directory),
 		providers,
 		runs,
+		clientFolders,
 		serviceOf: id => services.get(id),
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => { await Promise.all([...services.values()].map(service => service.close())); },
 	};
-	const server = createServer({ composition, token: options.token, toolCallWaitMs: options.toolCallWaitMs });
+	const server = createServer({ composition, token: options.token, toolCallWaitMs: options.toolCallWaitMs, ahpStore: path.join(root, 'ahp'), onAhp: attached => { ahp = attached; } });
 	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
 	const address = server.address() as AddressInfo;
 	cleanups.push(async () => {
+		await ahp?.dispose();
 		const closed = new Promise<void>(resolve => server.close(() => resolve()));
 		server.closeAllConnections();
 		await closed;
@@ -240,6 +256,9 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		host,
 		root,
 		runs,
+		clientFolders,
+		ahp: ahp as AhpHost,
+		ahpUrl: `ws://127.0.0.1:${address.port}/ahp`,
 		services,
 		reportWindow: (agentId, model, size) => { windowsOf(agentId).set(model, size); },
 	};

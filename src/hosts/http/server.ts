@@ -11,6 +11,7 @@ import type { HeadlessComposition } from '../../composition/headless';
 import { resolveModel } from '../../core/accountNames';
 import type { AgentAdapter } from '../../core/adapter';
 import { modelInfosOf, modelsStateKey, type ModelEntry } from '../../core/modelInfo';
+import { ClientFolders } from '../../core/clientFolders';
 import { AdapterNotInstalledError } from '../../engine/acp/agentClient';
 import type { ChatService } from '../../engine/chat/ChatService';
 import { ChatError } from '../../engine/chat/ChatError';
@@ -24,9 +25,12 @@ import type { ProviderControl } from '../../engine/providers/control';
 import { ControlPage } from '../../ui/controlPage';
 import type { ControlAction, ControlState, ModelsSurface, ServerSurface, UsageHistorySurface } from '../../ui/messages';
 import { ACTION_ROUTE, EVENTS_ROUTE, STATE_ROUTE } from '../../ui/transport';
+import { attachAhp } from '../ahp/endpoint';
+import type { AhpHost } from '../ahp/host';
 import { rememberExtras, ToolCallParking, type RequestExtras } from './host';
 import { forwardProviderChat } from './providerRoute';
 import { createModelsSurface, type ModelsSurfaceDeps } from './modelsSurface';
+import { handleClientFolders } from './clientFoldersRoute';
 import { handleRuns } from './runsRoute';
 import { API_VERSION, SERVER_NAME, MODELS_REFRESH_ROUTE, SHUTDOWN_ROUTE, WARM_ROUTE, type AcpPromptSection, type AcpRequestExtras, type HealthWire, type ModelWire, type ModelsRefreshWire } from './wire';
 
@@ -111,6 +115,10 @@ export interface HttpServerOptions {
 	readonly page?: ControlPageOptions;
 	/** Stops the server when a client asks, over `POST /shutdown`; without it that route does not exist. */
 	readonly onShutdown?: () => void;
+	/** The folder the Agent Host Protocol endpoint keeps its files in; without it the server has no `/ahp` endpoint. */
+	readonly ahpStore?: string;
+	/** Called with the Agent Host Protocol host once it is attached. */
+	readonly onAhp?: (host: AhpHost) => void;
 }
 
 /** Where the page's files are, and what it may ask this host to do. */
@@ -218,6 +226,10 @@ export function createServer(options: HttpServerOptions): http.Server {
 	// A stopped server has no client left to answer a parked call, so its timers
 	// must not re-drive an agent on the way out.
 	server.on('close', () => parking.dispose());
+	if (composition.runs && options.ahpStore) {
+		const ahp = attachAhp(server, { runs: composition.runs, token, storeDir: options.ahpStore, clientFolders: composition.clientFolders ?? new ClientFolders(), log: composition.host.log });
+		options.onAhp?.(ahp);
+	}
 	return server;
 }
 
@@ -368,6 +380,9 @@ async function handle(context: ServerContext, request: http.IncomingMessage, res
 			return;
 		}
 		if (composition.runs && await handleRuns(composition.runs, route, method, request, response, context.keepAliveMs)) {
+			return;
+		}
+		if (composition.clientFolders && await handleClientFolders(composition.clientFolders, route, method, request, response)) {
 			return;
 		}
 		sendUnknownRoute(response, route, { page: page !== undefined, shutdown: onShutdown !== undefined }, `${method} ${pathname}`);
@@ -1629,7 +1644,7 @@ function headerOf(request: http.IncomingMessage, name: string): string | undefin
 }
 
 /** A request is let in by the bearer header, or by the cookie a browser got from `/?token=...`. */
-function carriesToken(request: http.IncomingMessage, token: string): boolean {
+export function carriesToken(request: http.IncomingMessage, token: string): boolean {
 	return carriesBearer(request, token) || (fromOwnPage(request) && sameToken(cookieToken(request), token));
 }
 
@@ -1657,7 +1672,7 @@ function cookieToken(request: http.IncomingMessage): string | undefined {
 	return undefined;
 }
 
-function sameToken(offered: string | undefined, token: string): boolean {
+export function sameToken(offered: string | undefined, token: string): boolean {
 	if (offered === undefined) {
 		return false;
 	}

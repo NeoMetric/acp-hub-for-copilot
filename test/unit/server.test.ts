@@ -462,7 +462,7 @@ describe('the HTTP server', () => {
 		const body = await response.json() as any;
 		expect(body.agents).toEqual([expect.objectContaining({ id: adapter.id, installed: true, openSessions: 0 })]);
 		expect(body.openSessions).toBe(0);
-		expect(body.apiVersion).toBe(7);
+		expect(body.apiVersion).toBe(8);
 		expect(body.runs).toBe(true);
 	});
 
