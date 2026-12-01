@@ -45,6 +45,21 @@ describe('historyOf', () => {
 		expect(turns[2].parts).toEqual([{ kind: 'markdown', text: 'sure' }]);
 	});
 
+	it('shows a log with an edit entry as it shows one without', () => {
+		const entries: RunLogEntryWire[] = [
+			prompt(1, 'edit it'),
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' } },
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'execute', status: 'pending' }, clientTool: 'run_in_terminal' },
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' } },
+		];
+		const edit: RunLogEntryWire = { at: 1, turn: 1, type: 'edit', edit: { toolCallId: 'e1', path: '/a', before: 'x', after: 'y' } };
+
+		const withEdit = historyOf([log('r1', [entries[0], entries[1], edit, ...entries.slice(2)])]);
+
+		expect(withEdit).toEqual(historyOf([log('r1', entries)]));
+		expect(withEdit.turns[0].parts.map(part => part.kind)).toEqual(['tool', 'tool']);
+	});
+
 	it('leaves thinking out', () => {
 		const { turns } = historyOf([log('r1', [prompt(1, 'q'), { at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hmm' } } }, text(1, 'a')])]);
 

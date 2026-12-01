@@ -70,7 +70,7 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 			const instructions: AcpPromptSection[] = section ? [section] : [];
 
 			const answerer = new RequestAnswerer(portsOf(request, token), () => policyOf(request), dropped);
-			const renderer = new RunRenderer(surfaceOf(stream));
+			const renderer = new RunRenderer(surfaceOf(stream), { live: true });
 			const clientTools = [...request.tools]
 				.filter(([, on]) => on)
 				.map(([tool]) => tool)

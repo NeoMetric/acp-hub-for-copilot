@@ -100,7 +100,10 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 	const onEvent = (event: RunEventWire): void => {
 		switch (event.type) {
 			case 'update':
-				ports.renderer.update(event.update);
+				ports.renderer.update(event.update, event.clientTool);
+				break;
+			case 'edit':
+				ports.renderer.edited(event.edit.toolCallId);
 				break;
 			case 'request': {
 				const { request } = event;

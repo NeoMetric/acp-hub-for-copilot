@@ -22,15 +22,29 @@ export interface RunSurface {
 
 const STATUSES: readonly ToolCard['status'][] = ['pending', 'in_progress', 'completed', 'failed'];
 
-/** Turns the ACP session updates of a run into calls on a surface. */
+/** The kinds of tool call whose card gives way to the editor's own entry when the call edited a file. */
+const EDIT_KINDS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
+
+/**
+ * Turns the ACP session updates of a run into calls on a surface. A live renderer draws a turn as
+ * it happens: the editor draws a client tool's call itself, and an edit's card is held back until
+ * the call ends, then dropped when the call edited a file. Any other renderer draws every card.
+ */
 export class RunRenderer {
 
 	private readonly cards = new Map<string, ToolCard>();
+	private readonly editedCalls = new Set<string>();
+	private readonly drawn = new Set<string>();
 
-	constructor(private readonly surface: RunSurface) { }
+	constructor(private readonly surface: RunSurface, private readonly options: { readonly live: boolean } = { live: false }) { }
 
-	/** Applies one `update` event; other event types are ignored here. */
-	update(update: Record<string, unknown>): void {
+	/** Notes that the tool call edited a file, so its card is not drawn. */
+	edited(toolCallId: string): void {
+		this.editedCalls.add(toolCallId);
+	}
+
+	/** Applies one `update` event; other event types are ignored here. `clientTool` is set when the call is for one of the client's tools. */
+	update(update: Record<string, unknown>, clientTool?: string): void {
 		switch (update.sessionUpdate) {
 			case 'agent_message_chunk': {
 				const text = textOf(update.content);
@@ -48,7 +62,9 @@ export class RunRenderer {
 			}
 			case 'tool_call':
 			case 'tool_call_update':
-				this.card(update);
+				if (!(this.options.live && clientTool !== undefined)) {
+					this.card(update);
+				}
 				return;
 			case 'plan':
 				if (Array.isArray(update.entries)) {
@@ -66,7 +82,7 @@ export class RunRenderer {
 			return;
 		}
 		let card = this.cards.get(id);
-		const first = card === undefined || update.sessionUpdate === 'tool_call';
+		let first = card === undefined || update.sessionUpdate === 'tool_call';
 		if (!card) {
 			card = { id, title: '', kind: 'other', status: 'pending' };
 			this.cards.set(id, card);
@@ -83,6 +99,13 @@ export class RunRenderer {
 		const output = outputOf(update.content);
 		if (output !== undefined) {
 			card.output = output;
+		}
+		if (this.options.live && EDIT_KINDS.has(card.kind)) {
+			if (this.editedCalls.has(id) || this.drawn.has(id) || (card.status !== 'completed' && card.status !== 'failed')) {
+				return;
+			}
+			this.drawn.add(id);
+			first = true;
 		}
 		this.surface.toolCard(card, first);
 	}

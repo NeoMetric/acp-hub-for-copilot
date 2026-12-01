@@ -59,7 +59,7 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>): { turns:
 			if (entry.type === 'prompt') {
 				prompt = promptTextOf(entry.prompt);
 			} else if (entry.type === 'update') {
-				renderer.update(entry.update);
+				renderer.update(entry.update, entry.clientTool);
 			}
 		}
 		finish();

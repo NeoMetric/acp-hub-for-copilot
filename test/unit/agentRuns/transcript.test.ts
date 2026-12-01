@@ -32,6 +32,13 @@ describe('transcriptOf', () => {
 		expect(text).toBe(`${HEADER}\n\nUser: one\nAgent: first\n\nUser: two\nAgent: second`);
 	});
 
+	it('adds nothing for an edit entry', () => {
+		const plain = log('r1', [['one', 'first']]);
+		const withEdit: RunLogWire = { ...plain, entries: [plain.entries[0], { at: 2, turn: 1, type: 'edit', edit: { toolCallId: 'e1', path: '/a', before: null, after: 'x' } }, ...plain.entries.slice(1)] };
+
+		expect(transcriptOf([withEdit])).toBe(transcriptOf([plain]));
+	});
+
 	it('caps at 40000 characters and drops the oldest turns first', () => {
 		const big = 'x'.repeat(15_000);
 		const text = transcriptOf([log('r1', [['oldest', big], ['middle', big], ['newest', big]])])!;

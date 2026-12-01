@@ -71,6 +71,58 @@ describe('RunRenderer', () => {
 		expect(calls).toEqual([['plan', [{ content: 'a', status: 'pending' }]]]);
 	});
 
+	it('live: a client tool call draws no card', () => {
+		const { calls, surface: s } = surface();
+		const renderer = new RunRenderer(s, { live: true });
+
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'execute', status: 'pending' }, 'run_in_terminal');
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' }, 'run_in_terminal');
+
+		expect(calls).toEqual([]);
+	});
+
+	it('live: an edit card waits and is dropped when the call edited', () => {
+		const { calls, surface: s } = surface();
+		const renderer = new RunRenderer(s, { live: true });
+
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' });
+		renderer.edited('e1');
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' });
+
+		expect(calls).toEqual([]);
+	});
+
+	it('live: an edit card with no edit is drawn once when it ends', () => {
+		const { calls, surface: s } = surface();
+		const renderer = new RunRenderer(s, { live: true });
+
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' });
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'in_progress' });
+		expect(calls).toEqual([]);
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'failed' });
+
+		expect(calls).toEqual([['toolCard', expect.objectContaining({ id: 'e1', title: 'Edit a', status: 'failed' }), true]]);
+	});
+
+	it('live: other cards are drawn as they come', () => {
+		const { calls, surface: s } = surface();
+
+		new RunRenderer(s, { live: true }).update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read a', kind: 'read', status: 'pending' });
+
+		expect(calls).toEqual([['toolCard', expect.objectContaining({ id: 't1' }), true]]);
+	});
+
+	it('history: client tool and edit cards are drawn as before', () => {
+		const { calls, surface: s } = surface();
+		const renderer = new RunRenderer(s);
+
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'execute', status: 'pending' }, 'run_in_terminal');
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' });
+		renderer.edited('e1');
+
+		expect(calls.map(call => [call[0], (call[1] as ToolCard).id, call[2]])).toEqual([['toolCard', 't1', true], ['toolCard', 'e1', true]]);
+	});
+
 	it('ignores usage and unknown updates', () => {
 		const { calls, surface: s } = surface();
 		const renderer = new RunRenderer(s);
