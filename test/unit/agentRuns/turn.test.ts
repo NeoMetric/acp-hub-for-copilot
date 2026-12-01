@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import { describe, expect, it } from 'vitest';
+import { EditApplier, type EditPorts } from '../../../src/hosts/vscode/agentRuns/edits';
 import { RunItemStore } from '../../../src/hosts/vscode/agentRuns/itemStore';
 import { RunRenderer } from '../../../src/hosts/vscode/agentRuns/render';
 import { RequestAnswerer, type RequestPorts } from '../../../src/hosts/vscode/agentRuns/requests';
@@ -46,8 +47,25 @@ class FakeClient implements RunsClient {
 	log(runId: string): Promise<RunLogWire | undefined> { return Promise.resolve(this.logs.get(runId)); }
 }
 
+/** What the edit ports do; a test sets `gate` to hold each edit until it is released. */
+function editPorts(): { applied: string[]; gate: { wait: Promise<void> }; ports: EditPorts } {
+	const applied: string[] = [];
+	const gate = { wait: Promise.resolve() };
+	return {
+		applied, gate,
+		ports: {
+			read: () => Promise.resolve(null),
+			write: () => Promise.resolve(),
+			externalEdit: async (path, change) => { await gate.wait; await change(); applied.push(path); },
+		},
+	};
+}
+
+const EDIT: RunEventWire = { type: 'edit', edit: { toolCallId: 'e1', path: '/w/a.txt', before: 'a', after: 'b' } };
+
 function setup(confirm: RequestPorts['confirm'] = () => Promise.resolve(true)) {
 	const client = new FakeClient();
+	const edited = editPorts();
 	const state = new Map<string, unknown>();
 	const items = new RunItemStore({
 		get: <T>(key: string, fallback: T): T => state.has(key) ? state.get(key) as T : fallback,
@@ -56,7 +74,7 @@ function setup(confirm: RequestPorts['confirm'] = () => Promise.resolve(true)) {
 	const shown: string[] = [];
 	const renderer = new RunRenderer({ markdown: text => shown.push(text), thinking: () => undefined, toolCard: () => undefined, plan: () => undefined });
 	const answerer = new RequestAnswerer({ confirm, invokeTool: () => Promise.resolve({ content: [] }) }, () => ({ approveAll: false, editRules: {} }), new Set());
-	return { client, items, shown, ports: { client, items, answerer, renderer } };
+	return { client, items, shown, edited, ports: { client, items, answerer, renderer, edits: new EditApplier(edited.ports, () => undefined) } };
 }
 
 function input(overrides: Partial<TurnInput> = {}): TurnInput {
@@ -166,6 +184,48 @@ describe('runTurn', () => {
 		await runTurn(ports, input(), NEVER);
 
 		expect(client.replies).toEqual([{ id: 'q1', permission: { optionId: 'yes' } }]);
+	});
+
+	it('a permission reply waits for edits queued before it', async () => {
+		const { client, items, ports, edited } = setup();
+		await openChat(items);
+		let release: () => void = () => undefined;
+		edited.gate.wait = new Promise<void>(resolve => { release = resolve; });
+		const repliesWhileHeld: number[] = [];
+		client.scripts.push(async (_id, _input, emit) => {
+			emit(EDIT);
+			emit({ type: 'request', request: { kind: 'permission', id: 'q1', title: 'Fetch', permissionKind: 'fetch', options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }] } });
+			await new Promise(resolve => setTimeout(resolve, 30));
+			repliesWhileHeld.push(client.replies.length, edited.applied.length);
+			release();
+			await new Promise(resolve => setTimeout(resolve, 30));
+			emit(END);
+		});
+
+		await runTurn(ports, input(), NEVER);
+
+		expect(repliesWhileHeld).toEqual([0, 0]);
+		expect(edited.applied).toEqual(['/w/a.txt']);
+		expect(client.replies).toEqual([{ id: 'q1', permission: { optionId: 'yes' } }]);
+	});
+
+	it('a cancelled turn still finishes its queued edits', async () => {
+		const { client, items, ports, edited } = setup();
+		await openChat(items);
+		const abort = new AbortController();
+		let release: () => void = () => undefined;
+		edited.gate.wait = new Promise<void>(resolve => { release = resolve; });
+		client.scripts.push(async (_id, _input, emit) => {
+			emit(EDIT);
+			abort.abort();
+			emit({ type: 'end', stopReason: 'cancelled' });
+			setTimeout(release, 30);
+		});
+
+		const result = await runTurn(ports, input(), abort.signal);
+
+		expect(result).toEqual({ stopReason: 'cancelled' });
+		expect(edited.applied).toEqual(['/w/a.txt']);
 	});
 
 	it('cancels once, rejects the pending permission, and resolves when aborted while a card is open', async () => {

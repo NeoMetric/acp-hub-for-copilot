@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { AcpPromptSection, RunClientToolWire, RunContentBlockWire, RunEventWire, RunLogWire } from '../../http/wire';
+import type { EditApplier } from './edits';
 import type { RunItemStore } from './itemStore';
 import type { RunRenderer } from './render';
 import type { RequestAnswerer } from './requests';
@@ -16,6 +17,7 @@ export interface TurnPorts {
 	readonly items: RunItemStore;
 	readonly answerer: RequestAnswerer;
 	readonly renderer: RunRenderer;
+	readonly edits: EditApplier;
 }
 
 export interface TurnInput {
@@ -104,11 +106,17 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 				break;
 			case 'edit':
 				ports.renderer.edited(event.edit.toolCallId);
+				ports.edits.apply(event.edit);
 				break;
 			case 'request': {
 				const { request } = event;
+				// The agent reads the files its next step needs, so the edits before this request land first.
+				const applied = ports.edits.idle();
 				replies.push(ports.answerer.answer(request, () => signal.aborted)
-					.then(reply => ports.client.reply(runId, reply))
+					.then(async reply => {
+						await applied;
+						await ports.client.reply(runId, reply);
+					})
 					.catch(() => undefined));
 				break;
 			}
@@ -126,6 +134,8 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 	} finally {
 		signal.removeEventListener('abort', cancel);
 		reading.abort();
+		// Every file ends at the agent's version, even when the turn was stopped or failed.
+		await ports.edits.idle();
 	}
 	if (failure !== undefined) {
 		throw new Error(failure);

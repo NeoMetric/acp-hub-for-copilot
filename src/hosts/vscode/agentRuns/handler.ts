@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import type { Log } from '../../../core/logging';
 import type { AcpPromptSection, RunContentBlockWire } from '../../http/wire';
 import type { PromptFiles } from '../promptFiles';
+import { EditApplier, type EditPorts } from './edits';
 import { instructionFilesSection } from '../promptSections';
 import type { RunItemStore } from './itemStore';
 import { toolPartOf } from './parts';
@@ -77,7 +78,9 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 				.filter(tool => !dropped.has(tool.name))
 				.map(tool => ({ name: tool.name, description: tool.description, inputSchema: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>, ...categoryOf(tool) }));
 
-			await runTurn({ client: deps.client, items: deps.items, answerer, renderer }, {
+			const edits = new EditApplier(editPortsOf(stream), message => deps.log(message, 'warn'));
+
+			await runTurn({ client: deps.client, items: deps.items, answerer, renderer, edits }, {
 				resource,
 				model: request.model.id,
 				agentKey,
@@ -146,6 +149,42 @@ function portsOf(request: vscode.ChatRequest, token: vscode.CancellationToken): 
 				}
 			}
 			return { content };
+		},
+	};
+}
+
+function editPortsOf(stream: vscode.ChatResponseStream): EditPorts {
+	return {
+		read: async path => {
+			try {
+				return Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.file(path))).toString('utf8');
+			} catch (error) {
+				if ((error as { code?: unknown }).code === 'FileNotFound') {
+					return null;
+				}
+				throw error;
+			}
+		},
+		write: async (path, text) => {
+			const uri = vscode.Uri.file(path);
+			if (text === null) {
+				await vscode.workspace.fs.delete(uri, { useTrash: false });
+			} else {
+				await vscode.workspace.fs.writeFile(uri, Buffer.from(text, 'utf8'));
+			}
+		},
+		externalEdit: async (path, change) => {
+			let ran = false;
+			const tracked = (): Promise<void> => { ran = true; return change(); };
+			try {
+				await stream.externalEdit(vscode.Uri.file(path), tracked);
+			} catch (error) {
+				// Without the proposal the edit is still made, just not tracked for Keep and Undo.
+				if (ran) {
+					throw error;
+				}
+				await change();
+			}
 		},
 	};
 }
