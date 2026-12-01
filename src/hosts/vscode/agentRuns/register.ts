@@ -11,7 +11,7 @@ import { listModels } from '../serverClient';
 import type { ServerEndpoint } from '../serverLink';
 import { agentRunsHandler } from './handler';
 import { historyOf } from './history';
-import { RunItemStore } from './itemStore';
+import { RunItemStore, type RunItem } from './itemStore';
 import { runModelsOf } from './models';
 import { editPartsOf, toolPartOf } from './parts';
 import { PRESET_GROUP, presetGroupsOf, presetName } from './presetGroup';
@@ -97,13 +97,14 @@ function build(deps: AgentRunsDeps, disposables: vscode.Disposable[]): void {
 	disposables.push(participant);
 
 	const controller = vscode.chat.createChatSessionItemController(SESSION_TYPE, async () => {
-		controller.items.replace(store.list().map(item => itemOf(controller, item.resource, item.label)));
+		controller.items.replace(store.list().map(item => itemOf(controller, item)));
 	});
 	controller.newChatSessionItemHandler = async newItem => {
 		const resource = `${SESSION_TYPE}:/${crypto.randomUUID()}`;
 		const label = newItem.request.prompt.slice(0, 40) || 'New session';
-		await store.add({ resource, label, runs: [], created: Date.now() });
-		const item = itemOf(controller, resource, label);
+		const stored = { resource, label, runs: [], created: Date.now() };
+		await store.add(stored);
+		const item = itemOf(controller, stored);
 		controller.items.add(item);
 		return item;
 	};
@@ -141,9 +142,10 @@ function build(deps: AgentRunsDeps, disposables: vscode.Disposable[]): void {
 	}, participant));
 }
 
-function itemOf(controller: vscode.ChatSessionItemController, resource: string, label: string): vscode.ChatSessionItem {
-	const item = controller.createChatSessionItem(vscode.Uri.parse(resource), label);
+function itemOf(controller: vscode.ChatSessionItemController, stored: Pick<RunItem, 'resource' | 'label' | 'created'>): vscode.ChatSessionItem {
+	const item = controller.createChatSessionItem(vscode.Uri.parse(stored.resource), stored.label);
 	item.status = vscode.ChatSessionStatus.Completed;
+	item.timing = { created: stored.created };
 	return item;
 }
 
