@@ -21,12 +21,21 @@ export interface EditDiff {
  * diff the tool call reported and the file as it is now. `undefined` means it cannot be told.
  */
 export function beforeOf(snapshot: string | null | undefined, diff: EditDiff | undefined, after: string | null): string | null | undefined {
+	// An empty snapshot may have been read while the agent was still rewriting the file, so a diff that can say better wins.
+	if (snapshot === '' && after !== null && after !== '' && typeof diff?.oldText === 'string' && diff.oldText !== '') {
+		const rebuilt = rebuiltFrom(diff, after);
+		if (rebuilt !== undefined) {
+			return rebuilt;
+		}
+	}
 	if (snapshot !== undefined && snapshot !== after) {
 		return snapshot;
 	}
-	if (!diff) {
-		return undefined;
-	}
+	return diff ? rebuiltFrom(diff, after) : undefined;
+}
+
+/** What the file held before, from the diff and the file as it is now. */
+function rebuiltFrom(diff: EditDiff, after: string | null): string | null | undefined {
 	if (after === diff.newText) {
 		return typeof diff.oldText === 'string' ? diff.oldText : null;
 	}

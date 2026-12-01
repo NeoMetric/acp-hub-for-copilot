@@ -55,6 +55,11 @@ describe('beforeOf', () => {
 		expect(beforeOf(undefined, { oldText: 'b', newText: 'B' }, 'B B')).toBeUndefined();
 		expect(beforeOf(undefined, { oldText: 'b', newText: 'B' }, 'other')).toBeUndefined();
 		expect(beforeOf(undefined, { oldText: 'b', newText: 'B' }, null)).toBeUndefined();
+		// A snapshot taken while the agent was rewriting the file can be empty; the diff then tells more.
+		expect(beforeOf('', { oldText: 'b', newText: 'B' }, 'a\nB\nc\n')).toBe('a\nb\nc\n');
+		expect(beforeOf('', { oldText: 'b', newText: 'B' }, 'other')).toBe('');
+		expect(beforeOf('', { oldText: '', newText: 'B' }, 'B\nc')).toBe('');
+		expect(beforeOf('', undefined, 'B')).toBe('');
 	});
 });
 

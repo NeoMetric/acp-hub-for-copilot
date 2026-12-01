@@ -168,7 +168,21 @@ const configOptions = [
 async function runSteps(message, sessionId, steps) {
 	for (const step of steps) {
 		if (step.write) {
-			fs.writeFileSync(step.write.path, step.write.text);
+			// Written aside and renamed over the file, so a reader never sees it half written.
+			const aside = `${step.write.path}.mock-${process.pid}`;
+			fs.writeFileSync(aside, step.write.text);
+			// Windows refuses the rename while a reader has the file open; the reader lets go at once.
+			for (let attempt = 0; ; attempt++) {
+				try {
+					fs.renameSync(aside, step.write.path);
+					break;
+				} catch (error) {
+					if (attempt >= 50 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) {
+						throw error;
+					}
+					await new Promise(resolve => setTimeout(resolve, 10));
+				}
+			}
 		} else if (step.call) {
 			// The agent calls a hub tool: the tool call is shown first, then the MCP call is made, then it completes.
 			const toolCallId = `hub-${++hubCalls}`;
