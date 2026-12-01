@@ -194,7 +194,8 @@ export class RunService {
 			throw new RunError(`The agent of model "${input.model}" is turned off or has no account; turn it on or add an account to use it.`, 404);
 		}
 		const adapter = service.adapter;
-		const enabled = enabledGroupsOf(input.preset, adapter, input.clientTools);
+		// A child runs its parent's preset by name with its own agent's contents; an agent without that preset has none of its own tools to switch on.
+		const enabled = enabledGroupsOf(input.preset, adapter, input.clientTools) ?? (options.parentId === undefined ? undefined : []);
 		if (!enabled) {
 			throw new RunError(`The agent does not offer the preset "${input.preset}"; it offers ${presetsOf(adapter).join(', ')}.`, 400);
 		}
