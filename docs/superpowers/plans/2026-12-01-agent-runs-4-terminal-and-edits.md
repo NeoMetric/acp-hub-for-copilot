@@ -336,6 +336,108 @@ reuse it.
 - [ ] **Step 4: Run** both files, then the full gate. Expected: PASS.
 - [ ] **Step 5: Commit**: `feat(vscode): give agent edits in ACP Hub chats Keep and Undo`.
 
+### Task 7: Permission kind from the tool call seen earlier (found in the live check)
+
+**Problem:** Claude's `session/request_permission` sends a `toolCall` that carries `toolCallId` and
+`title`, but no `kind` and no `locations`. The run log for the edit of `notes.txt` shows
+`permissionKind: "other"`. As a result every edit shows a confirmation card instead of being
+allowed under VS Code's edit rules.
+
+**Files:**
+- Modify: `src/engine/agentRuns/RunService.ts`, `src/engine/agentRuns/permissionKind.ts`
+- Test: `test/unit/engine/runService.test.ts`, `test/unit/engine/permissionKind.test.ts` (create it if
+  it is missing)
+
+**Interfaces:**
+- `permissionDetailOf` also reads the `path` of each `content[]` item of `type: 'diff'` when there
+  are no `locations`.
+- `RunService` keeps, per turn, a merged view of each tool call. This is the latest non-empty
+  `kind`, `locations`, `rawInput` and `content` seen in its `tool_call`/`tool_call_update` events.
+  `askPermission` reads a field from that view only when `ask.toolCall` lacks it.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `runService.test.ts`: `a permission for a tool call seen as an edit is an edit permission`.
+    - The fake agent sends a `tool_call` `{ toolCallId: 'e1', kind: 'edit' }`.
+    - Then it sends a `tool_call_update` with a diff for `/w/notes.txt`.
+    - Then it sends a permission request whose `toolCall` is `{ toolCallId: 'e1', title: 'Edit notes.txt' }`.
+    - Expect `permissionKind: 'edit'` and `detail: '/w/notes.txt'`.
+  - `permissionKind.test.ts`: `permissionDetailOf` gives the diff path when no `locations` are given.
+- [ ] **Step 2: Run** both files. Expected: FAIL.
+- [ ] **Step 3: Implement**, then run both files. Expected: PASS.
+- [ ] **Step 4: Commit**: `fix(runs): read a permission's kind from the tool call it is for`.
+
+### Task 8: History and cards as Copilot draws them (found in the live check)
+
+**Problem:** After a reload, the history shows bare titles. `mcp__hub__run_in_terminal` appears with
+no command or output, and "Edit notes.txt" appears with no `+1 -1`. VS Code's Copilot CLI session
+(`C:\Users\cnmid\repos\vscode\extensions\copilot\src\extension\chatSessions`) draws them this way:
+- **Terminal:** `ChatToolInvocationPart.toolSpecificData = { commandLine: { original }, language, output: { text } }`.
+  See `copilotCLIToolInvocations.ts` `formatShellInvocationCompleted`. Its output uses `\r\n` line
+  ends.
+- **Edit:** it saves the string `stream.externalEdit(...)` resolves to (the edit id) per tool call.
+  In history it pushes the tool part with `presentation: 'hidden'`, then for each file:
+  - `ChatResponseMarkdownPart('\n````\n')`;
+  - `ChatResponseCodeblockUriPart(uri, true, editId)`;
+  - `ChatResponseTextEditPart(uri, [])`;
+  - `ChatResponseTextEditPart(uri, true)`;
+  - `ChatResponseMarkdownPart('\n````\n')`.
+
+  See `sessionEventRenderer.ts` lines 215–230.
+
+Everything here is client code under `src/hosts/vscode/agentRuns/`.
+
+**Files:**
+- Modify:
+  - `render.ts`: `ToolCard` gains `input?: Record<string, unknown>`, the latest `rawInput`, and
+    `clientTool?: string`.
+  - `edits.ts`: `EditPorts.externalEdit` resolves to the edit id, `string | undefined`.
+    `EditApplier` takes an `onApplied(toolCallId, path, editId)` callback.
+  - `itemStore.ts`: `RunItem.edits?: Record<string, Array<{ path: string; editId: string }>>`, keyed
+    by tool call id. Add `addEdit(resource, toolCallId, path, editId)`.
+  - `history.ts`: `historyOf(logs, edits?)`.
+  - `parts.ts`: terminal data.
+  - `register.ts`: the edit parts.
+  - `handler.ts`: store edit ids, and return the id from `externalEdit`.
+- Test:
+  - `test/unit/agentRuns/history.test.ts`, `edits.test.ts`, `itemStore.test.ts`, `render.test.ts`;
+  - `test/unit/agentRuns/parts.test.ts`, created with `test/unit/vscode-mock.ts`. Add any missing
+    constructors to the mock.
+
+**Interfaces:**
+- `terminalOf(card: ToolCard): { command: string; output?: string } | undefined`, in `parts.ts`.
+  - A card is a terminal when its `clientTool` is `run_in_terminal`, or when its `kind` is
+    `execute`. Its `input.command` must also be a non-empty string.
+  - `output` is the card's output with `\n` turned into `\r\n`.
+- `toolPartOf(card)` sets `toolSpecificData = { commandLine: { original: command }, language, output }`
+  when `terminalOf` gives one. `language` is `'powershell'` on Windows and `'bash'` elsewhere. This
+  applies live and in history; a live client terminal card stays hidden as before.
+- A history card with `clientTool` that is not a terminal gets the title ``Ran `<clientTool>` `` and
+  `toolSpecificData = { input: JSON.stringify(input, null, 2), output }`.
+- `HistoryTurn.parts` gains `{ kind: 'edit'; card: ToolCard; files: Array<{ path: string; editId?: string }> }`.
+  It is used for a tool call that has `edit` entries in the log. `editId` comes from
+  `RunItem.edits`.
+- `register.ts` draws an `edit` part as Copilot does (above) when every file has an `editId`.
+  Otherwise it shows the card with past tense `Edited <basename>, …`.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `history.test.ts`:
+    - `a client terminal call keeps its command and output`. Use a log shaped like the live one: a
+      `tool_call` with `clientTool: 'run_in_terminal'`, a `tool_call_update` with
+      `rawInput.command: 'ping -n 3 127.0.0.1'`, then a `completed` update whose content text holds
+      `Reply from`.
+    - `an edited call becomes an edit part with its edit ids`.
+    - `an edited call without a stored id keeps its files and no id`.
+  - `parts.test.ts`:
+    - terminal data for a `run_in_terminal` card, and for a `kind: 'execute'` card with
+      `input.command`;
+    - none for a `read` card.
+  - `edits.test.ts`: `onApplied` gets the id `externalEdit` resolved to, and is not called when it
+    resolved to `undefined`.
+  - `itemStore.test.ts`: `addEdit` appends under the tool call id.
+- [ ] **Step 2: Run** the files. Expected: FAIL.
+- [ ] **Step 3: Implement**, then run the files and the full gate. Expected: PASS.
+- [ ] **Step 4: Commit**: `feat(vscode): show terminal output and edit summaries in ACP Hub history`.
+
 ### Task 6: Live check and records
 
 **Files:**
