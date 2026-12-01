@@ -235,10 +235,27 @@ not the agent already wrote, and needs no agent cooperation.
   - Antigravity: only in `completed`, after the write.
 - The rule above (write `before`, then `after` inside the callback) needs no barrier, so late diffs
   work too.
-- Plan 4 must check whether `oldText` is the whole file or only the changed snippet. The fixture
-  was one line, so the checks couldn't tell. If it is a snippet, rebuild `before` by reversing the
-  replacement in the current file. If that doesn't match, snapshot the path when the tool call first
-  names it.
+- What `oldText` holds (settled in plan 4):
+
+  | Agent | `oldText` |
+  |---|---|
+  | Claude | The changed snippet. |
+  | Codex | The whole file. |
+  | Antigravity | The whole file, plus one extra trailing newline. |
+
+- **How it was built (plan 4):** the server reads the file when a tool call first names it, and again
+  when the call completes. It emits the `edit` event before the update that completes the call.
+  - `before` is that first snapshot.
+  - A diff is reversed only when the snapshot was taken after the write, which is Antigravity's case.
+- **The view applies an edit only after the agent's call has completed**, so it never writes a file
+  the agent is about to edit. Writing earlier would make the agent's own Edit fail.
+- **Edits run one at a time.** A client tool call or a permission answer waits for the edits queued
+  before it.
+- **History draws edits as Copilot's CLI session does:**
+  - The view keeps the id that `externalEdit` returns for each tool call. Each prompt carries VS
+    Code's request id, and the run log keeps it.
+  - On reopen, each turn is restored under its original request id. Each edit is then drawn as a
+    codeblock pill with that edit id, which finds VS Code's own checkpoint and its `+/-` counts.
 
 ### Subagents (hybrid)
 
@@ -333,7 +350,7 @@ The evidence is in the brainstorm record. The design above already reflects ever
 
 | Gate | Question | Result |
 |---|---|---|
-| G1 | A source of before and after content for each agent's edits. | **Diff blocks for all three.** No agent uses the client's file system. Antigravity's diff arrives only after the write, which the before-then-after rule handles. Whole file versus snippet is checked in plan 4. |
+| G1 | A source of before and after content for each agent's edits. | **Diff blocks for all three.** No agent uses the client's file system. Antigravity's diff arrives only after the write, which the before-then-after rule handles. Plan 4 found that Claude sends a snippet while Codex and Antigravity send the whole file. Edits were checked live with Keep/Undo and history on 2026-12-01. |
 | G2 | Native child cancellation and model selection (Claude, Codex). | **Claude passes.** Cancelling the parent or the child stops it, and it can reach haiku and opus. **Codex fails:** its child's command kept running after both cancels, so its native subagent tool is off and children use the hub tool. Codex could pick a child model (`gpt-6-luna`), but that no longer matters. |
 | G3 | Antigravity native child tracking and completion. | **Partial, so the fallback applies.** There is no completion signal, and the answer arrives only through a follow-up or `session/load`. Its native subagent tool is off and children use the hub tool. |
 | G4 | The Customizations panel's tool toggles reach `request.tools`. | **Fails, fallback applies.** The panel switches only whole groups, and switching "VS Code" off left the run's 25 tools on. The chat tool picker is the control. |

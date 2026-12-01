@@ -429,3 +429,44 @@ Native VSIX from `feat/agent-runs-view`, installed in an isolated VS Code 1.148.
     group that keeps only the previous choice.
 - **Test-setup mistake, not a product bug:** a hand-written `config.json` gave account records as
   objects instead of lists. A migration failed, and the test server listed no models.
+
+## Plan 4 end-to-end check (2026-12-01)
+
+The test used the same isolated setup as Plan 3, with the native VSIX from
+`feat/agent-runs-terminal-edits` and Claude (Haiku). The user drove the window.
+
+- **Passed:**
+  - `ping` in the terminal shows only VS Code's own live terminal card, with no second card for
+    the agent's call.
+  - An edit, a new file, and two edits in one request each give an "Edited" entry with Keep/Undo
+    and no extra card. Undo restores the file, and removes the new file.
+  - After a window reload, history shows:
+    - the terminal call with its command and output;
+    - each edit as a pill with its real `+/-` counts, which opens VS Code's diff.
+    In the logs, the run log's `requestId` matched the request id of VS Code's edit checkpoint.
+  - Edits no longer show a confirmation card.
+  - With no live client tool offered (`POST /v1/runs`, `clientTools: []`), Claude ran `echo hi`
+    with its own Bash (`kind: execute`).
+- **Found and fixed during the check:**
+  - `855f9a3`: Claude's `session/request_permission` tool call has no `kind` or `locations`. Every
+    edit was therefore a permission of kind `other` and showed a card. The server now reads those
+    fields from the same tool call's earlier events.
+  - `c8918e1`: history drew bare titles. Terminal calls now carry
+    `toolSpecificData = { commandLine, language, output }`. Edits are drawn as Copilot's CLI session
+    draws them (`sessionEventRenderer.ts`): a hidden tool part, then a fenced
+    `ChatResponseCodeblockUriPart(uri, true, editId)` and `ChatResponseTextEditPart`s.
+  - `58e85a2` and `9fdd583`: restored edits showed `+0 -0`. VS Code keys edit checkpoints by
+    (request id, undo stop id), and history turns had no id. Each prompt now carries VS Code's
+    `request.id`, the run log keeps it, and history passes it to `ChatRequestTurn2`. The route's body
+    parser had first dropped the field, which the route test now pins.
+  - `bfa9688`: a part with `enablePartialUpdate` takes the `externalToolInvocationUpdate` path in
+    `extHostTypeConverters.ts`, which drops `presentation`. History parts leave it unset, so
+    `presentation: 'hidden'` works.
+  - `c89779b`: session items had no `timing`, so the Sessions list said "57 yrs ago".
+  - `4305602`: Claude wraps its own Bash output in a markdown fence, which the terminal card now
+    strips.
+- **Not checkable in the UI:** the ACP Hub chat offers no per-chat tool picker, and the
+  Customizations panel's switches don't reach `request.tools` (G4). So a user can't drop
+  `run_in_terminal` there. The fallback was checked over HTTP instead (above).
+- **Chats from before the fix:** they have no stored request id or edit id, so their edits show as
+  "Edited <file>" or as `+0 -0`.
