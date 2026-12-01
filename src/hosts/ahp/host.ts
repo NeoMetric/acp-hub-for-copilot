@@ -15,6 +15,7 @@ import {
 } from './connection';
 import { loadReducers, negotiateVersion, ROOT, SUPPORTED_VERSIONS, type ActionEnvelope, type Reducers, type RootState } from './protocol';
 import { initialRootState, rootAgentsOf } from './rootState';
+import { Sessions } from './sessions';
 
 declare const __ACP_HUB_VERSION__: string | undefined;
 const VERSION = typeof __ACP_HUB_VERSION__ === 'undefined' ? 'dev' : __ACP_HUB_VERSION__;
@@ -37,6 +38,8 @@ export interface AhpHost {
 	readonly channels: ChannelStore;
 	/** Methods beyond the protocol's own handshake, by name; a request or a notification may reach one. */
 	readonly handlers: Map<string, AhpHandler>;
+	/** The sessions, with the hooks the turn logic sets. */
+	readonly sessions: Sessions;
 	/** Sends the envelope to every connection that follows its channel. */
 	broadcast(envelope: ActionEnvelope): void;
 	connections(): Iterable<AhpConnection>;
@@ -49,6 +52,7 @@ type Reduce = (state: never, action: never, log?: (message: string) => void) => 
 export class Host implements AhpHost {
 	readonly channels: ChannelStore;
 	readonly handlers = new Map<string, AhpHandler>();
+	readonly sessions: Sessions;
 	private readonly live = new Set<AhpConnection>();
 	private readonly ready: Promise<void>;
 	private readonly timer: NodeJS.Timeout;
@@ -70,7 +74,13 @@ export class Host implements AhpHost {
 		);
 		this.channels.create(ROOT, 'root', initialRootState(deps.runs));
 		this.channels.onEnvelope(envelope => this.broadcast(envelope));
-		this.ready = loadReducers().then(reducers => { this.loaded = reducers; });
+		this.sessions = new Sessions(this, deps);
+		this.sessions.register();
+		// Stored sessions come back as soon as the reducers are there, so no frame sees a half-restored host.
+		this.ready = loadReducers().then(reducers => {
+			this.loaded = reducers;
+			this.sessions.restore();
+		});
 		this.ready.catch(error => deps.log(`Could not load the protocol reducers: ${error instanceof Error ? error.message : String(error)}`, 'error'));
 		this.timer = setInterval(() => this.refreshRoot(), ROOT_REFRESH_MS);
 		this.timer.unref();

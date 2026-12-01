@@ -1,0 +1,206 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { attachAhp } from '../../../src/hosts/ahp/endpoint';
+import { ROOT, type ChatState, type SessionConfigSchema, type SessionState, type SessionSummary } from '../../../src/hosts/ahp/protocol';
+import { AhpSessionStore, type StoredSession } from '../../../src/hosts/ahp/sessionStore';
+import { closeServers, mockAdapter, start, type RunningServer } from '../engine/serverHarness';
+import { connect, type AhpClient } from './ahpClient';
+
+const clients: AhpClient[] = [];
+
+afterEach(async () => {
+	await Promise.all(clients.splice(0).map(client => client.close()));
+	await closeServers();
+});
+
+async function open(server: RunningServer): Promise<AhpClient> {
+	const client = await connect(server.ahpUrl, 't');
+	clients.push(client);
+	await client.call('initialize', { channel: ROOT, protocolVersions: ['1.1.0'], clientId: 'c1', initialSubscriptions: [] });
+	return client;
+}
+
+const started = (): Promise<RunningServer> => start([{ adapter: mockAdapter() }], { token: 't' });
+
+interface Config { schema: SessionConfigSchema; values: Record<string, unknown> }
+
+const resolve = (client: AhpClient, extra: object = {}): Promise<Config> =>
+	client.call<Config>('resolveSessionConfig', { channel: ROOT, provider: 'mock', ...extra });
+
+const create = (client: AhpClient, resource: string, extra: object = {}): Promise<unknown> =>
+	client.call('createSession', { channel: resource, provider: 'mock', ...extra });
+
+async function snapshotOf<T>(client: AhpClient, channel: string): Promise<T> {
+	return (await client.call<{ snapshot: { state: T } }>('subscribe', { channel })).snapshot.state;
+}
+
+const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20));
+
+async function restart(server: RunningServer, before?: (storeDir: string) => void): Promise<void> {
+	await server.ahp.dispose();
+	const storeDir = path.join(server.root, 'ahp');
+	before?.(storeDir);
+	(server as { ahp: unknown }).ahp = attachAhp(server.server, { runs: server.runs, token: 't', storeDir, clientFolders: server.clientFolders, log: () => undefined });
+}
+
+describe('AHP sessions', () => {
+	it('offers preset and folder chips with the focused folder first', async () => {
+		const server = await started();
+		server.clientFolders.report('1', ['C:/a'], 1);
+		server.clientFolders.report('2', ['C:/b'], 2);
+		const config = await resolve(await open(server));
+
+		expect(config.schema.required).toEqual([]);
+		expect(config.schema.properties.folder).toMatchObject({
+			enum: ['file:///C:/b', 'file:///C:/a'],
+			enumLabels: ['b', 'a'],
+			enumDescriptions: ['C:/b', 'C:/a'],
+		});
+		expect(config.schema.properties.folder.sessionMutable).toBeUndefined();
+		expect(config.values.folder).toBe('file:///C:/b');
+		const preset = config.schema.properties.preset;
+		expect(preset.enum).toContain(config.values.preset);
+		expect(preset.enumLabels).toHaveLength(preset.enum?.length ?? -1);
+		expect(preset.sessionMutable).toBeUndefined();
+	});
+
+	it('creates a session in the folder the client names', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/named'], activeClient: { clientId: 'c1', tools: [] } });
+
+		const session = await snapshotOf<SessionState>(client, 'ahp-session:/s1');
+		expect(session.workingDirectories).toEqual(['file:///C:/named']);
+		expect(session.provider).toBe('mock');
+		expect(session.activeClients).toEqual([{ clientId: 'c1', tools: [] }]);
+		expect(session.chats).toHaveLength(1);
+		expect(session.defaultChat).toBe(session.chats[0].resource);
+		const chat = await snapshotOf<ChatState>(client, session.chats[0].resource);
+		expect(chat.origin).toEqual({ kind: 'user' });
+		expect(chat.turns).toEqual([]);
+
+		await tick();
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.lifecycle).toBe('ready');
+		expect(client.notifications().map(notice => notice.method)).toContain('root/sessionAdded');
+	});
+
+	it('creates a session in the default folder when none is named', async () => {
+		const server = await started();
+		server.clientFolders.report('1', ['C:/a'], 1);
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1');
+		expect((await snapshotOf<SessionState>(client, 'ahp-session:/s1')).workingDirectories).toEqual(['file:///C:/a']);
+
+		await create(client, 'ahp-session:/s2', { config: { folder: 'file:///C:/chosen' } });
+		expect((await snapshotOf<SessionState>(client, 'ahp-session:/s2')).workingDirectories).toEqual(['file:///C:/chosen']);
+	});
+
+	it('refuses a session without any folder', async () => {
+		const server = await started();
+		const client = await open(server);
+		await expect(create(client, 'ahp-session:/s1')).rejects.toMatchObject({ code: -32602, message: 'Choose a folder for the session.' });
+	});
+
+	it('lists created sessions newest first', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/old', { workingDirectories: ['file:///C:/w'] });
+		await create(client, 'ahp-session:/new', { workingDirectories: ['file:///C:/w'] });
+
+		const { items } = await client.call<{ items: SessionSummary[] }>('listSessions', { channel: ROOT });
+		expect(items.map(item => item.resource)).toEqual(['ahp-session:/new', 'ahp-session:/old']);
+		expect(items[0]).toMatchObject({ provider: 'mock', workingDirectories: ['file:///C:/w'] });
+	});
+
+	it('restores sessions after a restart', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		await tick();
+		await restart(server);
+
+		const again = await open(server);
+		const { items } = await again.call<{ items: SessionSummary[] }>('listSessions', { channel: ROOT });
+		expect(items.map(item => item.resource)).toEqual(['ahp-session:/s1']);
+		const session = await snapshotOf<SessionState>(again, 'ahp-session:/s1');
+		expect(session.lifecycle).toBe('ready');
+		expect(session.activeClients).toEqual([]);
+		expect((await snapshotOf<ChatState>(again, chatUri)).resource).toBe(chatUri);
+		await expect(again.call('fetchTurns', { channel: chatUri })).resolves.toEqual({ turns: [] });
+	});
+
+	it('finishes an interrupted turn as an error on restart', async () => {
+		const server = await started();
+		await restart(server, storeDir => {
+			const record: StoredSession = {
+				resource: 'ahp-session:/cut',
+				createdAt: '2026-01-01T00:00:00.000Z',
+				session: { provider: 'mock', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
+				chats: [{
+					resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z', origin: { kind: 'user' }, turns: [],
+					activeTurn: { id: 'turn-1', startedAt: '2026-01-01T00:00:00.000Z', message: { text: 'hi' }, responseParts: [], usage: undefined },
+				} as unknown as ChatState],
+				terminals: {}, runs: { 'ahp-chat:/cut': { runId: 'run-1' } }, contents: {},
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+
+		const client = await open(server);
+		const chat = await snapshotOf<ChatState>(client, 'ahp-chat:/cut');
+		expect(chat.activeTurn).toBeUndefined();
+		expect(chat.turns).toHaveLength(1);
+		expect(chat.turns[0]).toMatchObject({ id: 'turn-1', state: 'error' });
+		expect(chat.turns[0].responseParts).toContainEqual(expect.objectContaining({ kind: 'error', error: expect.objectContaining({ errorType: 'host_restarted' }) }));
+		const saved = new AhpSessionStore(path.join(server.root, 'ahp')).all();
+		expect(saved[0].chats[0].activeTurn).toBeUndefined();
+	});
+
+	it('skips a corrupt stored session on restart', async () => {
+		const server = await started();
+		await restart(server, storeDir => {
+			fs.mkdirSync(path.join(storeDir, 'sessions'), { recursive: true });
+			fs.writeFileSync(path.join(storeDir, 'sessions', 'broken.json'), '{ not json');
+		});
+		const client = await open(server);
+		await expect(client.call('listSessions', { channel: ROOT })).resolves.toEqual({ items: [] });
+	});
+
+	it('removes a disposed session and its stored file', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		await tick();
+		await client.call('disposeSession', { channel: 'ahp-session:/s1' });
+
+		expect(server.ahp.channels.has('ahp-session:/s1')).toBe(false);
+		expect(server.ahp.channels.has(chatUri)).toBe(false);
+		expect(new AhpSessionStore(path.join(server.root, 'ahp')).all()).toEqual([]);
+		expect(client.notifications().map(notice => notice.method)).toContain('root/sessionRemoved');
+	});
+
+	it('echoes client actions and rejects host-only actions from a client', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		await snapshotOf<SessionState>(client, 'ahp-session:/s1');
+
+		client.dispatch('ahp-session:/s1', { type: 'session/titleChanged', title: 'Renamed' } as never, 7);
+		await client.waitFor(actions => actions.some(action => action.action.type === 'session/titleChanged'));
+		const echoed = client.actions().find(action => action.action.type === 'session/titleChanged');
+		expect(echoed?.origin).toEqual({ clientId: 'c1', clientSeq: 7 });
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('Renamed');
+
+		client.dispatch('ahp-session:/s1', { type: 'session/creationFailed', error: { errorType: 'x', message: 'x' } } as never, 8);
+		await client.waitFor(actions => actions.some(action => action.rejectionReason !== undefined));
+		expect(client.actions().find(action => action.rejectionReason)?.rejectionReason).toBe('Only the host sends this action.');
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.lifecycle).not.toBe('failed');
+	});
+});

@@ -54,6 +54,14 @@ export function negotiateVersion(offered: readonly string[]): string | undefined
 	return best?.version;
 }
 
+let dispatchable: Promise<(action: StateAction) => boolean> | undefined;
+
+/** Whether the protocol lets a client dispatch the action; the package is ESM-only, so it loads on demand. */
+export function loadClientDispatchable(): Promise<(action: StateAction) => boolean> {
+	dispatchable ??= import('@microsoft/agent-host-protocol').then(ahp => ahp.isClientDispatchable as unknown as (action: StateAction) => boolean);
+	return dispatchable;
+}
+
 let reducers: Promise<Reducers> | undefined;
 
 /** Loads the ESM-only package once; a dynamic import keeps it out of the CommonJS require path. */

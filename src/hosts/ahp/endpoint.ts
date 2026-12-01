@@ -53,6 +53,7 @@ export function attachAhp(server: http.Server, deps: AhpDeps): AhpHost {
 	return {
 		channels: host.channels,
 		handlers: host.handlers,
+		sessions: host.sessions,
 		broadcast: envelope => host.broadcast(envelope),
 		connections: () => host.connections(),
 		dispose,
