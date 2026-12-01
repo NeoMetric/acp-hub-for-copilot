@@ -10,7 +10,7 @@ import { TOOL_SERVER_NAME } from '../../core/toolServer';
 import { Emitter, type CancellationToken, type Disposable } from '../acp/emitter';
 import type { ToolDef } from '../model/chat';
 import type { Log } from '../ports/host';
-import { CATALOG_TOOLS, ToolCatalog, ToolCatalogError } from './toolCatalog';
+import { CATALOG_CALL_TOOL, CATALOG_QUERY_TOOL, CATALOG_TOOLS, ToolCatalog, ToolCatalogError } from './toolCatalog';
 
 /** Where an ACP session reaches its own tool set. */
 export interface McpServerEndpoint {
@@ -528,11 +528,11 @@ export class McpBridge implements Disposable {
 		this.log(`tools/call ${name} arguments: ${stringify(request.arguments ?? {})}`, 'debug');
 		let input: unknown = request.arguments === undefined ? {} : request.arguments;
 		if (session.catalog) {
-			if (name !== 'tool_catalog' && name !== 'call_tool') {
+			if (name !== CATALOG_QUERY_TOOL && name !== CATALOG_CALL_TOOL) {
 				throw new McpError('Use tool_catalog to read tool definitions and call_tool to execute them.', -32602);
 			}
 			try {
-				if (name === 'tool_catalog') {
+				if (name === CATALOG_QUERY_TOOL) {
 					return { content: [{ type: 'text', text: session.catalog.query(session.tools, input) }] };
 				}
 				const call = session.catalog.call(session.tools, input);

@@ -2,16 +2,21 @@ import type { ToolDef } from '../model/chat';
 import type { Log } from '../ports/host';
 import { ToolSchemas } from './toolSchemas';
 
+/** The names of the two tools the catalog offers, and the field of the call tool that names the tool to run. */
+export const CATALOG_QUERY_TOOL = 'tool_catalog';
+export const CATALOG_CALL_TOOL = 'call_tool';
+export const CATALOG_CALL_TARGET = 'name';
+
 export const CATALOG_TOOLS: readonly ToolDef[] = [
 	{
-		name: 'tool_catalog',
+		name: CATALOG_QUERY_TOOL,
 		description: 'Find available tools by name or purpose using query. Omit query to list all names. Pass an exact name to read its complete JSON definition. Follow nextCursor until absent; concatenate definition chunks before parsing. Use call_tool to execute the original tool.',
 		inputSchema: { type: 'object', properties: { query: { type: 'string' }, name: { type: 'string' }, cursor: { type: 'integer', minimum: 0 } } },
 	},
 	{
-		name: 'call_tool',
+		name: CATALOG_CALL_TOOL,
 		description: 'Execute an available tool by its original name. Read its full definition with tool_catalog first. argumentsJson is a JSON object string matching that definition, including all required arguments. Execution and approval remain with the client.',
-		inputSchema: { type: 'object', properties: { name: { type: 'string' }, argumentsJson: { type: 'string' } }, required: ['name', 'argumentsJson'] },
+		inputSchema: { type: 'object', properties: { [CATALOG_CALL_TARGET]: { type: 'string' }, argumentsJson: { type: 'string' } }, required: [CATALOG_CALL_TARGET, 'argumentsJson'] },
 	},
 ];
 
@@ -93,10 +98,10 @@ export class ToolCatalog {
 	}
 
 	call(tools: readonly ToolDef[], input: unknown): { name: string; input: Record<string, unknown> } {
-		if (!objectOf(input) || typeof input.name !== 'string' || typeof input.argumentsJson !== 'string') {
+		if (!objectOf(input) || typeof input[CATALOG_CALL_TARGET] !== 'string' || typeof input.argumentsJson !== 'string') {
 			throw new ToolCatalogError('call_tool requires name and argumentsJson strings.');
 		}
-		const tool = this.find(tools, input.name);
+		const tool = this.find(tools, input[CATALOG_CALL_TARGET]);
 		let args: unknown;
 		try {
 			args = JSON.parse(input.argumentsJson);

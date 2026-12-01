@@ -19,7 +19,7 @@ import type { AgentApi, BridgeEndpoint, ToolBridge } from '../chat/types';
 import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
-import { agentToolNameOf, clientToolOf } from './clientToolCalls';
+import { agentToolNameOf, clientToolOf, isCatalogCall } from './clientToolCalls';
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
 
@@ -397,7 +397,13 @@ export class RunService {
 			return undefined;
 		}
 		if (!turn.clientTools.has(id)) {
-			turn.clientTools.set(id, clientToolOf(agentToolNameOf(run.target.service.adapter, update), run.toolTemplate, run.clientToolNames));
+			const toolName = agentToolNameOf(run.target.service.adapter, update);
+			const clientTool = clientToolOf(toolName, run.toolTemplate, run.clientToolNames, update.rawInput);
+			// A catalog call names its tool in its input, which may arrive after the call: wait for it.
+			if (clientTool !== undefined || update.rawInput !== undefined || !isCatalogCall(toolName, run.toolTemplate)) {
+				turn.clientTools.set(id, clientTool);
+			}
+			return clientTool;
 		}
 		return turn.clientTools.get(id);
 	}

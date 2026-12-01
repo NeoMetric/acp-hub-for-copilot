@@ -17,6 +17,20 @@ describe('clientToolOf', () => {
 		expect(clientToolOf(undefined, 'mcp__{server}__{tool}', ['run_in_terminal'])).toBeUndefined();
 	});
 
+	it('finds the client tool a catalog call_tool call names in its input', () => {
+		const template = 'mcp_{server}_{tool}';
+
+		expect(clientToolOf('mcp_hub_call_tool', template, ['run_in_terminal'], { name: 'run_in_terminal', argumentsJson: '{}' })).toBe('run_in_terminal');
+	});
+
+	it('is undefined for a catalog call of a tool the run does not have, without a name, or to the lookup tool', () => {
+		const template = 'mcp_{server}_{tool}';
+
+		expect(clientToolOf('mcp_hub_call_tool', template, ['run_in_terminal'], { name: 'other', argumentsJson: '{}' })).toBeUndefined();
+		expect(clientToolOf('mcp_hub_call_tool', template, ['run_in_terminal'], undefined)).toBeUndefined();
+		expect(clientToolOf('mcp_hub_tool_catalog', template, ['run_in_terminal'], { name: 'run_in_terminal' })).toBeUndefined();
+	});
+
 	it('uses the plain name when the agent has no template', () => {
 		expect(clientToolOf('run_in_terminal', undefined, ['run_in_terminal'])).toBe('run_in_terminal');
 	});
