@@ -11,8 +11,8 @@ export interface EditPorts {
 	read(path: string): Promise<string | null>;
 	/** Writes the file, or deletes it when `text` is `null`. */
 	write(path: string, text: string | null): Promise<void>;
-	/** Runs `change` as an edit the editor tracks for Keep and Undo. */
-	externalEdit(path: string, change: () => Promise<void>): Promise<void>;
+	/** Runs `change` as an edit the editor tracks for Keep and Undo; resolves to the id the editor gave the edit, when it gave one. */
+	externalEdit(path: string, change: () => Promise<void>): Promise<string | undefined>;
 }
 
 /**
@@ -24,7 +24,12 @@ export class EditApplier {
 
 	private tail: Promise<void> = Promise.resolve();
 
-	constructor(private readonly ports: EditPorts, private readonly log: (message: string) => void) { }
+	/** `onApplied` is told the id of each edit the editor tracked. */
+	constructor(
+		private readonly ports: EditPorts,
+		private readonly log: (message: string) => void,
+		private readonly onApplied?: (toolCallId: string, path: string, editId: string) => void,
+	) { }
 
 	/** Queues an edit. */
 	apply(edit: RunEditWire): void {
@@ -47,7 +52,10 @@ export class EditApplier {
 			if (await this.ports.read(edit.path) !== edit.before) {
 				await this.ports.write(edit.path, edit.before);
 			}
-			await this.ports.externalEdit(edit.path, () => this.ports.write(edit.path, edit.after));
+			const editId = await this.ports.externalEdit(edit.path, () => this.ports.write(edit.path, edit.after));
+			if (editId !== undefined) {
+				this.onApplied?.(edit.toolCallId, edit.path, editId);
+			}
 		} catch (error) {
 			this.log(`Could not apply an edit of ${edit.path}: ${error instanceof Error ? error.message : String(error)}`);
 			try {

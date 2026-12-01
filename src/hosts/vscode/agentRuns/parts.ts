@@ -2,8 +2,23 @@
  *  Copyright (c) NeoMetric. All rights reserved.
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { ToolCard } from './render';
+
+const TERMINAL_TOOL = 'run_in_terminal';
+
+/** The command a card ran and what it printed, for a card that is a terminal call; otherwise undefined. The output is in terminal line ends. */
+export function terminalOf(card: ToolCard): { command: string; output?: string } | undefined {
+	if (card.clientTool !== TERMINAL_TOOL && card.kind !== 'execute') {
+		return undefined;
+	}
+	const command = card.input?.command;
+	if (typeof command !== 'string' || command.length === 0) {
+		return undefined;
+	}
+	return card.output === undefined ? { command } : { command, output: card.output.replace(/\r?\n/g, '\r\n') };
+}
 
 /** The tool card of a run's tool call, as the chat shows it; the same id updates the card in place. */
 export function toolPartOf(card: ToolCard): vscode.ChatToolInvocationPart {
@@ -14,5 +29,46 @@ export function toolPartOf(card: ToolCard): vscode.ChatToolInvocationPart {
 	part.isComplete = card.status === 'completed' || card.status === 'failed';
 	part.isError = card.status === 'failed';
 	part.enablePartialUpdate = true;
+	const terminal = terminalOf(card);
+	if (terminal) {
+		part.toolSpecificData = {
+			commandLine: { original: terminal.command },
+			language: process.platform === 'win32' ? 'powershell' : 'bash',
+			...(terminal.output === undefined ? {} : { output: { text: terminal.output } }),
+		};
+	} else if (card.clientTool !== undefined) {
+		part.invocationMessage = `Running \`${card.clientTool}\``;
+		part.pastTenseMessage = `Ran \`${card.clientTool}\``;
+		part.toolSpecificData = { input: JSON.stringify(card.input ?? {}, null, 2), output: card.output ?? '' };
+	}
 	return part;
+}
+
+type EditPart = vscode.ChatToolInvocationPart | vscode.ChatResponseMarkdownPart | vscode.ChatResponseCodeblockUriPart | vscode.ChatResponseTextEditPart;
+
+/**
+ * The parts that show a tool call that edited files. When every file has the id the editor gave its
+ * edit, they are drawn as the editor draws its own edits, so each one has Keep and Undo; otherwise
+ * the tool card says which files were edited.
+ */
+export function editPartsOf(card: ToolCard, files: ReadonlyArray<{ path: string; editId?: string }>): EditPart[] {
+	if (files.length === 0 || files.some(file => file.editId === undefined)) {
+		const part = toolPartOf(card);
+		part.pastTenseMessage = files.length > 0 ? `Edited ${files.map(file => path.basename(file.path)).join(', ')}` : card.title;
+		return [part];
+	}
+	const hidden = toolPartOf(card);
+	hidden.presentation = 'hidden';
+	const parts: EditPart[] = [hidden];
+	for (const file of files) {
+		const uri = vscode.Uri.file(file.path);
+		parts.push(
+			new vscode.ChatResponseMarkdownPart('\n````\n'),
+			new vscode.ChatResponseCodeblockUriPart(uri, true, file.editId),
+			new vscode.ChatResponseTextEditPart(uri, []),
+			new vscode.ChatResponseTextEditPart(uri, true),
+			new vscode.ChatResponseMarkdownPart('\n````\n'),
+		);
+	}
+	return parts;
 }

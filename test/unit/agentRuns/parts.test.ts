@@ -1,0 +1,73 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+import { describe, expect, it } from 'vitest';
+import type * as vscode from 'vscode';
+import { editPartsOf, terminalOf, toolPartOf } from '../../../src/hosts/vscode/agentRuns/parts';
+import type { ToolCard } from '../../../src/hosts/vscode/agentRuns/render';
+
+const LANGUAGE = process.platform === 'win32' ? 'powershell' : 'bash';
+
+function card(extra: Partial<ToolCard>): ToolCard {
+	return { id: 't1', title: 'Title', kind: 'other', status: 'completed', ...extra };
+}
+
+describe('terminalOf', () => {
+	it('is the command and output of a run_in_terminal card, with the output in terminal line ends', () => {
+		const terminal = terminalOf(card({ clientTool: 'run_in_terminal', input: { command: 'ping -n 3 127.0.0.1' }, output: '\nPinging\nReply from 127.0.0.1' }));
+
+		expect(terminal).toEqual({ command: 'ping -n 3 127.0.0.1', output: '\r\nPinging\r\nReply from 127.0.0.1' });
+	});
+
+	it('is also the command of an execute card, and has no output until there is some', () => {
+		expect(terminalOf(card({ kind: 'execute', input: { command: 'ls' } }))).toEqual({ command: 'ls' });
+	});
+
+	it('is undefined for another card, or a command that is not text', () => {
+		expect(terminalOf(card({ kind: 'read', input: { command: 'ls' } }))).toBeUndefined();
+		expect(terminalOf(card({ clientTool: 'run_in_terminal', input: { command: '' } }))).toBeUndefined();
+		expect(terminalOf(card({ clientTool: 'run_in_terminal' }))).toBeUndefined();
+	});
+});
+
+describe('toolPartOf', () => {
+	it('carries terminal data for a terminal card', () => {
+		const part = toolPartOf(card({ clientTool: 'run_in_terminal', input: { command: 'ls' }, output: 'a\nb' }));
+
+		expect(part.toolSpecificData).toEqual({ commandLine: { original: 'ls' }, language: LANGUAGE, output: { text: 'a\r\nb' } });
+	});
+
+	it('carries no terminal data for a read card', () => {
+		expect(toolPartOf(card({ kind: 'read' })).toolSpecificData).toBeUndefined();
+	});
+
+	it('shows a client tool that is not a terminal as a call with its input and output', () => {
+		const part = toolPartOf(card({ clientTool: 'read_file', input: { path: 'a' }, output: 'text' }));
+
+		expect(part.pastTenseMessage).toBe('Ran `read_file`');
+		expect(part.toolSpecificData).toEqual({ input: JSON.stringify({ path: 'a' }, null, 2), output: 'text' });
+	});
+});
+
+describe('editPartsOf', () => {
+	it('draws each file with its edit id as Copilot does, behind a hidden tool part', () => {
+		const parts = editPartsOf(card({ kind: 'edit' }), [{ path: '/w/a.txt', editId: 'id1' }]);
+
+		expect(parts).toHaveLength(6);
+		expect(parts[0]).toMatchObject({ toolCallId: 't1', presentation: 'hidden' });
+		expect(parts[1]).toMatchObject({ value: '\n````\n' });
+		expect(parts[2]).toMatchObject({ value: { fsPath: '/w/a.txt' }, isEdit: true, undoStopId: 'id1' });
+		expect(parts[3]).toMatchObject({ uri: { fsPath: '/w/a.txt' }, edits: [] });
+		expect(parts[4]).toMatchObject({ uri: { fsPath: '/w/a.txt' }, edits: true });
+		expect(parts[5]).toMatchObject({ value: '\n````\n' });
+	});
+
+	it('shows the card, with the files it edited, when a file has no edit id', () => {
+		const parts = editPartsOf(card({ kind: 'edit' }), [{ path: '/w/a.txt', editId: 'id1' }, { path: '/w/b.txt' }]);
+
+		expect(parts).toHaveLength(1);
+		expect(parts[0]).toMatchObject({ toolCallId: 't1', pastTenseMessage: 'Edited a.txt, b.txt' });
+		expect((parts[0] as vscode.ChatToolInvocationPart).presentation).toBeUndefined();
+	});
+});

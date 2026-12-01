@@ -13,7 +13,7 @@ import { agentRunsHandler } from './handler';
 import { historyOf } from './history';
 import { RunItemStore } from './itemStore';
 import { runModelsOf } from './models';
-import { toolPartOf } from './parts';
+import { editPartsOf, toolPartOf } from './parts';
 import { PRESET_GROUP, presetGroupsOf, presetName } from './presetGroup';
 import { runsClient } from './runsClient';
 
@@ -120,13 +120,13 @@ function build(deps: AgentRunsDeps, disposables: vscode.Disposable[]): void {
 		provideChatSessionContent: async resource => {
 			const item = store.get(resource.toString());
 			const logs = await Promise.all((item?.runs ?? []).map(runId => client.log(runId).catch(() => undefined)));
-			const { turns, missing } = historyOf(logs);
+			const { turns, missing } = historyOf(logs, item?.edits);
 			const history: Array<vscode.ChatRequestTurn2 | vscode.ChatResponseTurn2> = [];
 			turns.forEach((turn, index) => {
 				history.push(new vscode.ChatRequestTurn2(turn.prompt, undefined, [], PARTICIPANT, [], [], undefined, undefined, undefined));
-				const parts: Array<vscode.ChatResponseMarkdownPart | vscode.ChatToolInvocationPart> = turn.parts.map(part => part.kind === 'markdown'
-					? new vscode.ChatResponseMarkdownPart(new vscode.MarkdownString(part.text))
-					: toolPartOf(part.card));
+				const parts = turn.parts.flatMap(part => part.kind === 'markdown'
+					? [new vscode.ChatResponseMarkdownPart(new vscode.MarkdownString(part.text))]
+					: part.kind === 'edit' ? editPartsOf(part.card, part.files) : [toolPartOf(part.card)]);
 				if (missing && index === turns.length - 1) {
 					parts.push(new vscode.ChatResponseMarkdownPart(new vscode.MarkdownString(`\n\n${HISTORY_MISSING}`)));
 				}

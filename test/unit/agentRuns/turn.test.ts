@@ -56,7 +56,7 @@ function editPorts(): { applied: string[]; gate: { wait: Promise<void> }; ports:
 		ports: {
 			read: () => Promise.resolve(null),
 			write: () => Promise.resolve(),
-			externalEdit: async (path, change) => { await gate.wait; await change(); applied.push(path); },
+			externalEdit: async (path, change) => { await gate.wait; await change(); applied.push(path); return undefined; },
 		},
 	};
 }

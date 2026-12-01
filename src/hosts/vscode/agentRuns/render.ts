@@ -9,6 +9,10 @@ export interface ToolCard {
 	kind: string;
 	status: 'pending' | 'in_progress' | 'completed' | 'failed';
 	output?: string;
+	/** The latest raw input of the call. */
+	input?: Record<string, unknown>;
+	/** The client tool the call is for, when it is for one. */
+	clientTool?: string;
 }
 
 /** Where a run's events are drawn; the chat response stream binds to it. */
@@ -76,7 +80,7 @@ export class RunRenderer {
 			case 'tool_call':
 			case 'tool_call_update':
 				if (!(this.options.live && clientTool !== undefined)) {
-					this.card(update);
+					this.card(update, clientTool);
 				}
 				return;
 			case 'plan':
@@ -89,7 +93,7 @@ export class RunRenderer {
 		}
 	}
 
-	private card(update: Record<string, unknown>): void {
+	private card(update: Record<string, unknown>, clientTool: string | undefined): void {
 		const id = typeof update.toolCallId === 'string' ? update.toolCallId : undefined;
 		if (id === undefined) {
 			return;
@@ -108,6 +112,13 @@ export class RunRenderer {
 		}
 		if (STATUSES.includes(update.status as ToolCard['status'])) {
 			card.status = update.status as ToolCard['status'];
+		}
+		const input = update.rawInput;
+		if (input !== null && typeof input === 'object' && !Array.isArray(input)) {
+			card.input = input as Record<string, unknown>;
+		}
+		if (clientTool !== undefined) {
+			card.clientTool = clientTool;
 		}
 		const output = outputOf(update.content);
 		if (output !== undefined) {

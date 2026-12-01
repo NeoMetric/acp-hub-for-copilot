@@ -56,8 +56,46 @@ describe('historyOf', () => {
 
 		const withEdit = historyOf([log('r1', [entries[0], entries[1], edit, ...entries.slice(2)])]);
 
-		expect(withEdit).toEqual(historyOf([log('r1', entries)]));
-		expect(withEdit.turns[0].parts.map(part => part.kind)).toEqual(['tool', 'tool']);
+		const without = historyOf([log('r1', entries)]);
+
+		// The edit entry turns the edited call into an edit part; nothing else changes.
+		expect(without.turns[0].parts.map(part => part.kind)).toEqual(['tool', 'tool']);
+		expect(withEdit.turns[0].parts.map(part => part.kind)).toEqual(['edit', 'tool']);
+		expect(withEdit.turns[0].parts.map(part => 'card' in part ? part.card : undefined)).toEqual(without.turns[0].parts.map(part => 'card' in part ? part.card : undefined));
+	});
+
+	it('a client terminal call keeps its command and output', () => {
+		const labelled = (update: Record<string, unknown>): RunLogEntryWire => ({ at: 1, turn: 1, type: 'update', clientTool: 'run_in_terminal', update });
+		const { turns } = historyOf([log('r1', [
+			prompt(1, 'ping'),
+			labelled({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'mcp__hub__run_in_terminal', kind: 'other', status: 'pending', content: [] }),
+			labelled({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', rawInput: { command: 'ping -n 3 127.0.0.1', mode: 'sync' } }),
+			labelled({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '\nPinging 127.0.0.1\nReply from 127.0.0.1' } }] }),
+		])]);
+
+		expect(turns[0].parts).toEqual([{ kind: 'tool', card: expect.objectContaining({ id: 'c1', clientTool: 'run_in_terminal', status: 'completed', input: { command: 'ping -n 3 127.0.0.1', mode: 'sync' }, output: expect.stringContaining('Reply from') }) }]);
+	});
+
+	describe('an edited call', () => {
+		const entries: RunLogEntryWire[] = [
+			prompt(1, 'edit it'),
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit notes.txt', kind: 'edit', status: 'pending' } },
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', content: [{ type: 'diff', path: '/w/notes.txt', oldText: 'a', newText: 'b' }] } },
+			{ at: 1, turn: 1, type: 'edit', edit: { toolCallId: 'e1', path: '/w/notes.txt', before: 'a', after: 'b' } },
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed', rawOutput: 'ok' } },
+		];
+
+		it('becomes an edit part with its edit ids', () => {
+			const { turns } = historyOf([log('r1', entries)], { e1: [{ path: '/w/notes.txt', editId: 'id1' }] });
+
+			expect(turns[0].parts).toEqual([{ kind: 'edit', card: expect.objectContaining({ id: 'e1', status: 'completed' }), files: [{ path: '/w/notes.txt', editId: 'id1' }] }]);
+		});
+
+		it('without a stored id keeps its files and no id', () => {
+			const { turns } = historyOf([log('r1', entries)]);
+
+			expect(turns[0].parts).toEqual([{ kind: 'edit', card: expect.objectContaining({ id: 'e1' }), files: [{ path: '/w/notes.txt' }] }]);
+		});
 	});
 
 	it('leaves thinking out', () => {

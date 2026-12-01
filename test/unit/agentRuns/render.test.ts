@@ -46,6 +46,16 @@ describe('RunRenderer', () => {
 		expect(cards[0]).toMatchObject({ id: 't1', title: 'Read a.txt (done)', kind: 'read', status: 'completed', output: 'one\ntwo' });
 	});
 
+	it('keeps the latest raw input and the client tool of a card', () => {
+		const { calls, surface: s } = surface();
+		const renderer = new RunRenderer(s);
+
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'other' }, 'run_in_terminal');
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', rawInput: { command: 'ls' } }, 'run_in_terminal');
+
+		expect(calls[0][1]).toMatchObject({ clientTool: 'run_in_terminal', input: { command: 'ls' } });
+	});
+
 	it('defaults the kind and status of a card', () => {
 		const { calls, surface: s } = surface();
 

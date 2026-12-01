@@ -31,6 +31,22 @@ describe('RunItemStore', () => {
 		expect(reread.get('acp-hub:/nope')).toBeUndefined();
 	});
 
+	it('addEdit appends under the tool call id', async () => {
+		const store = new RunItemStore(fakeState());
+		await store.add({ resource: 'acp-hub:/1', label: 'First', runs: [], created: 1 });
+
+		await store.addEdit('acp-hub:/1', 'e1', '/w/a.txt', 'id1');
+		await store.addEdit('acp-hub:/1', 'e1', '/w/b.txt', 'id2');
+		await store.addEdit('acp-hub:/1', 'e2', '/w/a.txt', 'id3');
+		await store.addEdit('acp-hub:/none', 'e9', '/w/a.txt', 'id9');
+
+		expect(store.get('acp-hub:/1')?.edits).toEqual({
+			e1: [{ path: '/w/a.txt', editId: 'id1' }, { path: '/w/b.txt', editId: 'id2' }],
+			e2: [{ path: '/w/a.txt', editId: 'id3' }],
+		});
+		expect(store.get('acp-hub:/none')).toBeUndefined();
+	});
+
 	it('ignores an update for an unknown item', async () => {
 		const store = new RunItemStore(fakeState());
 

@@ -3,19 +3,20 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 import type { RunLogWire } from '../../http/wire';
+import type { RunItem } from './itemStore';
 import { RunRenderer, type RunSurface, type ToolCard } from './render';
 import { promptTextOf } from './transcript';
 
 export interface HistoryTurn {
 	readonly prompt: string;
-	readonly parts: ReadonlyArray<{ kind: 'markdown'; text: string } | { kind: 'tool'; card: ToolCard }>;
+	readonly parts: ReadonlyArray<{ kind: 'markdown'; text: string } | { kind: 'tool'; card: ToolCard } | { kind: 'edit'; card: ToolCard; files: Array<{ path: string; editId?: string }> }>;
 }
 
 /**
  * The turns of the given run logs as plain data, in order. A log that could not be read is
  * `undefined`: the result says so, and still holds the turns of the others. Thinking is left out.
  */
-export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>): { turns: HistoryTurn[]; missing: boolean } {
+export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: RunItem['edits'] = {}): { turns: HistoryTurn[]; missing: boolean } {
 	const turns: HistoryTurn[] = [];
 	let missing = false;
 	for (const log of logs) {
@@ -24,6 +25,7 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>): { turns:
 			continue;
 		}
 		let parts: Array<HistoryTurn['parts'][number]> = [];
+		let edited = new Map<string, string[]>();
 		const surface: RunSurface = {
 			markdown: text => {
 				const last = parts.at(-1);
@@ -46,9 +48,10 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>): { turns:
 		let prompt = '';
 		const finish = (): void => {
 			if (current !== undefined) {
-				turns.push({ prompt, parts });
+				turns.push({ prompt, parts: parts.map(part => part.kind === 'tool' && edited.has(part.card.id) ? { kind: 'edit', card: part.card, files: edited.get(part.card.id)!.map(file => withId(file, edits[part.card.id])) } : part) });
 			}
 			parts = [];
+			edited = new Map();
 		};
 		for (const entry of log.entries) {
 			if (entry.turn !== current) {
@@ -60,9 +63,20 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>): { turns:
 				prompt = promptTextOf(entry.prompt);
 			} else if (entry.type === 'update') {
 				renderer.update(entry.update, entry.clientTool);
+			} else if (entry.type === 'edit') {
+				const files = edited.get(entry.edit.toolCallId) ?? [];
+				if (!files.includes(entry.edit.path)) {
+					files.push(entry.edit.path);
+				}
+				edited.set(entry.edit.toolCallId, files);
 			}
 		}
 		finish();
 	}
 	return { turns, missing };
+}
+
+function withId(file: string, stored: ReadonlyArray<{ path: string; editId: string }> | undefined): { path: string; editId?: string } {
+	const editId = stored?.find(candidate => candidate.path === file)?.editId;
+	return editId === undefined ? { path: file } : { path: file, editId };
 }

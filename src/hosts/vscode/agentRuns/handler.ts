@@ -78,7 +78,9 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 				.filter(tool => !dropped.has(tool.name))
 				.map(tool => ({ name: tool.name, description: tool.description, inputSchema: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>, ...categoryOf(tool) }));
 
-			const edits = new EditApplier(editPortsOf(stream), message => deps.log(message, 'warn'));
+			const edits = new EditApplier(editPortsOf(stream), message => deps.log(message, 'warn'), (toolCallId, file, editId) => {
+				deps.items.addEdit(resource, toolCallId, file, editId).catch(error => deps.log(`Could not store an edit id: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
+			});
 
 			await runTurn({ client: deps.client, items: deps.items, answerer, renderer, edits }, {
 				resource,
@@ -177,13 +179,14 @@ function editPortsOf(stream: vscode.ChatResponseStream): EditPorts {
 			let ran = false;
 			const tracked = (): Promise<void> => { ran = true; return change(); };
 			try {
-				await stream.externalEdit(vscode.Uri.file(path), tracked);
+				return await stream.externalEdit(vscode.Uri.file(path), tracked);
 			} catch (error) {
 				// Without the proposal the edit is still made, just not tracked for Keep and Undo.
 				if (ran) {
 					throw error;
 				}
 				await change();
+				return undefined;
 			}
 		},
 	};

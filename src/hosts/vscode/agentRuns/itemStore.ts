@@ -12,6 +12,8 @@ export interface RunItem {
 	agent?: string;
 	runs: string[];
 	created: number;
+	/** The edits the agent made, by tool call id, with the id the editor gave each for Keep and Undo. */
+	edits?: Record<string, Array<{ path: string; editId: string }>>;
 }
 
 /** The slice of a VS Code memento the store needs. */
@@ -45,6 +47,14 @@ export class RunItemStore {
 		const item = this.get(resource);
 		if (item) {
 			await this.update(resource, { runs: [...item.runs, runId] });
+		}
+	}
+
+	async addEdit(resource: string, toolCallId: string, path: string, editId: string): Promise<void> {
+		const item = this.get(resource);
+		if (item) {
+			const edits = item.edits ?? {};
+			await this.update(resource, { edits: { ...edits, [toolCallId]: [...(edits[toolCallId] ?? []), { path, editId }] } });
 		}
 	}
 }

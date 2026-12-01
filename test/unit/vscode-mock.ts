@@ -113,6 +113,45 @@ export class MarkdownString {
 	}
 }
 
+export class Uri {
+	private constructor(readonly scheme: string, readonly fsPath: string) { }
+
+	static file(path: string): Uri {
+		return new Uri('file', path);
+	}
+
+	toString(): string {
+		return `${this.scheme}://${this.fsPath}`;
+	}
+}
+
+export class ChatToolInvocationPart {
+	invocationMessage?: unknown;
+	pastTenseMessage?: unknown;
+	isConfirmed?: boolean;
+	isComplete?: boolean;
+	isError?: boolean;
+	enablePartialUpdate?: boolean;
+	toolSpecificData?: unknown;
+	presentation?: string;
+
+	constructor(readonly toolName: string, readonly toolCallId: string, isError?: boolean) {
+		this.isError = isError;
+	}
+}
+
+export class ChatResponseMarkdownPart {
+	constructor(readonly value: MarkdownString | string) { }
+}
+
+export class ChatResponseCodeblockUriPart {
+	constructor(readonly value: Uri, readonly isEdit?: boolean, readonly undoStopId?: string) { }
+}
+
+export class ChatResponseTextEditPart {
+	constructor(readonly uri: Uri, readonly edits: unknown) { }
+}
+
 export class ThemeColor {
 	constructor(readonly id: string) { }
 }

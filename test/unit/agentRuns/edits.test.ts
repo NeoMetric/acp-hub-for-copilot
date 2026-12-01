@@ -34,6 +34,7 @@ function fake(disk: Record<string, string | null>, externalEdit?: (path: string,
 			} else {
 				await change();
 			}
+			return undefined;
 		},
 	};
 	return { calls, files, ports };
@@ -79,6 +80,21 @@ describe('EditApplier', () => {
 		await applier.idle();
 
 		expect(calls).toEqual([`write ${FILE} "old"`, `externalEdit ${FILE}`, `delete ${FILE}`]);
+	});
+
+	it('onApplied gets the id externalEdit resolved to, and is not called when it resolved to nothing', async () => {
+		const applied: unknown[][] = [];
+		const withId = fake({ [FILE]: 'after' });
+		const idPorts: EditPorts = { ...withId.ports, externalEdit: async (_path, change) => { await change(); return 'edit-1'; } };
+
+		const first = new EditApplier(idPorts, () => undefined, (...args) => { applied.push(args); });
+		first.apply(edit('b', 'after'));
+		await first.idle();
+		const second = new EditApplier(withId.ports, () => undefined, (...args) => { applied.push(args); });
+		second.apply(edit('b', 'after'));
+		await second.idle();
+
+		expect(applied).toEqual([['t1', FILE, 'edit-1']]);
 	});
 
 	it('edits run in arrival order', async () => {
