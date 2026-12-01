@@ -83,8 +83,20 @@ All of these were checked during the spike on 2026-12-01.
   `chat/turnStarted` carries the message text, attachments and `model.id`. **No system prompt is
   sent.**
 - **Plugin files** follow the Open Plugins layout: `rules/`, `commands/`, `agents/`, `skills/`.
-  AHP lets the server read a client-published URI with server-to-client `resourceRead` and
-  `resourceList`.
+  - **Probe, 2026-12-01:** AHP lets the server read a client-published URI with server-to-client
+    `resourceRead` and `resourceList`. VS Code 1.148 answered both for `file:` plugins and for its
+    `vscode-synced-customization:` bundle. The synced bundle held `.plugin/plugin.json`, `skills/`
+    and `agents/`.
+  - Installed plugins carry their manifests in per-vendor folders, such as
+    `.claude-plugin/plugin.json`. A manifest may declare hooks and MCP servers inline.
+- **No working folder (probe, 2026-12-01).** For a remote host, VS Code's editor chat sends
+  `createSession` without `workingDirectories`, which means "the host chooses", and shows no folder
+  picker.
+  - VS Code's own Claude and Codex run in its **local** agent host, which shares the client's disk,
+    so the window's folder is passed.
+  - The Agents window has a folder picker that browses a remote host's disk.
+  - The editor chat does render a host's enum session-config properties as chips
+    (`enum`, `enumLabels`, `default`).
 - **How each agent can take plugins:**
   - Claude's ACP adapter (v0.94) accepts `_meta.claudeCode.options.plugins`, which are local plugin
     folders loaded by the SDK. Skills, agents, commands and rules load natively.
@@ -148,21 +160,45 @@ AHP client (VS Code, own frontend, app)  ──WebSocket /ahp──►  src/host
 
 ### Root state: agents and models
 
-- Each enabled hub agent becomes one `AgentInfo`. Its `provider` is the hub agent key, and it uses
-  the registry's display name. Its `models` are the models the hub already lists for that agent.
+- Each enabled run target becomes one `AgentInfo`: each agent, and each extra account of it. Its
+  `provider` is the target key, and it uses the target's display name. Its `models` are the models
+  the hub already lists for that target. Since the model id already names the account, the
+  account is chosen by choosing the agent.
 - `capabilities` stay minimal: one chat per session, one working directory.
-- **Session config (my call):** account and tool preset are offered through `resolveSessionConfig`
-  as a schema with enums, so a client can render them as pickers. The defaults are the agent's
-  default account and the default preset. They are locked after the first turn, like the dropdowns
-  on `/v1/runs`.
+- **Session config (my call):** `resolveSessionConfig` returns a schema with two enum properties,
+  which VS Code renders as chips. Both are locked after the session is created
+  (`sessionMutable` stays unset).
+  - **`preset`:** the presets the target offers. The default is `agent-tools` when offered,
+    otherwise `client-tools`.
+  - **`folder`:** see Working folder.
+
+### Working folder (user: "A")
+
+- **`createSession`** uses the first of `workingDirectories` when a client sends it, as AHP
+  intends. Otherwise it uses the `folder` config value, and otherwise that property's default. With
+  none of these, it fails with `InvalidParams` and the message "Choose a folder for the session."
+- **Client folders,** a new neutral HTTP route `PUT /v1/client/folders` with body
+  `{ clientId: string; folders: string[] }` (absolute paths). It tells the server which folders a
+  client is working in.
+  - The server keeps the latest report per client, in memory, with its time.
+  - An empty `folders` forgets that client.
+- **The `folder` property's values:**
+  - First, the folders of every report, the most recent report first.
+  - Then the working folders of stored sessions, the most recent first.
+  - No duplicates, capped at 20.
+  - `enumLabels` is each folder's last path segment, and `enumDescriptions` is the full path.
+  - The default is the first folder of the most recent report.
+- **The VS Code extension reports** its window's workspace folders on activation, whenever the
+  window gains focus, and whenever the folders change. Its `clientId` is `vscode.env.sessionId`.
+  So the default is the window the user last focused, which is the one they are typing in.
 
 ### Sessions and chats
 
 - **`createSession`** records the session and its default chat. It opens no run yet.
 - **The first `chat/turnStarted`** opens a run with:
   - the model from `message.model`, or the agent's default;
-  - the account and preset from the session config;
-  - the working directory;
+  - the preset from the session config;
+  - the session's working folder;
   - the client tools;
   - the plugins (below).
 
@@ -239,9 +275,12 @@ AHP client (VS Code, own frontend, app)  ──WebSocket /ahp──►  src/host
   - The `nonce` decides when to fetch again.
   - Children are reported in `SessionState.customizations`, with a load state, so the client can
     show what loaded.
-- **What is copied (user: "safe"):** only `skills/`, `agents/`, `commands/` and `rules/`. Hooks,
-  MCP servers and any other parts are not copied and never run on the hub. They are reported in
-  `SessionState.customizations` as not loaded.
+- **What is copied (user: "safe"):** only `skills/`, `agents/`, `commands/` and `rules/`.
+  - Hooks, MCP servers and any other parts are not copied and never run on the hub.
+  - The hub writes a manifest of its own, `.claude-plugin/plugin.json`, holding only the plugin's
+    `name`, `description` and `version`, read from whichever manifest the plugin has. So no
+    manifest field that declares hooks or servers can survive.
+  - The copy is reported in `SessionState.customizations` with its children.
 - **Rules, for every agent:** every enabled rule file of every enabled plugin is folded into
   `systemPromptAppend`, in plugin order. Each file goes in verbatim, frontmatter included, so scoping
   such as `applyTo` stays in the client's own words. The joining between files is whitespace only.
@@ -293,11 +332,16 @@ AHP client (VS Code, own frontend, app)  ──WebSocket /ahp──►  src/host
   among many.
 - Only the safe part of a plugin is loaded: skills, agents, commands and rules. Hooks and MCP
   servers from a client never run on the hub.
+- The working folder (option A): the VS Code extension reports its window's folders over a neutral
+  route, and the hub offers them in a Folder chip that defaults to the window last focused.
+- Stick with ACP adapters for the agents. A native driver is added only if ACP stops serving a
+  need.
 
 ## My calls (check these)
 
 1. The same port as the HTTP server, at path `/ahp`, with the existing bearer token.
-2. Account and tool preset are offered as session config, locked after the first turn.
+2. Each account is its own agent entry. Preset and folder are offered as session config chips,
+   locked once the session exists.
 3. A run opens on the first turn, not on `createSession`.
 4. Continuing after a run is gone uses `session/load` where the agent supports it; otherwise the
    session starts fresh with a visible notice.
@@ -319,8 +363,6 @@ AHP client (VS Code, own frontend, app)  ──WebSocket /ahp──►  src/host
 
 ## Open questions
 
-- VS Code's source answers server-to-client `resourceList` and `resourceRead`
-  (`agentHostProtocolClient.ts`). The plan's first task proves this on the live 1.148 window for
-  both published URI schemes before anything depends on it. If it fails, work stops and the user
-  decides. There is no silent fallback to reading client paths.
 - Can Antigravity load skills natively? Until checked, it gets the rules fold.
+- The synced bundle's `rules/` folder was not seen in the probe, because the test workspace had no
+  instruction files. The live check proves that an instructions file reaches the agent.
