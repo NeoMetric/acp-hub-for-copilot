@@ -13,6 +13,7 @@ import {
 	loadClientDispatchable, ROOT, type ActionEnvelope, type ChatState, type SessionConfigSchema, type SessionState,
 	type SessionSummary, type StateAction, type TerminalState
 } from './protocol';
+import { CONTENT_SCHEME } from './edits';
 import { PluginLoader, type LoadedPlugins } from './plugins';
 import { AhpSessionStore, type StoredRun, type StoredSession } from './sessionStore';
 
@@ -200,6 +201,7 @@ interface Entry {
 	readonly chats: string[];
 	readonly terminals: string[];
 	readonly runs: Record<string, StoredRun>;
+	/** The hash of each edit text, by the URI it is served under; the texts are files in the store. */
 	readonly contents: Record<string, string>;
 }
 
@@ -235,7 +237,8 @@ export class Sessions {
 		for (const client of state?.activeClients ?? []) {
 			const customizations = client.customizations ?? [];
 			if (customizations.length === 0) { continue; }
-			const conn = [...this.host.connections()].find(candidate => candidate.clientId === client.clientId);
+			// A reconnecting client may still have its old socket open; the newest one is the live one.
+			const conn = [...this.host.connections()].reverse().find(candidate => candidate.clientId === client.clientId);
 			if (!conn) {
 				all.report.push(...customizations.map(item => ({ ...item, clientId: client.clientId, load: { kind: 'error' as const, message: 'Client is disconnected.' } } as unknown as LoadedPlugins['report'][number])));
 				continue;
@@ -291,16 +294,28 @@ export class Sessions {
 		return this.sessionOfChat.get(chat);
 	}
 
-	/** The edit texts kept with a session, by the URI they are served under; changes are saved with `persist`. */
-	contentsOf(session: string): Record<string, string> | undefined {
-		return this.entries.get(session)?.contents;
+	/** Keeps an edit text in a file of the store and returns the URI it is served under; save the session with `persist`. */
+	storeContent(session: string, text: string): string | undefined {
+		const entry = this.entries.get(session);
+		if (!entry) {
+			return undefined;
+		}
+		try {
+			const hash = this.store.writeContent(session, text);
+			const uri = `${CONTENT_SCHEME}/${session.replace(/^[^:]+:\/*/, '')}/${Object.keys(entry.contents).length}`;
+			entry.contents[uri] = hash;
+			return uri;
+		} catch (error) {
+			this.deps.log(`Could not store an edit text of ${session}: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+			return undefined;
+		}
 	}
 
 	/** The text stored under a content URI, from whichever session holds it. */
 	contentOf(uri: string): string | undefined {
 		for (const entry of this.entries.values()) {
 			if (Object.prototype.hasOwnProperty.call(entry.contents, uri)) {
-				return entry.contents[uri];
+				return this.store.readContent(entry.resource, entry.contents[uri]);
 			}
 		}
 		return undefined;
@@ -336,7 +351,8 @@ export class Sessions {
 				return terminal ? [[uri, terminal] as const] : [];
 			})),
 			runs: entry.runs,
-			contents: entry.contents,
+			contents: {},
+			blobs: entry.contents,
 		};
 		try {
 			this.store.save(record);
@@ -394,10 +410,19 @@ export class Sessions {
 			session.status = (session.status & ~STATUS_ACTIVITY_MASK | STATUS_ERROR) as SessionState['status'];
 		}
 		channels.create(record.resource, 'session', session);
+		// Records written before the texts moved to files carry them inline; they move now.
+		const contents: Record<string, string> = { ...record.blobs };
+		for (const [uri, text] of Object.entries(record.contents)) {
+			try {
+				contents[uri] = this.store.writeContent(record.resource, text);
+			} catch (error) {
+				this.deps.log(`Could not move the edit text ${uri}: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+			}
+		}
 		this.entries.set(record.resource, {
 			resource: record.resource, createdAt: record.createdAt, order: this.order++,
 			chats: record.chats.map(chat => chat.resource), terminals: Object.keys(record.terminals),
-			runs: record.runs, contents: record.contents,
+			runs: record.runs, contents,
 		});
 		this.persist(record.resource);
 	}
@@ -549,7 +574,11 @@ export class Sessions {
 			}
 		}
 		this.entries.delete(resource);
-		this.store.remove(resource);
+		try {
+			this.store.remove(resource);
+		} catch (error) {
+			this.deps.log(`Could not remove the stored session ${resource}: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+		}
 		this.notify('root/sessionRemoved', { channel: ROOT, session: resource });
 		return null;
 	}

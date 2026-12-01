@@ -202,7 +202,7 @@ describe('AHP terminals and edits', () => {
 	async function wired(): Promise<{ turn: TurnTranslator; actions: Array<Record<string, any>>; channels: ChannelStore; contents: Record<string, string> }> {
 		const channels = new ChannelStore(await loadReducers());
 		const contents: Record<string, string> = {};
-		const sessions = { sessionOf: () => SESSION, addTerminal: () => undefined, persist: () => undefined, contentsOf: () => contents };
+		const sessions = { sessionOf: () => SESSION, addTerminal: () => undefined, persist: () => undefined, storeContent: (_session: string, text: string) => { const uri = `ahp-hub-content:/s/${Object.keys(contents).length}`; contents[uri] = text; return uri; } };
 		const actions: Array<Record<string, any>> = [];
 		const turn = new TurnTranslator(CHAT, 't1', action => { actions.push(action as unknown as Record<string, any>); }, {
 			reply: () => undefined, terminals: new TerminalRecorder(channels, sessions), edits: new EditRecorder(sessions),
@@ -266,8 +266,7 @@ describe('AHP terminals and edits', () => {
 	});
 
 	it('lets go of the edits of a call that never completed', async () => {
-		const contents: Record<string, string> = {};
-		const sessions = { sessionOf: () => SESSION, addTerminal: () => undefined, persist: () => undefined, contentsOf: () => contents };
+		const sessions = { sessionOf: () => SESSION, addTerminal: () => undefined, persist: () => undefined, storeContent: () => undefined };
 		const edits = new EditRecorder(sessions);
 		const context = { chat: CHAT, turnId: 't1', apply: () => undefined };
 		edits.record({ toolCallId: 'e', path: path.join(os.tmpdir(), 'a.txt'), before: 'a\n', after: 'b\n' }, context);

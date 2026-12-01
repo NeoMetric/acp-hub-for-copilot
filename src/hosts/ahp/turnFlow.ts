@@ -225,9 +225,13 @@ export class TurnFlow {
 	}
 
 	private titleFrom(session: string, message: Message): void {
-		const title = message.text.slice(0, TITLE_LENGTH).trim();
-		if (title !== '' && this.channels.has(session)) {
-			this.channels.apply(session, { type: 'session/titleChanged', title } as StateAction);
+		try {
+			const title = message.text.slice(0, TITLE_LENGTH).trim();
+			if (title !== '' && this.channels.has(session)) {
+				this.channels.apply(session, { type: 'session/titleChanged', title } as StateAction);
+			}
+		} catch (error) {
+			this.log(`Could not title the session ${session}: ${errorText(error)}`, 'debug');
 		}
 	}
 
@@ -301,6 +305,11 @@ export class TurnFlow {
 				},
 			}
 		);
+		if (this.sessions.sessionOf(chat) === undefined) {
+			// The session was disposed while the run opened, and nothing else will close this run.
+			await this.runs.close(created.runId).catch((error: unknown) => this.log(`Could not close the run ${created.runId}: ${errorText(error)}`, 'debug'));
+			throw new Error('The session was disposed.');
+		}
 		this.sessions.setRun(chat, { runId: created.runId, agentSessionId: this.runs.sessionIdOf(created.runId) });
 		return created.runId;
 	}

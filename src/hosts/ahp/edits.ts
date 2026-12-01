@@ -13,7 +13,8 @@ export const CONTENT_SCHEME = 'ahp-hub-content:';
 /** What the recorder needs of the sessions. */
 export interface EditSessions {
 	sessionOf(chat: string): string | undefined;
-	contentsOf(session: string): Record<string, string> | undefined;
+	/** Keeps an edit text and returns the URI it is served under. */
+	storeContent(session: string, text: string): string | undefined;
 	persist(session: string): void;
 }
 
@@ -88,13 +89,15 @@ export class EditRecorder implements NonNullable<TranslatorHooks['edits']> {
 		const edits = this.held.get(key) ?? [];
 		this.held.delete(key);
 		const session = this.sessions.sessionOf(context.chat);
-		const contents = session === undefined ? undefined : this.sessions.contentsOf(session);
-		if (session === undefined || !contents) {
+		if (session === undefined) {
 			return [];
 		}
 		const blocks = edits.map((edit): ResultContent => {
 			const uri = pathToFileURL(edit.path).href;
-			const side = (text: string | null): Record<string, unknown> => text === null ? {} : { uri, content: { uri: this.store(session, contents, text) } };
+			const side = (text: string | null): Record<string, unknown> => {
+				const stored = text === null ? undefined : this.sessions.storeContent(session, text);
+				return stored === undefined ? {} : { uri, content: { uri: stored } };
+			};
 			const before = edit.before === null ? undefined : side(edit.before);
 			const after = edit.after === null ? undefined : side(edit.after);
 			return {
@@ -108,12 +111,5 @@ export class EditRecorder implements NonNullable<TranslatorHooks['edits']> {
 			this.sessions.persist(session);
 		}
 		return blocks;
-	}
-
-	private store(session: string, contents: Record<string, string>, text: string): string {
-		const id = session.replace(/^[^:]+:\/*/, '');
-		const uri = `${CONTENT_SCHEME}/${id}/${Object.keys(contents).length}`;
-		contents[uri] = text;
-		return uri;
 	}
 }

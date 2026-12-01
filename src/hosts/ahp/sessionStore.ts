@@ -23,16 +23,49 @@ export interface StoredSession {
 	terminals: Record<string, TerminalState>;
 	/** The run of each chat, by chat URI. */
 	runs: Record<string, StoredRun>;
-	/** The texts of edits, by the URI they are served under. */
+	/** Texts of edits kept inline by older records, by the URI they are served under; they move to files when loaded. */
 	contents: Record<string, string>;
+	/** The hash of each edit text, by the URI it is served under; the text lives in a file beside the record. */
+	blobs?: Record<string, string>;
 }
 
 /** One JSON file per session under `<dir>/sessions`, written whole and swapped in by a rename. */
 export class AhpSessionStore {
 	private readonly folder: string;
+	private readonly blobFolder: string;
 
 	constructor(dir: string, private readonly log: (message: string) => void = () => undefined) {
 		this.folder = path.join(dir, 'sessions');
+		this.blobFolder = path.join(dir, 'contents');
+	}
+
+	/** Writes a text under its hash in the session's folder, once, and returns the hash. */
+	writeContent(resource: string, text: string): string {
+		const hash = createHash('sha256').update(text).digest('hex');
+		const folder = this.blobsOf(resource);
+		const file = path.join(folder, hash);
+		if (!fs.existsSync(file)) {
+			fs.mkdirSync(folder, { recursive: true });
+			const temp = `${file}.${process.pid}.tmp`;
+			fs.writeFileSync(temp, text);
+			fs.renameSync(temp, file);
+		}
+		return hash;
+	}
+
+	readContent(resource: string, hash: string): string | undefined {
+		if (!/^[0-9a-f]{64}$/.test(hash)) {
+			return undefined;
+		}
+		try {
+			return fs.readFileSync(path.join(this.blobsOf(resource), hash), 'utf8');
+		} catch {
+			return undefined;
+		}
+	}
+
+	private blobsOf(resource: string): string {
+		return path.join(this.blobFolder, createHash('sha1').update(resource).digest('hex'));
 	}
 
 	save(record: StoredSession): void {
@@ -58,7 +91,7 @@ export class AhpSessionStore {
 				if (typeof record.resource !== 'string' || typeof record.createdAt !== 'string' || !record.session || !Array.isArray(record.chats)) {
 					throw new Error('The file is not a stored session.');
 				}
-				records.push({ terminals: {}, runs: {}, contents: {}, ...record } as StoredSession);
+				records.push({ terminals: {}, runs: {}, contents: {}, blobs: {}, ...record } as StoredSession);
 			} catch (error) {
 				this.log(`Skipped the stored session ${name}: ${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -67,6 +100,7 @@ export class AhpSessionStore {
 	}
 
 	remove(resource: string): void {
+		fs.rmSync(this.blobsOf(resource), { recursive: true, force: true });
 		fs.rmSync(this.fileOf(resource), { force: true });
 	}
 

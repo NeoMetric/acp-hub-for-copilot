@@ -5,7 +5,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachAhp } from '../../../src/hosts/ahp/endpoint';
 import { ROOT, type ChatState, type SessionConfigSchema, type SessionState, type SessionSummary } from '../../../src/hosts/ahp/protocol';
 import { AhpSessionStore, type StoredSession } from '../../../src/hosts/ahp/sessionStore';
@@ -294,6 +294,71 @@ describe('AHP sessions', () => {
 		const client = await open(server);
 		expect((await snapshotOf<{ lifecycle: { status: string } }>(client, terminal)).lifecycle.status).toBe('exited');
 		expect(new AhpSessionStore(path.join(server.root, 'ahp')).all()[0].terminals[terminal].lifecycle.status).toBe('exited');
+	});
+
+	it('moves inline edit texts of an older record into files and serves them', async () => {
+		const server = await started();
+		const uri = 'ahp-hub-content:/cut/0';
+		await restart(server, storeDir => {
+			const record: StoredSession = {
+				resource: 'ahp-session:/cut',
+				createdAt: '2026-01-01T00:00:00.000Z',
+				session: { provider: 'mock', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
+				chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z', origin: { kind: 'user' }, turns: [] } as unknown as ChatState],
+				terminals: {}, runs: {}, contents: { [uri]: 'old text\n' },
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+
+		const client = await open(server);
+		expect(await client.call('resourceRead', { channel: ROOT, uri })).toMatchObject({ data: 'old text\n' });
+		const [saved] = new AhpSessionStore(path.join(server.root, 'ahp')).all();
+		expect(saved.contents).toEqual({});
+		expect(Object.keys(saved.blobs ?? {})).toEqual([uri]);
+		expect(JSON.stringify(saved)).not.toContain('old text');
+	});
+
+	it('keeps edit texts out of the record and deletes them with the session', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const big = 'x'.repeat(100_000);
+		const uri = server.ahp.sessions.storeContent('ahp-session:/s1', big) as string;
+		server.ahp.sessions.persist('ahp-session:/s1');
+		expect(server.ahp.sessions.storeContent('ahp-session:/s1', big)).not.toBe(uri);
+
+		const storeDir = path.join(server.root, 'ahp');
+		const [saved] = new AhpSessionStore(storeDir).all();
+		expect(JSON.stringify(saved).length).toBeLessThan(10_000);
+		expect(fs.readdirSync(path.join(storeDir, 'contents')).flatMap(dir => fs.readdirSync(path.join(storeDir, 'contents', dir)))).toHaveLength(1);
+		expect(await client.call('resourceRead', { channel: ROOT, uri })).toMatchObject({ data: big });
+
+		await client.call('disposeSession', { channel: 'ahp-session:/s1' });
+		expect(fs.readdirSync(path.join(storeDir, 'contents'))).toEqual([]);
+	});
+
+	it('survives a failing root refresh on its timer', async () => {
+		const server = await started();
+		const realSetInterval = global.setInterval;
+		let tickFn: (() => void) | undefined;
+		const spy = vi.spyOn(global, 'setInterval').mockImplementation(((fn: () => void, ms?: number) => {
+			tickFn = fn;
+			return realSetInterval(fn, ms);
+		}) as typeof setInterval);
+		try {
+			await restart(server);
+		} finally {
+			spy.mockRestore();
+		}
+		await open(server);
+		const failing = vi.spyOn(server.runs, 'options').mockImplementation(() => { throw new Error('boom'); });
+		try {
+			expect(tickFn).toBeDefined();
+			expect(() => tickFn?.()).not.toThrow();
+			expect(failing).toHaveBeenCalled();
+		} finally {
+			failing.mockRestore();
+		}
 	});
 
 	it('skips a corrupt stored session on restart', async () => {

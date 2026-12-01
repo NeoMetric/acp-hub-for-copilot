@@ -51,8 +51,8 @@ async function codeOf(call: Promise<unknown>): Promise<number | undefined> {
 describe('AHP resources', () => {
 	it('reads stored edit content', async () => {
 		const { server, client } = await opened();
-		const contents = server.ahp.sessions.contentsOf(SESSION) as Record<string, string>;
-		contents['ahp-hub-content:/s1/0'] = 'before\n';
+		const stored = server.ahp.sessions.storeContent(SESSION, 'before\n');
+		expect(stored).toBe('ahp-hub-content:/s1/0');
 
 		expect(await read(client, 'ahp-hub-content:/s1/0')).toMatchObject({ data: 'before\n', encoding: 'utf-8' });
 		expect(await codeOf(read(client, 'ahp-hub-content:/s1/9'))).toBe(-32008);

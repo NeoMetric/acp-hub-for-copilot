@@ -88,7 +88,17 @@ export class Host implements AhpHost {
 			this.sessions.restore();
 		});
 		this.ready.catch(error => deps.log(`Could not load the protocol reducers: ${error instanceof Error ? error.message : String(error)}`, 'error'));
-		this.timer = setInterval(() => this.refreshRoot(), ROOT_REFRESH_MS);
+		this.timer = setInterval(() => {
+			// A throw here would reach the shared server as an uncaught exception.
+			if (!this.loaded) {
+				return;
+			}
+			try {
+				this.refreshRoot();
+			} catch (error) {
+				deps.log(`Could not refresh the agents: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+			}
+		}, ROOT_REFRESH_MS);
 		this.timer.unref();
 	}
 
@@ -191,7 +201,12 @@ export class Host implements AhpHost {
 			throw new RpcError(INVALID_PARAMS, 'initialize needs a clientId.');
 		}
 		connection.clientId = params.clientId;
-		this.refreshRoot();
+		try {
+			this.refreshRoot();
+		} catch (error) {
+			// The client still gets the agents the host last knew.
+			this.deps.log(`Could not refresh the agents: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+		}
 		const requested = Array.isArray(params.initialSubscriptions) ? params.initialSubscriptions.filter((uri): uri is string => typeof uri === 'string') : [];
 		const followed = requested.filter(uri => this.channels.has(uri));
 		for (const uri of followed) {
