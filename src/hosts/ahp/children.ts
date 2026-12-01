@@ -11,6 +11,8 @@ import { TurnTranslator, type ResultContent, type TranslatorHooks, type TurnCont
 // SessionStatus.InProgress, a const enum in the package.
 const STATUS_IN_PROGRESS = 8;
 const DEFAULT_TITLE = 'Subagent';
+// ChatInteractivity.ReadOnly, a const enum in the package.
+const READ_ONLY = 'read-only';
 
 /** What is known of a subagent when its chat is made. */
 export interface ChildInfo {
@@ -22,6 +24,8 @@ export interface ChildInfo {
 	description?: string;
 	/** The `prompt` of the call that started it, shown as the message of the chat's first turn. */
 	prompt?: string;
+	/** The agent runs it inside its own run, so the host cannot stop it alone. */
+	native?: boolean;
 }
 
 /** What the chats of subagents need of the rest of the host. */
@@ -32,6 +36,8 @@ export interface ChildDeps {
 	/** Registers a new chat with the session of `parentChat`. */
 	add(parentChat: string, chat: ChatState): void;
 	apply(chat: string, action: StateAction): void;
+	/** Updates the summary a session keeps of a child chat. */
+	summary(chat: string, changes: Record<string, unknown>): void;
 	/** A turn of a child chat is over. */
 	ended?(chat: string): void;
 }
@@ -43,7 +49,11 @@ interface Child {
 	readonly block: ResultContent;
 	/** A native subagent's turn lasts as long as the tool call that started it. */
 	native: boolean;
+	/** The client stopped it; its events are dropped until a follow-up starts its next turn. */
+	stopped: boolean;
 	agentId: string | undefined;
+	/** The run of the parent turn, which a native subagent's requests are answered on. */
+	parentRunId?: string;
 	translator: TurnTranslator | undefined;
 	turns: number;
 }
@@ -57,6 +67,8 @@ export class ChildChats {
 	private readonly byKey = new Map<string, Child>();
 	private readonly byChat = new Map<string, Child>();
 	private readonly infos = new Map<string, ChildInfo>();
+	/** The child that owns each tool call a native subagent made, by the parent chat and the call's id. */
+	private readonly inner = new Map<string, Child>();
 	/** The next message `write_agent` sends to a subagent, by its run. */
 	private readonly followUps = new Map<string, string>();
 
@@ -99,17 +111,29 @@ export class ChildChats {
 		const chat = {
 			resource, title, status: STATUS_IN_PROGRESS, modifiedAt: new Date().toISOString(),
 			origin: { kind: 'tool', chat: parentChat, toolCallId: parentToolCallId },
+			interactivity: READ_ONLY,
 			turns: [], ...(parent?.workingDirectories === undefined ? {} : { workingDirectories: parent.workingDirectories }),
 		} as unknown as ChatState;
-		const child: Child = { chat: resource, parentChat, toolCallId: parentToolCallId, block, native: false, agentId: undefined, translator: undefined, turns: 0 };
+		const child: Child = { chat: resource, parentChat, toolCallId: parentToolCallId, block, native: merged.native === true, stopped: false, agentId: undefined, translator: undefined, turns: 0 };
 		this.byKey.set(key, child);
 		this.byChat.set(resource, child);
 		this.deps.add(parentChat, chat);
 		const turnId = parent?.activeTurn?.id;
-		if (turnId !== undefined) {
+		// A call that has not started yet gets the link when it does.
+		if (turnId !== undefined && this.hasCall(parent, parentToolCallId)) {
 			this.deps.apply(parentChat, { type: 'chat/toolCallContentChanged', turnId, toolCallId: parentToolCallId, content: [block] } as unknown as StateAction);
 		}
 		return resource;
+	}
+
+	/** Whether the chat is a subagent's. */
+	owns(chat: string): boolean {
+		return this.byChat.has(chat);
+	}
+
+	/** Whether the chat is of a subagent that the agent runs inside its own run. */
+	isNative(chat: string): boolean {
+		return this.byChat.get(chat)?.native === true;
 	}
 
 	/** The translator of the turn a child chat is running, or `undefined` when it has none. */
@@ -131,6 +155,7 @@ export class ChildChats {
 	cancelled(chat: string): void {
 		const child = this.byChat.get(chat);
 		if (child) {
+			child.stopped = true;
 			this.close(child, translator => translator.cancel());
 		}
 	}
@@ -144,6 +169,11 @@ export class ChildChats {
 				this.byChat.delete(chat);
 				this.byKey.delete(keyOf(child.parentChat, child.toolCallId));
 				this.infos.delete(keyOf(child.parentChat, child.toolCallId));
+				for (const [key, owner] of this.inner) {
+					if (owner === child) {
+						this.inner.delete(key);
+					}
+				}
 			}
 		}
 	}
@@ -156,6 +186,15 @@ export class ChildChats {
 			this.feed(child, event.event);
 			return true;
 		}
+		if (event.type === 'request') {
+			const toolCallId = event.request.toolCallId;
+			const owner = toolCallId === undefined ? undefined : this.inner.get(keyOf(context.chat, toolCallId));
+			if (!owner?.translator) {
+				return false;
+			}
+			owner.translator.event(event);
+			return true;
+		}
 		if (event.type !== 'update') {
 			return false;
 		}
@@ -166,6 +205,11 @@ export class ChildChats {
 		const chat = this.chatFor(context.chat, event.parentToolCallId, {});
 		const child = this.byChat.get(chat) as Child;
 		child.native = true;
+		child.parentRunId = context.runId;
+		const innerCall = stringOf(event.update.toolCallId);
+		if (innerCall !== undefined) {
+			this.inner.set(keyOf(context.chat, innerCall), child);
+		}
 		// The update goes on as the child's own, so it is not sent on again.
 		const own: RunEventWire = {
 			type: 'update', update: event.update,
@@ -190,11 +234,19 @@ export class ChildChats {
 		}
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId !== undefined && (event.subagent !== undefined || event.hubTool === 'task')) {
-			this.learn(keyOf(parentChat, toolCallId), {
+			const info: ChildInfo = {
 				name: event.subagent?.name ?? stringOf(input.name), model: event.subagent?.model ?? stringOf(input.model),
 				description: stringOf(input.description), prompt: stringOf(input.prompt),
-			});
+				native: event.subagent !== undefined && event.hubTool === undefined ? true : undefined,
+			};
+			// The chat exists from the start of the call, so a call that completes before its subagent speaks still links to it.
+			this.chatFor(parentChat, toolCallId, info);
 		}
+	}
+
+	private hasCall(chat: ChatState | undefined, toolCallId: string): boolean {
+		const parts = (chat?.activeTurn as { responseParts?: Array<{ kind: string; toolCall?: { toolCallId: string } }> } | undefined)?.responseParts ?? [];
+		return parts.some(part => part.kind === 'toolCall' && part.toolCall?.toolCallId === toolCallId);
 	}
 
 	private learn(key: string, info: ChildInfo): void {
@@ -208,6 +260,13 @@ export class ChildChats {
 	}
 
 	private feed(child: Child, event: RunEventWire): void {
+		if (child.stopped) {
+			// Only a message the parent sends it starts the next turn of a subagent that was stopped.
+			if (child.agentId === undefined || !this.followUps.has(child.agentId)) {
+				return;
+			}
+			child.stopped = false;
+		}
 		if (event.type === 'end' || event.type === 'error') {
 			// A child that has no turn open has nothing to end.
 			this.close(child, translator => translator.event(event));
@@ -221,7 +280,16 @@ export class ChildChats {
 		if (translator) {
 			child.translator = undefined;
 			finish(translator);
+			this.syncSummary(child);
 			this.deps.ended?.(child.chat);
+		}
+	}
+
+	/** The session's summary of a child chat follows the chat's own status. */
+	private syncSummary(child: Child): void {
+		const state = this.deps.stateOf(child.chat);
+		if (state) {
+			this.deps.summary(child.chat, { status: state.status, modifiedAt: state.modifiedAt ?? new Date().toISOString() });
 		}
 	}
 
@@ -238,8 +306,9 @@ export class ChildChats {
 			type: 'chat/turnStarted', turnId, startedAt: new Date().toISOString(), message: { text, origin: { kind: 'tool' } },
 		} as unknown as StateAction);
 		const translator = new TurnTranslator(child.chat, turnId, action => this.deps.apply(child.chat, action), this.deps.hooks());
-		translator.runId = child.agentId;
+		translator.runId = child.agentId ?? child.parentRunId;
 		child.translator = translator;
+		this.syncSummary(child);
 		return translator;
 	}
 }

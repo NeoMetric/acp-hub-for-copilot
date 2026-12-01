@@ -15,6 +15,8 @@ export type ResultContent = Record<string, unknown>;
 export interface TurnContext {
 	readonly chat: string;
 	readonly turnId: string;
+	/** The run the turn's events come from, once it is known. */
+	readonly runId?: string;
 	/** Applies an action to the chat; the turn id is the caller's to set. */
 	apply(action: StateAction): void;
 }
@@ -110,7 +112,8 @@ export class TurnTranslator {
 		private readonly applyAction: (action: StateAction) => void,
 		private readonly hooks: TranslatorHooks
 	) {
-		this.context = { chat, turnId, apply: action => this.applyAction(action) };
+		const runId = (): string | undefined => this.runId;
+		this.context = { chat, turnId, get runId() { return runId(); }, apply: action => this.applyAction(action) };
 	}
 
 	/** Whether the tool call waits for a confirmation. */
@@ -163,6 +166,10 @@ export class TurnTranslator {
 				this.hooks.edits?.record(event.edit, this.context);
 				break;
 			case 'request':
+				// A subagent's own tool call is confirmed in the subagent's chat.
+				if (event.request.toolCallId !== undefined && this.hooks.childChat?.(event, this.context)) {
+					return;
+				}
 				this.request(event.request);
 				break;
 			case 'end':
@@ -294,7 +301,10 @@ export class TurnTranslator {
 		}
 		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
 		this.ready(toolCallId, tool, update.rawInput);
-		this.changeContent(toolCallId, update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) : undefined);
+		this.changeContent(toolCallId, [
+			...(update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) ?? [] : []),
+			...(this.hooks.children?.contentFor(toolCallId, this.context) ?? []),
+		]);
 		return tool;
 	}
 
@@ -334,7 +344,8 @@ export class TurnTranslator {
 			this.hooks.children?.finish(toolCallId, this.context);
 		} else if (tool.status === 'running') {
 			const text = contentText(update.content);
-			this.changeContent(toolCallId, text === '' ? undefined : [{ type: 'text', text }]);
+			// The content replaces what the call shows, so the link to a subagent's chat is kept in it.
+			this.changeContent(toolCallId, text === '' ? undefined : [{ type: 'text', text }, ...(this.hooks.children?.contentFor(toolCallId, this.context) ?? [])]);
 		}
 	}
 

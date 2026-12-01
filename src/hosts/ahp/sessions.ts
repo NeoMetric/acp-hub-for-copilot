@@ -257,7 +257,10 @@ export class Sessions {
 		this.host.channels.create(chat.resource, 'chat', chat);
 		entry.chats.push(chat.resource);
 		this.sessionOfChat.set(chat.resource, session);
-		const summary = { resource: chat.resource, title: chat.title, status: chat.status, modifiedAt: chat.modifiedAt, origin: chat.origin };
+		const summary = {
+			resource: chat.resource, title: chat.title, status: chat.status, modifiedAt: chat.modifiedAt, origin: chat.origin,
+			...(chat.interactivity === undefined ? {} : { interactivity: chat.interactivity }),
+		};
 		this.host.channels.apply(session, { type: 'session/chatAdded', summary } as unknown as StateAction);
 	}
 

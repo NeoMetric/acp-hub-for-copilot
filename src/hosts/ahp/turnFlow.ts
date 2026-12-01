@@ -19,6 +19,8 @@ import { TurnTranslator, type TranslatorHooks } from './turns';
 type Log = (message: string, level?: 'debug' | 'info' | 'warn' | 'error') => void;
 
 const TURN_RUNNING = 'A turn is already running.';
+const CHILD_READ_ONLY = 'A subagent chat is read-only.';
+const CHILD_UNSTOPPABLE = 'A subagent that the agent runs itself cannot be stopped from here.';
 const NO_CONFIRMATION = 'No confirmation is waiting for this tool call.';
 const NO_CLIENT_TOOL = 'No client tool call is waiting for this tool call.';
 const STARTS_FRESH = 'The agent starts this turn without the earlier conversation.';
@@ -67,6 +69,12 @@ export class TurnFlow {
 			stateOf: chat => this.channels.state<ChatState>(chat),
 			add: (parent, chat) => { this.sessions.addChat(parent, chat); },
 			apply: (chat, action) => { this.apply(chat, action); },
+			summary: (chat, changes) => {
+				const session = this.sessions.sessionOf(chat);
+				if (session !== undefined) {
+					this.apply(session, { type: 'session/chatUpdated', chat, changes } as unknown as StateAction);
+				}
+			},
 			ended: chat => { this.terminals.release(chat); this.edits.release(chat); },
 		});
 		this.translatorHooks = {
@@ -117,7 +125,12 @@ export class TurnFlow {
 		const action = event.action as unknown as TurnAction;
 		switch (event.action.type) {
 			case 'chat/turnStarted':
+				if (this.children.owns(event.chat)) {
+					return CHILD_READ_ONLY;
+				}
 				return this.channels.state<ChatState>(event.chat)?.activeTurn ? TURN_RUNNING : undefined;
+			case 'chat/turnCancelled':
+				return this.children.isNative(event.chat) ? CHILD_UNSTOPPABLE : undefined;
 			case 'chat/toolCallConfirmed': {
 				const active = this.active(event.chat);
 				return active && active.translator.turnId === action.turnId && active.translator.isPending(action.toolCallId) ? undefined : NO_CONFIRMATION;

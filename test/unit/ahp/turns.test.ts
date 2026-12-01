@@ -468,6 +468,7 @@ describe('AHP subagent chats', () => {
 			stateOf: chat => states.get(chat),
 			add: (_parent, chat) => { states.set(chat.resource, chat); added.push(chat); },
 			apply: (chat, action) => { log.push({ chat, action: action as unknown as Record<string, any> }); },
+			summary: () => undefined,
 		});
 		Object.assign(hooks, chats.hooks);
 		const parent = new TurnTranslator(PARENT, 't1', action => { log.push({ chat: PARENT, action: action as unknown as Record<string, any> }); }, hooks);
@@ -562,6 +563,129 @@ describe('AHP subagent chats', () => {
 
 		expect(on(added[0].resource).at(-1)?.type).toBe('chat/turnComplete');
 		expect(chats.translatorFor(added[0].resource)).toBeUndefined();
+	});
+});
+
+describe('AHP subagent chats through the reducers', () => {
+	const SESSION = 'ahp-session:/s';
+	const PARENT = 'ahp-chat:/p';
+	const IN_PROGRESS = 8;
+	const TASK = { sessionUpdate: 'tool_call', toolCallId: 'task-1', title: 'Run task', kind: 'other', rawInput: { name: 'worker', description: 'Says hello', prompt: 'hello' } };
+	const taskCall = (fields: Record<string, unknown> = {}): RunEventWire =>
+		({ type: 'update', hubTool: 'task', subagent: { name: 'worker' }, update: { ...TASK, ...fields } });
+	const fromChild = (event: RunEventWire): RunEventWire => ({ type: 'child', agentId: 'a1', toolCallId: 'task-1', event });
+	const agentCall: RunEventWire = { type: 'update', subagent: { name: 'explorer' }, update: { sessionUpdate: 'tool_call', toolCallId: 'agent-1', title: 'Agent', kind: 'other', rawInput: { description: 'Look around', prompt: 'look' } } };
+	const inner: RunEventWire = { type: 'update', parentToolCallId: 'agent-1', update: { sessionUpdate: 'tool_call', toolCallId: 'inner-1', title: 'Write a', kind: 'edit' } };
+	const innerPermission: RunEventWire = { type: 'request', request: { kind: 'permission', id: 'req-1', title: 'Write a', permissionKind: 'edit', toolCallId: 'inner-1', options: OPTIONS } };
+
+	async function reduced() {
+		const channels = new ChannelStore(await loadReducers());
+		channels.create(SESSION, 'session', { resource: SESSION, title: 's', status: 1, chats: [{ resource: PARENT, title: 'p', status: 1 }] });
+		channels.create(PARENT, 'chat', { resource: PARENT, title: 'p', status: 1, turns: [], workingDirectories: ['file:///w'] });
+		channels.apply(PARENT, { type: 'chat/turnStarted', turnId: 't1', startedAt: 1, message: { text: 'hi' } } as never);
+		const hooks: TranslatorHooks = { reply: () => undefined };
+		const chats = new ChildChats({
+			hooks: () => hooks,
+			stateOf: chat => channels.state<ChatState>(chat),
+			add: (_parent, chat) => {
+				channels.create(chat.resource, 'chat', chat);
+				const { resource, title, status, modifiedAt, origin, interactivity } = chat as unknown as Record<string, unknown>;
+				channels.apply(SESSION, { type: 'session/chatAdded', summary: { resource, title, status, modifiedAt, origin, interactivity } } as never);
+			},
+			apply: (chat, action) => { channels.apply(chat, action); },
+			summary: (chat, changes) => { channels.apply(SESSION, { type: 'session/chatUpdated', chat, changes } as never); },
+		});
+		Object.assign(hooks, chats.hooks);
+		const parent = new TurnTranslator(PARENT, 't1', action => { channels.apply(PARENT, action); }, hooks);
+		parent.runId = 'run-1';
+		const state = (chat: string): any => channels.state(chat);
+		const calls = (chat: string): Array<Record<string, any>> =>
+			((state(chat).activeTurn ?? state(chat).turns.at(-1)).responseParts as any[]).filter(part => part.kind === 'toolCall').map(part => part.toolCall);
+		const summaries = (): Array<Record<string, any>> => state(SESSION).chats;
+		return { chats, parent, channels, state, calls, summaries };
+	}
+
+	it('keeps a native subagent\'s permission on its own chat and answers it on the parent run', async () => {
+		const { chats, parent, calls, summaries } = await reduced();
+		parent.event(agentCall);
+		parent.event(inner);
+		parent.event(innerPermission);
+
+		const chat = summaries()[1].resource;
+		expect(calls(PARENT).map(call => call.toolCallId)).toEqual(['agent-1']);
+		const pending = calls(chat).find(call => call.toolCallId === 'inner-1');
+		expect(pending).toMatchObject({ status: 'pending-confirmation', confirmationTitle: 'Write a' });
+		expect(parent.isPending('inner-1')).toBe(false);
+		const child = chats.translatorFor(chat);
+		expect(child?.runId).toBe('run-1');
+		expect(child?.confirm('inner-1', 'allow', true)).toEqual({ id: 'req-1', permission: { optionId: 'allow' } });
+	});
+
+	it('makes child chats read-only', async () => {
+		const { chats, parent, state, summaries } = await reduced();
+		parent.event(agentCall);
+		const [, child] = summaries();
+
+		expect(child.interactivity).toBe('read-only');
+		expect(state(child.resource).interactivity).toBe('read-only');
+		expect(chats.owns(child.resource)).toBe(true);
+		expect(chats.owns(PARENT)).toBe(false);
+		expect(chats.isNative(child.resource)).toBe(true);
+	});
+
+	it('moves a child chat\'s summary status with its turns', async () => {
+		const { parent, state, summaries } = await reduced();
+		parent.event(taskCall());
+		const chat = summaries()[1].resource;
+		expect(summaries()[1].status).toBe(IN_PROGRESS);
+
+		parent.event(fromChild(text('hi')));
+		expect(summaries()[1].status).toBe(state(chat).status);
+		parent.event(fromChild({ type: 'end', stopReason: 'end_turn' }));
+
+		expect(state(chat).status).not.toBe(IN_PROGRESS);
+		expect(summaries()[1].status).toBe(state(chat).status);
+		expect(summaries()[1].status).not.toBe(IN_PROGRESS);
+	});
+
+	it('drops what a cancelled hub child says until a follow-up starts its next turn', async () => {
+		const { chats, parent, channels, state, summaries } = await reduced();
+		parent.event(taskCall());
+		parent.event(fromChild(text('hi')));
+		const chat = summaries()[1].resource;
+		const turnId = chats.translatorFor(chat)?.turnId as string;
+		chats.cancelled(chat);
+		channels.apply(chat, { type: 'chat/turnCancelled', turnId, duration: 0 } as never);
+
+		parent.event(fromChild(text('late')));
+		parent.event(fromChild({ type: 'end', stopReason: 'end_turn' }));
+		expect(state(chat).activeTurn).toBeUndefined();
+		expect(state(chat).turns).toHaveLength(1);
+		expect(chats.translatorFor(chat)).toBeUndefined();
+
+		parent.event({ type: 'update', hubTool: 'write_agent', update: { sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Run write_agent', kind: 'other', rawInput: { agent_id: 'a1', message: 'again' } } });
+		parent.event(fromChild(text('more')));
+		expect(state(chat).turns).toHaveLength(1);
+		expect(state(chat).activeTurn.message.text).toBe('again');
+	});
+
+	it('links a background task before its child says anything', async () => {
+		const { parent, calls, summaries } = await reduced();
+		parent.event(taskCall());
+		parent.event(taskCall({ sessionUpdate: 'tool_call_update', status: 'completed' }));
+
+		expect(summaries()).toHaveLength(2);
+		const [call] = calls(PARENT);
+		expect(call.content).toContainEqual({ type: 'subagent', resource: summaries()[1].resource, title: 'worker', agentName: 'worker', description: 'Says hello' });
+	});
+
+	it('keeps the link when a running update brings content', async () => {
+		const { parent, calls, summaries } = await reduced();
+		parent.event(taskCall());
+		parent.event(taskCall({ sessionUpdate: 'tool_call_update', status: 'in_progress', content: [{ type: 'content', content: { type: 'text', text: 'working' } }] }));
+
+		const [call] = calls(PARENT);
+		expect(call.content).toEqual([{ type: 'text', text: 'working' }, { type: 'subagent', resource: summaries()[1].resource, title: 'worker', agentName: 'worker', description: 'Says hello' }]);
 	});
 });
 

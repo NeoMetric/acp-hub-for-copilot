@@ -259,6 +259,17 @@ describe('AHP turns through the engine', () => {
 		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats?.map(summary => summary.resource)).toEqual([chat, child]);
 		const stored = new AhpSessionStore(path.join(server.root, 'ahp')).all()[0];
 		expect(stored.chats.map(stored => stored.resource)).toEqual([chat, child]);
+		expect(childState.interactivity).toBe('read-only');
+		const summary = server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats?.find(candidate => candidate.resource === child);
+		expect(summary?.interactivity).toBe('read-only');
+		expect(summary?.status).toBe(childState.status);
+
+		await client.call('subscribe', { channel: child });
+		ask(client, child, 'let me in');
+		await client.waitFor(actions => actions.some(envelope => envelope.rejectionReason !== undefined));
+		expect(client.actions().find(envelope => envelope.rejectionReason !== undefined)?.rejectionReason).toBe('A subagent chat is read-only.');
+		expect(chatState(server, child).turns).toHaveLength(1);
+		expect(chatState(server, child).activeTurn).toBeUndefined();
 	});
 
 	it('rejects a tool call completion that no client tool waits for', async () => {
