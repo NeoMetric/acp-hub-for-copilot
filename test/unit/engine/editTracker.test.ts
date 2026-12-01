@@ -176,4 +176,13 @@ describe('readEditable', () => {
 		expect(readEditable(path.join(root, 'big'))).toBeUndefined();
 		expect(readEditable(root)).toBeUndefined();
 	});
+
+	it('refuses a file that is not valid UTF-8, and keeps a byte order mark in the text', () => {
+		const root = folder();
+		fs.writeFileSync(path.join(root, 'cp1252.txt'), Buffer.from([0x63, 0x61, 0x66, 0xE9]));
+		fs.writeFileSync(path.join(root, 'bom.txt'), Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from('hi\n')]));
+
+		expect(readEditable(path.join(root, 'cp1252.txt'))).toBeUndefined();
+		expect(readEditable(path.join(root, 'bom.txt'))).toBe('﻿hi\n');
+	});
 });

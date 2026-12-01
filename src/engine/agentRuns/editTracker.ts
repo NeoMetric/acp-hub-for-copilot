@@ -46,7 +46,8 @@ export function readEditable(file: string): string | null | undefined {
 		if (!stat.isFile() || stat.size > MAX_EDIT_BYTES) {
 			return undefined;
 		}
-		const text = fs.readFileSync(file, 'utf8');
+		// A file that is not UTF-8 would be written back damaged, and a byte order mark must stay in the text.
+		const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
 		return text.includes('\u0000') ? undefined : text;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
