@@ -241,6 +241,17 @@ describe('RunService', () => {
 		expect(await server.runs.close(runId)).toBe(false);
 	});
 
+	it('a prompt\'s requestId is kept in the log', async () => {
+		const { server, runId } = await open();
+		await server.runs.prompt(runId, { prompt: text('hello'), requestId: 'req-1' }, () => undefined, new AbortController().signal);
+		await server.runs.prompt(runId, { prompt: text('again') }, () => undefined, new AbortController().signal);
+
+		const prompts = server.runs.read(runId)!.entries.filter(entry => entry.type === 'prompt');
+
+		expect(prompts[0]).toMatchObject({ requestId: 'req-1' });
+		expect(prompts[1]).not.toHaveProperty('requestId');
+	});
+
 	it('answers false when it closes a run it does not know', async () => {
 		const server = await start([{ adapter: mockAdapter() }]);
 

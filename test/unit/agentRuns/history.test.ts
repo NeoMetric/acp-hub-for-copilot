@@ -14,6 +14,10 @@ function prompt(turn: number, value: string): RunLogEntryWire {
 	return { at: 1, turn, type: 'prompt', prompt: [{ type: 'text', text: value }] };
 }
 
+function promptWithId(turn: number, value: string, requestId: string): RunLogEntryWire {
+	return { at: 1, turn, type: 'prompt', prompt: [{ type: 'text', text: value }], requestId };
+}
+
 function log(runId: string, entries: RunLogEntryWire[]): RunLogWire {
 	return { runId, agent: 'claude', model: 'claude/sonnet', preset: 'agent-tools', entries };
 }
@@ -43,6 +47,12 @@ describe('historyOf', () => {
 			{ kind: 'markdown', text: 'Done.' },
 		]);
 		expect(turns[2].parts).toEqual([{ kind: 'markdown', text: 'sure' }]);
+	});
+
+	it('a turn carries the requestId of its prompt', () => {
+		const { turns } = historyOf([log('r1', [promptWithId(1, 'hi', 'req-1'), text(1, 'a'), prompt(2, 'no id')])]);
+
+		expect(turns.map(turn => turn.requestId)).toEqual(['req-1', undefined]);
 	});
 
 	it('shows a log with an edit entry as it shows one without', () => {

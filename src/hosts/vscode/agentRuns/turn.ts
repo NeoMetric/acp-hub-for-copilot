@@ -29,6 +29,8 @@ export interface TurnInput {
 	readonly prompt: RunContentBlockWire[];
 	readonly clientTools: RunClientToolWire[];
 	readonly instructions?: AcpPromptSection[];
+	/** The id the editor gave this turn. */
+	readonly requestId?: string;
 }
 
 /** The preset of a chat: the one its first turn stored, else the dropdown's selection; undefined when neither. */
@@ -71,7 +73,7 @@ export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortS
 			return { stopReason: 'cancelled' };
 		}
 		try {
-			return await drive(ports, runId!, prompt, input.model, signal);
+			return await drive(ports, runId!, prompt, input.model, input.requestId, signal);
 		} catch (error) {
 			if (error instanceof RunClosedError && attempt === 0) {
 				fresh = true;
@@ -82,7 +84,7 @@ export async function runTurn(ports: TurnPorts, input: TurnInput, signal: AbortS
 	}
 }
 
-async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWire[], model: string, signal: AbortSignal): Promise<{ stopReason: string }> {
+async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWire[], model: string, requestId: string | undefined, signal: AbortSignal): Promise<{ stopReason: string }> {
 	let stopReason: string | undefined;
 	let failure: string | undefined;
 	const replies: Promise<void>[] = [];
@@ -133,7 +135,7 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 		}
 	};
 	try {
-		await ports.client.prompt(runId, { prompt, model }, onEvent, reading.signal);
+		await ports.client.prompt(runId, { prompt, model, ...(requestId === undefined ? {} : { requestId }) }, onEvent, reading.signal);
 		await Promise.all(replies);
 	} finally {
 		signal.removeEventListener('abort', cancel);

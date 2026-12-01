@@ -9,6 +9,7 @@ import { promptTextOf } from './transcript';
 
 export interface HistoryTurn {
 	readonly prompt: string;
+	readonly requestId?: string;
 	readonly parts: ReadonlyArray<{ kind: 'markdown'; text: string } | { kind: 'tool'; card: ToolCard } | { kind: 'edit'; card: ToolCard; files: Array<{ path: string; editId?: string }> }>;
 }
 
@@ -46,9 +47,10 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 		const renderer = new RunRenderer(surface);
 		let current: number | undefined;
 		let prompt = '';
+		let requestId: string | undefined;
 		const finish = (): void => {
 			if (current !== undefined) {
-				turns.push({ prompt, parts: parts.map(part => part.kind === 'tool' && edited.has(part.card.id) ? { kind: 'edit', card: part.card, files: edited.get(part.card.id)!.map(file => withId(file, edits[part.card.id])) } : part) });
+				turns.push({ prompt, ...(requestId === undefined ? {} : { requestId }), parts: parts.map(part => part.kind === 'tool' && edited.has(part.card.id) ? { kind: 'edit', card: part.card, files: edited.get(part.card.id)!.map(file => withId(file, edits[part.card.id])) } : part) });
 			}
 			parts = [];
 			edited = new Map();
@@ -58,9 +60,11 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 				finish();
 				current = entry.turn;
 				prompt = '';
+				requestId = undefined;
 			}
 			if (entry.type === 'prompt') {
 				prompt = promptTextOf(entry.prompt);
+				requestId = entry.requestId;
 			} else if (entry.type === 'update') {
 				renderer.update(entry.update, entry.clientTool);
 			} else if (entry.type === 'edit') {

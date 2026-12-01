@@ -182,6 +182,8 @@ export interface RunPromptWire {
 	prompt: RunContentBlockWire[];
 	model?: string;
 	instructions?: AcpPromptSection[];
+	/** The client's own id for this turn; the run log keeps it with the prompt. */
+	requestId?: string;
 }
 
 /** One answer a permission request offers. */
@@ -238,7 +240,7 @@ export interface RunOptionsWire {
 }
 
 /** One stored line of a run: a prompt, or an event, with the time and the turn it belongs to. */
-export type RunLogEntryWire = { at: number; turn: number } & ({ type: 'prompt'; prompt: RunContentBlockWire[] } | RunEventWire);
+export type RunLogEntryWire = { at: number; turn: number } & ({ type: 'prompt'; prompt: RunContentBlockWire[]; requestId?: string } | RunEventWire);
 
 /** What `GET /v1/runs/{id}` answers: the run's header and everything stored of it. */
 export interface RunLogWire {

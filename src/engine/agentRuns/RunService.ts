@@ -334,7 +334,7 @@ export class RunService {
 		const onAbort = (): void => this.stopTurn(turn, CLIENT_WENT_AWAY);
 		signal.addEventListener('abort', onAbort, { once: true });
 		try {
-			this.record(run, turn, { type: 'prompt', prompt: input.prompt });
+			this.record(run, turn, { type: 'prompt', prompt: input.prompt, ...(input.requestId === undefined ? {} : { requestId: input.requestId }) });
 			if (signal.aborted) {
 				return;
 			}
@@ -450,7 +450,7 @@ export class RunService {
 		}
 	}
 
-	private record(run: Run, turn: Turn, entry: { type: 'prompt'; prompt: RunContentBlockWire[] } | RunEventWire): void {
+	private record(run: Run, turn: Turn, entry: { type: 'prompt'; prompt: RunContentBlockWire[]; requestId?: string } | RunEventWire): void {
 		try {
 			this.deps.store.append(run.id, { at: Date.now(), turn: turn.number, ...entry });
 		} catch (error) {

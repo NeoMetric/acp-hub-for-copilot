@@ -91,6 +91,7 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 				prompt: await promptOf(request),
 				clientTools,
 				instructions,
+				requestId: request.id,
 			}, abort.signal);
 			await lockPreset(deps, chatContext.chatSessionContext?.inputState, deps.items.get(resource)?.preset);
 			return {};

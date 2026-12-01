@@ -106,6 +106,15 @@ describe('runTurn', () => {
 		expect(shown).toEqual(['ok']);
 	});
 
+	it('the prompt carries the request id', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+
+		await runTurn(ports, input({ requestId: 'req-1' }), NEVER);
+
+		expect(client.prompts[0].input.requestId).toBe('req-1');
+	});
+
 	it('reuses the run on the second turn', async () => {
 		const { client, items, ports } = setup();
 		await openChat(items);
