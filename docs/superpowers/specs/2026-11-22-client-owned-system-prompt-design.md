@@ -363,3 +363,7 @@ cache figures:
 - The per-message Copilot parsing in `src/engine/chat/messages.ts` is the
   same kind of client knowledge in the server. It is out of scope here;
   whether it is the next project, and in what order, is for the owner to say.
+
+## AHP clients
+
+A client may also send its customizations as AHP plugins; the server copies their skills, agents, commands and rules and gives them to each agent through that agent's own mechanism (`src/adapters`), and writes no text of its own. See the [AHP host design](2026-12-01-ahp-host-design.md).

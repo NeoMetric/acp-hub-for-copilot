@@ -1,0 +1,101 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { createHash, randomUUID } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import type { AcpPromptSection } from '../http/wire';
+import type { AhpConnection } from './connection';
+import { ROOT, type Customization } from './protocol';
+
+export interface LoadedPlugins { folders: string[]; rules: AcpPromptSection[]; report: Customization[] }
+type Plugin = Extract<Customization, { type: 'plugin' }> & { nonce?: string };
+type Entry = { name: string; type: 'file' | 'directory' };
+type Cached = { children: Array<{ type: string; id: string; uri: string; name: string }>; paths: string[]; warning?: string };
+const roots = { skills: 'skill', agents: 'agent', commands: 'prompt', rules: 'rule' } as const;
+const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
+const resource = (uri: string, relative: string): string => `${uri.replace(/\/$/, '')}/${relative.split('/').map(encodeURIComponent).join('/')}`;
+const safe = (name: string): boolean => name !== '.' && name !== '..' && name.length > 0 && !/[\\/:]/.test(name) && !path.isAbsolute(name) && !path.win32.isAbsolute(name);
+
+export class PluginLoader {
+	constructor(private readonly dir: string) {}
+
+	async load(conn: AhpConnection, customizations: readonly Customization[]): Promise<LoadedPlugins> {
+		const result: LoadedPlugins = { folders: [], rules: [], report: [] };
+		for (const item of customizations) {
+			if (item.type !== 'plugin') { continue; }
+			const plugin = item as Plugin;
+			if (plugin.enablement?.some(decision => (decision.kind === 'global' || decision.kind === 'session') && !decision.enabled)) { continue; }
+			try {
+				const nonce = plugin.nonce ?? 'none';
+				const segment = safe(nonce) ? nonce : hash(nonce);
+				const folder = path.join(this.dir, 'plugins', hash(plugin.uri), segment);
+				let cached: Cached;
+				try { cached = JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; }
+				catch { cached = await this.copy(conn, plugin, folder); }
+				const rules: AcpPromptSection[] = [];
+				for (const relative of cached.paths.filter(p => p.startsWith('rules/')).sort()) {
+					rules.push({ id: `${plugin.uri}#${relative}`, text: await fs.readFile(path.join(folder, ...relative.split('/')), 'utf8') });
+				}
+				result.folders.push(folder);
+				result.rules.push(...rules);
+				result.report.push({ ...plugin, children: cached.children, load: cached.warning ? { kind: 'degraded', message: cached.warning } : { kind: 'loaded' } } as Customization);
+			} catch (error) {
+				result.report.push({ ...plugin, load: { kind: 'error', message: error instanceof Error ? error.message : String(error) } } as Customization);
+			}
+		}
+		return result;
+	}
+
+	private async copy(conn: AhpConnection, plugin: Plugin, folder: string): Promise<Cached> {
+		const parent = path.dirname(folder);
+		await fs.mkdir(parent, { recursive: true });
+		const temp = path.join(parent, `.partial-${randomUUID()}`);
+		await fs.mkdir(temp);
+		const cached: Cached = { children: [], paths: [] };
+		let count = 0; let bytes = 0;
+		const read = async (relative: string): Promise<Buffer> => {
+			const answer = await conn.request<{ data: string; encoding: string }>('resourceRead', { channel: ROOT, uri: resource(plugin.uri, relative), encoding: 'base64' });
+			if (typeof answer?.data !== 'string' || !['base64', 'utf-8'].includes(answer.encoding)) { throw new Error('Invalid resource response'); }
+			return Buffer.from(answer.data, answer.encoding === 'base64' ? 'base64' : 'utf8');
+		};
+		const walk = async (relative: string, depth: number, type: string): Promise<void> => {
+			if (depth > 6 || cached.warning) { return; }
+			let entries: Entry[];
+			try { ({ entries } = await conn.request<{ entries: Entry[] }>('resourceList', { channel: ROOT, uri: resource(plugin.uri, relative) })); }
+			catch (error) { if (error && typeof error === 'object' && 'code' in error) { return; } throw error; }
+			if (!Array.isArray(entries)) { throw new Error('Invalid directory response'); }
+			for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+				if (!safe(entry.name) || cached.warning) { continue; }
+				const child = `${relative}/${entry.name}`;
+				if (entry.type === 'directory') { await walk(child, depth + 1, type); continue; }
+				if (entry.type !== 'file') { continue; }
+				if (count >= 500) { cached.warning = 'Plugin exceeds the file limit.'; break; }
+				const data = await read(child);
+				if (bytes + data.length > 8 * 1024 * 1024) { cached.warning = 'Plugin exceeds the size limit.'; break; }
+				count++; bytes += data.length;
+				const target = path.join(temp, ...child.split('/'));
+				await fs.mkdir(path.dirname(target), { recursive: true });
+				await fs.writeFile(target, data);
+				cached.paths.push(child);
+				cached.children.push({ type, id: `${plugin.uri}#${child}`, uri: resource(plugin.uri, child), name: entry.name });
+			}
+		};
+		try {
+			let manifest: Record<string, unknown> = {};
+			for (const source of ['.claude-plugin/plugin.json', '.plugin/plugin.json', 'plugin.json']) {
+				try { manifest = JSON.parse((await read(source)).toString('utf8')) as Record<string, unknown>; break; } catch { /* Try the next manifest. */ }
+			}
+			for (const [root, type] of Object.entries(roots)) { await walk(root, 0, type); }
+			await fs.mkdir(path.join(temp, '.claude-plugin'), { recursive: true });
+			await fs.writeFile(path.join(temp, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: typeof manifest.name === 'string' ? manifest.name : plugin.name, ...(typeof manifest.description === 'string' ? { description: manifest.description } : {}), ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}) }));
+			await fs.writeFile(path.join(temp, '.ahp-cache.json'), JSON.stringify(cached));
+			try { await fs.rename(temp, folder); } catch (error) {
+				try { return JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; } catch { throw error; }
+			}
+			return cached;
+		} finally { await fs.rm(temp, { recursive: true, force: true }); }
+	}
+}

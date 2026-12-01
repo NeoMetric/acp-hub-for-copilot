@@ -16,6 +16,8 @@ In that code, never add:
 
 The system prompt and everything injected into it are the client's responsibility. The client sends the prompt; the server applies it through each agent's own mechanism and writes no text of its own.
 
+A client may also send its customizations as AHP plugins; the server copies their skills, agents, commands and rules and gives them to each agent through that agent's own mechanism (`src/adapters`), and writes no text of its own.
+
 Client-specific code lives only under that client's host folder. For VS Code that is `src/hosts/vscode`, bundled into `dist/extension.js`.
 
 Agent knowledge is not client knowledge. How an agent names tools, takes a system prompt or reports usage belongs in `src/adapters` and `registry/agents.json`, written so that it holds for any client.

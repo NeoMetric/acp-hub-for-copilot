@@ -13,6 +13,7 @@ import {
 	loadClientDispatchable, ROOT, type ActionEnvelope, type ChatState, type SessionConfigSchema, type SessionState,
 	type SessionSummary, type StateAction, type TerminalState
 } from './protocol';
+import { PluginLoader, type LoadedPlugins } from './plugins';
 import { AhpSessionStore, type StoredRun, type StoredSession } from './sessionStore';
 
 type Log = (message: string, level?: 'debug' | 'info' | 'warn' | 'error') => void;
@@ -207,11 +208,13 @@ export class Sessions {
 	/** Set by the turn logic; every hook is a no-op until then. */
 	readonly hooks: SessionHooks = {};
 	private readonly store: AhpSessionStore;
+	private readonly plugins: PluginLoader;
 	private readonly entries = new Map<string, Entry>();
 	private readonly sessionOfChat = new Map<string, string>();
 	private order = 0;
 
 	constructor(private readonly host: SessionsHost, private readonly deps: SessionsDeps) {
+		this.plugins = new PluginLoader(deps.storeDir);
 		this.store = new AhpSessionStore(deps.storeDir, message => deps.log(message, 'debug'));
 		host.channels.onEnvelope(envelope => this.persistAfter(envelope));
 	}
@@ -224,6 +227,25 @@ export class Sessions {
 		handlers.set('fetchTurns', (_connection, params) => Promise.resolve(this.fetchTurns(params)));
 		handlers.set('disposeSession', (_connection, params) => this.dispose(params));
 		handlers.set('dispatchAction', (connection, params) => this.dispatch(connection, params));
+	}
+
+	/** Resolves each active client's plugins using that client's connection. */
+	async loadPlugins(state: SessionState | undefined): Promise<LoadedPlugins> {
+		const all: LoadedPlugins = { folders: [], rules: [], report: [] };
+		for (const client of state?.activeClients ?? []) {
+			const customizations = client.customizations ?? [];
+			if (customizations.length === 0) { continue; }
+			const conn = [...this.host.connections()].find(candidate => candidate.clientId === client.clientId);
+			if (!conn) {
+				all.report.push(...customizations.map(item => ({ ...item, clientId: client.clientId, load: { kind: 'error' as const, message: 'Client is disconnected.' } } as unknown as LoadedPlugins['report'][number])));
+				continue;
+			}
+			const loaded = await this.plugins.load(conn, customizations);
+			all.folders.push(...loaded.folders);
+			all.rules.push(...loaded.rules);
+			all.report.push(...loaded.report.map(item => ({ ...item, clientId: client.clientId })));
+		}
+		return all;
 	}
 
 	/** The run a chat uses, if one has been recorded. */

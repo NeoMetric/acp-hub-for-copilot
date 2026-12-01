@@ -64,6 +64,23 @@ const cancel = (client: AhpClient, chat: string, turnId: string): void =>
 	client.dispatch(chat, { type: 'chat/turnCancelled', turnId, duration: 0 } as unknown as StateAction);
 
 describe('AHP turns through the engine', () => {
+	it('gives the agent the rules and plugin folders', async () => {
+		const seen: Array<{ plugins?: readonly string[]; systemPromptAppend?: string }> = [];
+		const adapter = { ...mockAdapter(), sessionParams: (input: { plugins?: readonly string[]; systemPromptAppend?: string }) => { seen.push(input); return {}; } };
+		const server = await start([{ adapter }], { token: 't', models: MODELS });
+		const client = await open(server);
+		client.onRequest('resourceList', params => ({ entries: (params as { uri: string }).uri.endsWith('/rules') ? [{ name: 'one.md', type: 'file' }] : [] }));
+		client.onRequest('resourceRead', params => ({ encoding: 'utf-8', data: (params as { uri: string }).uri.endsWith('/rules/one.md') ? 'client rule' : '{}' }));
+		await client.call('createSession', { channel: 'ahp-session:/s1', provider: 'mock', workingDirectories: [pathToFileURL(server.root).href], activeClient: { clientId: 'c1', tools: [], customizations: [{ type: 'plugin', id: 'p', uri: 'opaque:/p', name: 'P' }] } });
+		const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: 'ahp-session:/s1' });
+		const chat = snapshot.state.defaultChat as string;
+		await client.call('subscribe', { channel: chat });
+		const turn = ask(client, chat, 'hello');
+		await client.waitFor(has('chat/turnComplete', turn));
+		expect(seen[0].systemPromptAppend).toContain('client rule');
+		expect(seen[0].plugins).toHaveLength(1);
+		expect(client.actions().some(({ action }) => action.type === 'session/customizationsChanged')).toBe(true);
+	});
 	it('runs a turn end to end', async () => {
 		const server = await started();
 		const client = await open(server);

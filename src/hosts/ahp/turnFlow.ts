@@ -289,9 +289,12 @@ export class TurnFlow {
 		const folder = sessionState?.workingDirectories?.[0];
 		const values = (sessionState?.config as { values?: Record<string, unknown> } | undefined)?.values ?? {};
 		const model = message.model?.id ?? this.runs.models().find(candidate => candidate.agent === chatState?.provider)?.id ?? '';
+		const loaded = await this.sessions.loadPlugins(sessionState);
+		this.apply(session, { type: 'session/customizationsChanged', customizations: loaded.report } as unknown as StateAction);
 		const created = await this.runs.create(
-			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: String(values.preset ?? ''), clientTools: clientToolsOf(activeToolsOf(sessionState)) },
+			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: String(values.preset ?? ''), clientTools: clientToolsOf(activeToolsOf(sessionState)), instructions: loaded.rules },
 			{
+				plugins: loaded.folders,
 				resume: agentSessionId === undefined ? undefined : {
 					sessionId: agentSessionId,
 					onFresh: () => this.apply(chat, { type: 'chat/responsePart', turnId: flow.turnId, part: { kind: 'systemNotification', content: STARTS_FRESH } } as unknown as StateAction),
