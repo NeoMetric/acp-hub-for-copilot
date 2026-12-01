@@ -259,11 +259,37 @@ not the agent already wrote, and needs no agent cooperation.
 
 ### Subagents (hybrid)
 
-- **Hub route:** The Agent Runs API offers every agent an MCP tool `run_subagent(agent, model, task)`. Its
-  description lists the enabled agents and models, and says which ones the agent's native subagent
-  tool can already reach. The hub opens a child run in the same folder, with the same
-  preset and the parent's allow-for-session grants. It streams the child's events as `subagent` plus
-  nested tool calls, and returns the child's final answer as the tool result.
+- **Hub route: the `task` family (revised with the user, 2026-12-01).** The hub offers every agent the
+  same subagent tools that the Copilot CLI agent has built in, under the same names and with the same
+  behaviour. Models already know this shape. Copilot CLI's own tools live inside its program and no
+  client or server can call them, so the hub implements the family itself, client-neutrally, in
+  `src/engine`. The tools reach the agent through the run's MCP bridge as hub-owned tools, next to the
+  client's tools.
+
+  | Tool | What it does |
+  |---|---|
+  | `task(name, description, prompt, model?, reasoning_effort?, mode)` | Opens a child run. `mode: sync` waits and returns the child's final answer. `mode: background` returns an `agent_id` at once. |
+  | `read_agent(agent_id, since_turn?, wait?, timeout?)` | The child's status (running, idle, completed, failed, cancelled) and its turns. With `wait`, it blocks until the child is idle or the timeout passes. |
+  | `write_agent(agent_id, message)` | Sends an idle child a follow-up, which becomes its next turn. The child keeps its context. |
+  | `list_agents()` | This run's children, with their ids, names, models and statuses. |
+  | `stop_agent(agent_id)` | Cancels a running child. |
+
+  - **Which agent runs a child:** `model` is a hub model id such as `codex/gpt-6.1-sol`. It defaults to
+    the parent's model. Any enabled hub agent can run a child, using its own tools and the parent's
+    preset name with that agent's contents.
+  - **Where a child runs:** in the parent's folder, with the parent's client tools.
+  - **What a child returns:** its final answer is the tool result (`sync`) or what `read_agent`
+    returns (`background`).
+  - **How a child's events reach the client:** they travel in the parent's turn stream, tagged with
+    the child's id. That covers its updates, permissions, client tool calls and edits. The client
+    answers them as it answers the parent's.
+  - **Background children outlive the agent's reply but not the client's turn (my call).** When the
+    parent's prompt ends while background children still run, the turn stays open. As each child
+    finishes, the hub sends the parent a short neutral notice naming the child, as a new prompt in
+    the same turn, the way Copilot CLI wakes its agent. The turn ends once the parent has replied
+    and no child is running. Stopping the turn stops every child.
+  - **The `task` description:** it lists the enabled agents and models, and says which models the
+    agent's native subagent tool already reaches.
 - **Native route: Claude only in V1** (G2, G3).
   - Claude's adapter normalizes `subagent_update` and child-session tool calls into `subagent`
     events. Claude's native child can pick `haiku`, `sonnet` or `opus` (seen as
@@ -276,13 +302,19 @@ not the agent already wrote, and needs no agent cooperation.
     or through `session/load`.
   - Both are therefore turned off in presets, and their children use the hub route.
 - **Routing:** a preference written into the tool description, not enforced.
-- **Limits (my call):** depth 2, at most 3 children running per root session. Read-only children may
-  run in parallel, and children that edit run one at a time.
+- **Limits (my call):** depth 2, so a child may start children of its own but theirs may not. At most
+  3 children run at once per root run; a `task` beyond that waits for a slot. Edits made by children
+  go through the same one-at-a-time edit queue as the parent's.
 - **Cancel:** cancelling the parent explicitly cancels every tracked child by id, both hub and native.
   It never assumes an agent cascades. A child that is denied or cancelled reports back to its parent
   so the parent never waits forever (seen with Codex).
-- The Agent Runs view renders each child as a native subagent card (`ChatSubagentToolInvocationData`, both parent and
-  child with `enablePartialUpdate`). This is verified with synthetic events.
+- **How a child looks (user: "ditto Copilot style"):** the Agent Runs view renders each child as
+  VS Code's subagent card (`ChatSubagentToolInvocationData`, with `enablePartialUpdate` on both parent
+  and child). The child's tool calls are nested inside it through `subAgentInvocationId`, which is the
+  id of the `task` call. This applies to hub children and to Claude's native ones. `read_agent`,
+  `write_agent`, `list_agents` and `stop_agent` show as small cards that name the child.
+- **VS Code's `runSubagent` is not offered** in ACP Hub chats. It runs children on the Local
+  harness's agent, which the `task` family replaces. The view leaves it out of the client tools.
 
 ### History
 
