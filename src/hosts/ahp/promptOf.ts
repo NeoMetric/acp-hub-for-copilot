@@ -12,6 +12,7 @@ interface Attachment {
 	uri?: string;
 	data?: string;
 	contentType?: string;
+	modelRepresentation?: string;
 }
 
 /** The prompt a user's message makes: its text, then the attachments the agent can read. */
@@ -31,7 +32,7 @@ export function promptOf(message: Message): RunContentBlockWire[] {
 				}
 				break;
 			case 'simple':
-				blocks.push({ type: 'text', text: label });
+				blocks.push({ type: 'text', text: attachment.modelRepresentation ?? label });
 				break;
 		}
 	}

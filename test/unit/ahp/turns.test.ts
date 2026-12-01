@@ -164,6 +164,20 @@ describe('AHP turn translation', () => {
 		expect(actions).toEqual([]);
 	});
 
+	it('no longer waits for a confirmation once the turn was cancelled or failed', () => {
+		const cancelled = translator().turn;
+		cancelled.event(permission());
+		cancelled.cancel();
+		expect(cancelled.isPending('call-1')).toBe(false);
+		expect(cancelled.confirm('call-1', undefined, true)).toBeUndefined();
+
+		const failed = translator().turn;
+		failed.event(permission());
+		failed.event({ type: 'error', message: 'boom' });
+		expect(failed.isPending('call-1')).toBe(false);
+		expect(failed.confirm('call-1', undefined, true)).toBeUndefined();
+	});
+
 	it('ends a failed turn with chat/error', () => {
 		const { turn, actions } = translator();
 		turn.event({ type: 'error', message: 'boom' });
@@ -183,7 +197,8 @@ describe('AHP prompt', () => {
 				{ type: 'resource', label: 'a.ts', uri: 'file:///a.ts' },
 				{ type: 'embeddedResource', label: 'n.txt', data: Buffer.from('note').toString('base64'), contentType: 'text/plain' },
 				{ type: 'embeddedResource', label: 'p.png', data: 'AAAA', contentType: 'image/png' },
-				{ type: 'simple', label: 'selection' },
+				{ type: 'simple', label: 'selection', modelRepresentation: 'lines 3-5 of a.ts' },
+				{ type: 'simple', label: 'note' },
 				{ type: 'annotations', label: 'x', resource: 'ahp-annotations:/1' },
 			],
 		} as unknown as Message;
@@ -192,7 +207,8 @@ describe('AHP prompt', () => {
 			{ type: 'text', text: 'look' },
 			{ type: 'resource_link', uri: 'file:///a.ts', name: 'a.ts' },
 			{ type: 'resource', resource: { uri: 'n.txt', text: 'note', mimeType: 'text/plain' } },
-			{ type: 'text', text: 'selection' },
+			{ type: 'text', text: 'lines 3-5 of a.ts' },
+			{ type: 'text', text: 'note' },
 		]);
 	});
 });

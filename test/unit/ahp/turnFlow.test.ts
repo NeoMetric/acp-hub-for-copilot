@@ -137,6 +137,9 @@ describe('AHP turns through the engine', () => {
 		const second = await open(server, 'c2');
 		const { snapshot } = await second.call<{ snapshot: { state: ChatState } }>('subscribe', { channel: chat });
 		expect(snapshot.state.activeTurn?.id).toBe(turnId);
+		// The slow agent says one thing and waits, so the engine still holding the turn is what shows it is alive.
+		const runId = server.ahp.sessions.runOf(chat)?.runId as string;
+		expect(() => server.runs.begin(runId, { prompt: [{ type: 'text', text: 'x' }] }, () => undefined, new AbortController().signal)).toThrow(/already running/);
 		cancel(second, chat, turnId);
 		await second.waitFor(has('chat/turnCancelled', turnId));
 
@@ -160,11 +163,25 @@ describe('AHP turns through the engine', () => {
 		await two.waitFor(has('chat/toolCallConfirmed'));
 		two.dispatch(chat, answer(false));
 		await two.waitFor(has('chat/turnComplete', turnId));
-		await one.waitFor(actions => actions.some(envelope => envelope.rejectionReason !== undefined));
+		await two.waitFor(actions => actions.some(envelope => envelope.rejectionReason !== undefined));
 
 		const confirmations = two.actions().filter(({ action }) => action.type === 'chat/toolCallConfirmed');
 		expect(confirmations.map(envelope => envelope.rejectionReason === undefined)).toEqual([true, false]);
 		expect(textOf(chatState(server, chat).turns[0] as never)).toContain('allow_once');
+	});
+
+	it('rejects a confirmation that comes after the turn was cancelled', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const turnId = ask(client, chat, 'permission');
+		await client.waitFor(has('chat/toolCallReady'));
+		cancel(client, chat, turnId);
+		await client.waitFor(has('chat/turnCancelled', turnId));
+		client.dispatch(chat, { type: 'chat/toolCallConfirmed', turnId, toolCallId: 'call-1', approved: true, confirmed: 'user-action', selectedOptionId: 'allow_once' } as unknown as StateAction);
+		await client.waitFor(actions => actions.some(envelope => envelope.rejectionReason !== undefined));
+
+		expect(client.actions().find(envelope => envelope.rejectionReason !== undefined)?.rejectionReason).toBe('No confirmation is waiting for this tool call.');
 	});
 
 	it('continues in a new run after the run was closed', async () => {

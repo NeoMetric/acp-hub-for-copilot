@@ -146,6 +146,7 @@ export class TurnTranslator {
 	/** Stops saying anything; the turn was cancelled and the chat has already ended it. */
 	cancel(): void {
 		this.cancelled = true;
+		this.waiting.clear();
 	}
 
 	/** Ends the turn as complete, unless it was cancelled or has already ended. */
@@ -167,6 +168,7 @@ export class TurnTranslator {
 
 	private fail(message: string): void {
 		this.finished = true;
+		this.waiting.clear();
 		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
 	}
 
