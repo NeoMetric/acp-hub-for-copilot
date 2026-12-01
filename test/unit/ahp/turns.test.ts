@@ -264,6 +264,17 @@ describe('AHP terminals and edits', () => {
 		expect(edit.before.content.uri).toMatch(/^ahp-hub-content:\/s\/\d+$/);
 	});
 
+	it('lets go of the edits of a call that never completed', async () => {
+		const contents: Record<string, string> = {};
+		const sessions = { sessionOf: () => SESSION, addTerminal: () => undefined, persist: () => undefined, contentsOf: () => contents };
+		const edits = new EditRecorder(sessions);
+		const context = { chat: CHAT, turnId: 't1', apply: () => undefined };
+		edits.record({ toolCallId: 'e', path: path.join(os.tmpdir(), 'a.txt'), before: 'a\n', after: 'b\n' }, context);
+		edits.release(CHAT);
+
+		expect(edits.contentFor('e', context)).toEqual([]);
+	});
+
 	it('marks a created file without before', async () => {
 		const { turn, actions } = await wired();
 		const file = path.join(os.tmpdir(), 'new.txt');
@@ -297,15 +308,31 @@ describe('AHP client tool calls', () => {
 		return { turn, actions };
 	}
 
-	it('readies a call the agent showed again with the client as contributor', () => {
+	it('starts a labelled call with the client as contributor and readies it when the request comes', () => {
 		const { turn, actions } = clientTurn();
 		turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
+		expect(types(actions)).toEqual(['chat/toolCallStart']);
+		expect(actions[0]).toMatchObject({ toolCallId: 'hub-1', contributor: { kind: 'client', clientId: 'c1' } });
+
+		turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call_update', toolCallId: 'hub-1', status: 'completed' } });
+		expect(types(actions)).toEqual(['chat/toolCallStart']);
+
+		turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+		expect(types(actions)).toEqual(['chat/toolCallStart', 'chat/toolCallReady']);
+		expect(actions[1]).toMatchObject({ toolCallId: 'hub-1', confirmed: 'not-needed', toolInput: '{"a":1}' });
+		expect(turn.isClientPending('hub-1')).toBe(true);
+	});
+
+	it('answers a request for a call that is already done with an error result', () => {
+		const replies: unknown[] = [];
+		const turn = new TurnTranslator('ahp-chat:/c', 't1', () => undefined, { reply: (_run, reply) => { replies.push(reply); }, clientOf: () => 'c1' });
+		turn.runId = 'run-1';
+		turn.event({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Done', kind: 'other' } });
+		turn.event({ type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'hub-1', status: 'completed' } });
 		turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
 
-		expect(types(actions)).toEqual(['chat/toolCallStart', 'chat/toolCallReady', 'chat/toolCallReady']);
-		expect(actions[0].contributor).toBeUndefined();
-		expect(actions[2]).toMatchObject({ toolCallId: 'hub-1', contributor: { kind: 'client', clientId: 'c1' }, confirmed: 'not-needed', toolInput: '{"a":1}' });
-		expect(turn.isClientPending('hub-1')).toBe(true);
+		expect(replies).toEqual([{ id: 'r1', toolResult: { content: [], isError: true } }]);
+		expect(turn.isClientPending('hub-1')).toBe(false);
 	});
 
 	it('starts a call of its own when the agent showed none', () => {

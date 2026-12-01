@@ -335,7 +335,9 @@ export class Sessions {
 			}
 		}
 		for (const [uri, terminal] of Object.entries(record.terminals)) {
-			channels.create(uri, 'terminal', terminal);
+			// The process went with the host.
+			const gone = terminal.lifecycle.status === 'exited' ? terminal : { ...terminal, lifecycle: { status: 'exited' } as TerminalState['lifecycle'] };
+			channels.create(uri, 'terminal', gone);
 		}
 		const chats = record.chats.map(chat => channels.state<ChatState>(chat.resource) as ChatState);
 		const session: SessionState = {

@@ -50,6 +50,7 @@ export class TurnFlow {
 	readonly translatorHooks: TranslatorHooks;
 	private readonly flows = new Map<string, Flow>();
 	private readonly terminals: TerminalRecorder;
+	private readonly edits: EditRecorder;
 
 	constructor(
 		private readonly sessions: Sessions,
@@ -58,11 +59,12 @@ export class TurnFlow {
 		private readonly log: Log
 	) {
 		this.terminals = new TerminalRecorder(channels, sessions);
+		this.edits = new EditRecorder(sessions);
 		this.translatorHooks = {
 			reply: (runId, reply) => { this.runs.reply(runId, reply); },
 			clientOf: (name, context) => ownerOfTool(this.sessionStateOf(context.chat), name),
 			terminals: this.terminals,
-			edits: new EditRecorder(sessions),
+			edits: this.edits,
 		};
 	}
 
@@ -204,6 +206,7 @@ export class TurnFlow {
 			flow.translator.event({ type: 'error', message: errorText(error) });
 		} finally {
 			this.terminals.release(chat);
+			this.edits.release(chat);
 			if (this.flows.get(chat) === flow) {
 				this.flows.delete(chat);
 			}

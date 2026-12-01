@@ -51,6 +51,8 @@ function within(root: string, target: string): boolean {
 	return candidate === base || candidate.startsWith(prefix);
 }
 
+const isUnc = (target: string): boolean => process.platform === 'win32' && /^[\\/]{2}/.test(target);
+
 const denied = (uri: string): RpcError => new RpcError(PERMISSION_DENIED, `The resource ${uri} is outside the folders of the sessions.`);
 
 /**
@@ -169,6 +171,11 @@ export class Resources {
 		} catch {
 			throw new RpcError(INVALID_PARAMS, `The resource ${uri} is not a valid file URI.`);
 		}
+		const folders = this.sessions.folders();
+		if (isUnc(lexical) && !folders.some(isUnc)) {
+			// Resolving a network path would open a connection to its host.
+			throw denied(uri);
+		}
 		let real: string;
 		try {
 			real = await realpathOf(lexical);
@@ -179,7 +186,7 @@ export class Resources {
 			}
 			throw fsError(error, uri);
 		}
-		for (const folder of this.sessions.folders()) {
+		for (const folder of folders) {
 			const root = await realpathOf(folder).catch(() => undefined);
 			if (root !== undefined && within(root, real)) {
 				return { real, lexical, inSession: true };
@@ -217,7 +224,7 @@ export class Resources {
 			const bytes = await fs.promises.readFile(real);
 			if (params.encoding !== 'base64') {
 				try {
-					return { data: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'utf-8', contentType: 'text/plain' };
+					return { data: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), encoding: 'utf-8', contentType: 'text/plain' };
 				} catch {
 					// Not text; it goes as bytes.
 				}
@@ -250,6 +257,12 @@ export class Resources {
 			}
 			if (typeof params.ifMatch === 'string' && (!existing || etagOf(existing) !== params.ifMatch)) {
 				throw new RpcError(CONFLICT, `The resource ${uri} has changed.`);
+			}
+			const atEnd = params.mode === 'append' && !(typeof params.position === 'number' && params.position > 0);
+			if (atEnd) {
+				// The file system appends atomically, so concurrent appenders do not lose each other's data.
+				await fs.promises.writeFile(real, bytes, { flag: params.createOnly === true ? 'ax' : 'a' });
+				return {};
 			}
 			const partial = params.mode === 'append' || params.mode === 'insert' || (typeof params.position === 'number' && params.position > 0);
 			const old = existing && partial ? await fs.promises.readFile(real) : Buffer.alloc(0);
@@ -295,7 +308,8 @@ export class Resources {
 				...(own.isDirectory() ? {} : { size: own.size }),
 				mtime: own.mtime.toISOString(),
 				ctime: own.birthtime.toISOString(),
-				etag: etagOf(own),
+				// A write compares against the target, which is what it changes, so the etag is the target's.
+				etag: etagOf(stat),
 			};
 		} catch (error) {
 			throw fsError(error, uri);

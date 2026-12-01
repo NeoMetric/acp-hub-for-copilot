@@ -130,6 +130,50 @@ describe('AHP resources', () => {
 		}
 	});
 
+	it('keeps every concurrent append', async () => {
+		const { client, folder } = await opened();
+		const file = path.join(folder, 'log.txt');
+		fs.writeFileSync(file, 'start\n');
+		const lines = Array.from({ length: 20 }, (_, index) => `line${index}\n`);
+		await Promise.all(lines.map(line => write(client, urlOf(file), line, { mode: 'append' })));
+
+		const written = fs.readFileSync(file, 'utf8');
+		expect(written.startsWith('start\n')).toBe(true);
+		expect(written.split('\n').slice(1, -1).sort()).toEqual(lines.map(line => line.trim()).sort());
+	});
+
+	it('keeps a byte order mark through a read and write', async () => {
+		const { client, folder } = await opened();
+		const file = path.join(folder, 'bom.txt');
+		fs.writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hi')]));
+		const { data } = await read(client, urlOf(file));
+		expect(data).toBe('﻿hi');
+
+		await write(client, urlOf(file), data);
+		expect([...fs.readFileSync(file)]).toEqual([0xef, 0xbb, 0xbf, 0x68, 0x69]);
+	});
+
+	it('matches the etag of a symlink to its target', async () => {
+		const { client, folder } = await opened();
+		const target = path.join(folder, 'target.txt');
+		fs.writeFileSync(target, 'one');
+		try {
+			fs.symlinkSync(target, path.join(folder, 'alias.txt'), 'file');
+		} catch {
+			return;
+		}
+		const { etag } = await client.call<{ etag: string }>('resourceResolve', { channel: ROOT, uri: urlOf(path.join(folder, 'alias.txt')), followSymlinks: false });
+		await write(client, urlOf(target), 'two', { ifMatch: etag });
+		expect(fs.readFileSync(target, 'utf8')).toBe('two');
+	});
+
+	it.skipIf(process.platform !== 'win32')('refuses a network path unless a session folder is one', async () => {
+		const { client } = await opened();
+
+		expect(await codeOf(read(client, 'file://ahp-unc-test.invalid/share/x.txt'))).toBe(-32009);
+		expect(await codeOf(client.call('resourceResolve', { channel: ROOT, uri: 'file://ahp-unc-test.invalid/share' }))).toBe(-32009);
+	});
+
 	it('answers -32008 for a missing file', async () => {
 		const { client, folder } = await opened();
 

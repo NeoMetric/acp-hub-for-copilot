@@ -87,6 +87,8 @@ export class TurnTranslator {
 	private readonly waiting = new Map<string, Waiting>();
 	/** The request of each client tool call that waits for its client's result. */
 	private readonly clientCalls = new Map<string, string>();
+	/** Client tool calls started from the agent's update, readied when the engine's request for them arrives. */
+	private readonly deferred = new Set<string>();
 	private part: { kind: 'markdown' | 'reasoning'; id: string } | undefined;
 	private cancelled = false;
 	private finished = false;
@@ -134,7 +136,7 @@ export class TurnTranslator {
 				if ((event.parentToolCallId !== undefined || event.subagent !== undefined) && this.hooks.childChat?.(event, this.context)) {
 					return;
 				}
-				this.update(event.update);
+				this.update(event.update, event.clientTool);
 				break;
 			case 'child':
 				this.hooks.childChat?.(event, this.context);
@@ -177,6 +179,7 @@ export class TurnTranslator {
 		this.cancelled = true;
 		this.waiting.clear();
 		this.clientCalls.clear();
+		this.deferred.clear();
 	}
 
 	/** Ends the turn as complete, unless it was cancelled or has already ended. */
@@ -185,6 +188,8 @@ export class TurnTranslator {
 			return;
 		}
 		this.finished = true;
+		// A client call that never got its request is cancelled by the chat when the turn ends.
+		this.deferred.clear();
 		this.emit({ type: 'chat/turnComplete', duration: this.duration() } as unknown as StateAction);
 	}
 
@@ -200,10 +205,11 @@ export class TurnTranslator {
 		this.finished = true;
 		this.waiting.clear();
 		this.clientCalls.clear();
+		this.deferred.clear();
 		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
 	}
 
-	private update(update: Record<string, unknown>): void {
+	private update(update: Record<string, unknown>, clientTool?: string): void {
 		switch (update.sessionUpdate) {
 			case 'agent_message_chunk':
 				this.chunk('markdown', update.content);
@@ -212,10 +218,10 @@ export class TurnTranslator {
 				this.chunk('reasoning', update.content);
 				break;
 			case 'tool_call':
-				this.toolCall(update);
+				this.toolCall(update, clientTool);
 				break;
 			case 'tool_call_update':
-				this.toolCallUpdate(update);
+				this.toolCallUpdate(update, clientTool);
 				break;
 		}
 	}
@@ -255,31 +261,36 @@ export class TurnTranslator {
 	}
 
 	/** Starts and readies the call of an agent's update; a shell command also gets its terminal. */
-	private open(toolCallId: string, update: Record<string, unknown>): Tool {
-		// A client tool call has no contributor yet: the client runs it only once the engine has asked for its result.
+	private open(toolCallId: string, update: Record<string, unknown>, clientTool?: string): Tool {
+		const contributor = clientTool === undefined ? undefined : this.contributorOf(clientTool);
+		if (contributor) {
+			// Client execution is owned from the start; the client runs the call once it is ready, when the engine's request arrives.
+			this.deferred.add(toolCallId);
+			return this.start(toolCallId, stringOf(update.title), stringOf(update.kind), contributor);
+		}
 		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
 		this.ready(toolCallId, tool, update.rawInput);
 		this.changeContent(toolCallId, update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) : undefined);
 		return tool;
 	}
 
-	private toolCall(update: Record<string, unknown>): void {
+	private toolCall(update: Record<string, unknown>, clientTool?: string): void {
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId !== undefined && !this.tools.has(toolCallId)) {
-			this.open(toolCallId, update);
+			this.open(toolCallId, update, clientTool);
 		}
 	}
 
-	private toolCallUpdate(update: Record<string, unknown>): void {
+	private toolCallUpdate(update: Record<string, unknown>, clientTool?: string): void {
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId === undefined) {
 			return;
 		}
-		const tool = this.tools.get(toolCallId) ?? this.open(toolCallId, update);
+		const tool = this.tools.get(toolCallId) ?? this.open(toolCallId, update, clientTool);
 		if (tool.status === 'cancelled' || tool.status === 'done') {
 			return;
 		}
-		if (this.clientCalls.has(toolCallId)) {
+		if (this.deferred.has(toolCallId) || this.clientCalls.has(toolCallId)) {
 			// The client runs this call and completes it; what the agent reports of it is not the result.
 			return;
 		}
@@ -317,13 +328,19 @@ export class TurnTranslator {
 
 	private clientRequest(request: Extract<RunRequestWire, { kind: 'client_tool_call' }>): void {
 		const toolCallId = request.toolCallId ?? `client-${request.id}`;
+		const known = this.tools.get(toolCallId);
 		const contributor = this.contributorOf(request.name);
-		const tool = this.tools.get(toolCallId) ?? this.start(toolCallId, request.name, undefined, contributor);
-		if (tool.status === 'done' || tool.status === 'cancelled') {
+		const tool = known ?? this.start(toolCallId, request.name, undefined, contributor);
+		if (tool.status === 'done' || tool.status === 'cancelled' || this.clientCalls.has(toolCallId)) {
+			// Nobody will run this call, so the engine is told instead of left waiting.
+			if (this.runId !== undefined) {
+				this.hooks.reply(this.runId, { id: request.id, toolResult: { content: [], isError: true } });
+			}
 			return;
 		}
+		this.deferred.delete(toolCallId);
 		this.clientCalls.set(toolCallId, request.id);
-		this.ready(toolCallId, tool, request.input, contributor);
+		this.ready(toolCallId, tool, request.input, known === undefined ? contributor : undefined);
 	}
 
 	private permissionRequest(request: Extract<RunRequestWire, { kind: 'permission' }>): void {

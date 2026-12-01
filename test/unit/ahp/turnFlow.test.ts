@@ -217,10 +217,11 @@ describe('AHP turns through the engine', () => {
 		const chat = snapshot.state.defaultChat as string;
 		await client.call('subscribe', { channel: chat });
 		const turnId = ask(client, chat, 'emit:[{"call":{"name":"read_thing","arguments":{}}}]');
-		await client.waitFor(actions => actions.some(({ action }) => action.type === 'chat/toolCallReady' && (action as unknown as { contributor?: unknown }).contributor !== undefined));
+		await client.waitFor(has('chat/toolCallReady', turnId));
 
-		const ready = client.actions().map(({ action }) => action as unknown as { type: string; toolCallId: string; contributor?: unknown }).filter(action => action.type === 'chat/toolCallReady').at(-1);
-		expect(ready?.contributor).toEqual({ kind: 'client', clientId: 'c1' });
+		const ready = client.actions().map(({ action }) => action as unknown as { type: string; toolCallId: string }).filter(action => action.type === 'chat/toolCallReady').at(-1);
+		const running = chatState(server, chat).activeTurn?.responseParts.find(part => part.kind === 'toolCall') as unknown as { toolCall: { status: string; toolCallId: string; contributor?: unknown } };
+		expect(running.toolCall).toMatchObject({ status: 'running', toolCallId: ready?.toolCallId, contributor: { kind: 'client', clientId: 'c1' } });
 		client.dispatch(chat, { type: 'chat/toolCallComplete', turnId, toolCallId: ready?.toolCallId, result: { success: true, pastTenseMessage: 'Read the thing', content: [{ type: 'text', text: '42' }] } } as unknown as StateAction);
 		await client.waitFor(has('chat/turnComplete', turnId));
 

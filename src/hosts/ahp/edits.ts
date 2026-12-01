@@ -74,6 +74,15 @@ export class EditRecorder implements NonNullable<TranslatorHooks['edits']> {
 		this.held.set(key, [...(this.held.get(key) ?? []), edit]);
 	}
 
+	/** Lets go of the edits of a chat whose turn is over without their calls having completed. */
+	release(chat: string): void {
+		for (const key of [...this.held.keys()]) {
+			if (key.startsWith(`${chat}\n`)) {
+				this.held.delete(key);
+			}
+		}
+	}
+
 	contentFor(toolCallId: string, context: TurnContext): ResultContent[] {
 		const key = `${context.chat}\n${toolCallId}`;
 		const edits = this.held.get(key) ?? [];

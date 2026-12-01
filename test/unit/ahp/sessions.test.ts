@@ -252,6 +252,26 @@ describe('AHP sessions', () => {
 		expect(saved[0].chats[0].activeTurn).toBeUndefined();
 	});
 
+	it('exits a terminal that was still running on restart', async () => {
+		const server = await started();
+		const terminal = 'ahp-terminal:/cut/x1';
+		await restart(server, storeDir => {
+			const record: StoredSession = {
+				resource: 'ahp-session:/cut',
+				createdAt: '2026-01-01T00:00:00.000Z',
+				session: { provider: 'mock', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
+				chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z', origin: { kind: 'user' }, turns: [] } as unknown as ChatState],
+				terminals: { [terminal]: { title: 'sleep', content: [], lifecycle: { status: 'running' }, isPty: false } as never },
+				runs: {}, contents: {},
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+
+		const client = await open(server);
+		expect((await snapshotOf<{ lifecycle: { status: string } }>(client, terminal)).lifecycle.status).toBe('exited');
+		expect(new AhpSessionStore(path.join(server.root, 'ahp')).all()[0].terminals[terminal].lifecycle.status).toBe('exited');
+	});
+
 	it('skips a corrupt stored session on restart', async () => {
 		const server = await started();
 		await restart(server, storeDir => {
