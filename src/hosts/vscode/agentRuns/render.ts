@@ -29,7 +29,16 @@ export interface UpdateMeta {
 	readonly parentToolCallId?: string;
 	readonly subagent?: { name?: string; model?: string };
 	/** Set when the update is an event of a subagent's own run: its id, and the parent's call that started it. */
-	readonly child?: { readonly agentId: string; readonly toolCallId?: string | undefined };
+	readonly child?: ChildScope;
+}
+
+/** The subagent run an update is of. */
+export interface ChildScope {
+	readonly agentId: string;
+	/** The call of the stream's own run that started the outermost subagent, whose card holds the tree. */
+	readonly toolCallId?: string | undefined;
+	/** The card of the call that started this very run; the same as `toolCallId` for a child of the stream's own run. */
+	readonly taskCardId?: string | undefined;
 }
 
 /** The id a card of a subagent's run is kept under, apart from the call ids of the parent's run. */
@@ -52,10 +61,12 @@ export function metaOf(event: Extract<RunEventWire, { type: 'update' }>, child: 
  * requests, and the call of this stream's own run that started the outermost subagent, which holds
  * the whole subagent tree as one card.
  */
-export function unwrapChild(event: RunEventWire): { event: RunEventWire; child?: { agentId: string; toolCallId?: string | undefined } } {
-	let child: { agentId: string; toolCallId?: string | undefined } | undefined;
+export function unwrapChild(event: RunEventWire): { event: RunEventWire; child?: ChildScope } {
+	let child: ChildScope | undefined;
 	while (event.type === 'child') {
-		child = { agentId: event.agentId, toolCallId: child ? child.toolCallId : event.toolCallId };
+		// The call that started this run is in the enclosing run's id space, unless that run is the stream's own.
+		const taskCardId = child ? (event.toolCallId === undefined ? undefined : childCardId(child.agentId, event.toolCallId)) : event.toolCallId;
+		child = { agentId: event.agentId, toolCallId: child ? child.toolCallId : event.toolCallId, taskCardId };
 		event = event.event;
 	}
 	return child ? { event, child } : { event };
@@ -185,8 +196,9 @@ export class RunRenderer {
 		if (meta.subagent) {
 			card.subagent = { ...card.subagent, ...meta.subagent };
 		}
-		if (meta.child?.toolCallId !== undefined) {
-			const name = this.cards.get(meta.child.toolCallId)?.subagent?.name;
+		if (meta.child && !this.agentNames.has(meta.child.agentId)) {
+			const task = meta.child.taskCardId ?? meta.child.toolCallId;
+			const name = task === undefined ? undefined : this.cards.get(task)?.subagent?.name;
 			if (name !== undefined) {
 				this.agentNames.set(meta.child.agentId, name);
 			}
@@ -208,7 +220,7 @@ export class RunRenderer {
 		if (output !== undefined) {
 			card.output = output;
 			const started = card.subagent?.name !== undefined ? BACKGROUND_STARTED.exec(output)?.[1] : undefined;
-			if (started !== undefined) {
+			if (started !== undefined && !this.agentNames.has(started)) {
 				this.agentNames.set(started, card.subagent!.name!);
 			}
 		}

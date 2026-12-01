@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import { RunRenderer, type RunSurface, type ToolCard } from '../../../src/hosts/vscode/agentRuns/render';
+import { RunRenderer, unwrapChild, type RunSurface, type ToolCard } from '../../../src/hosts/vscode/agentRuns/render';
+import type { RunEventWire } from '../../../src/hosts/http/wire';
 
 function surface(): { calls: Array<[string, unknown, ...unknown[]]>; surface: RunSurface } {
 	const calls: Array<[string, unknown, ...unknown[]]> = [];
@@ -254,6 +255,46 @@ describe('RunRenderer', () => {
 			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'run-7' } }, undefined, { hubTool: 'read_agent' });
 
 			expect((calls.at(-1)![1] as ToolCard).title).toBe('Read agent `bg`');
+		});
+
+		it('a grandchild is named after its own task, not its grandparent\'s', () => {
+			const { calls, surface: s } = surface();
+			const renderer = new RunRenderer(s);
+			const read = (agent: string): string => {
+				renderer.update({ sessionUpdate: 'tool_call', toolCallId: `r-${agent}`, title: 'read', kind: 'other', status: 'pending', rawInput: { agent_id: agent } }, undefined, { hubTool: 'read_agent' });
+				return (calls.at(-1)![1] as ToolCard).title;
+			};
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'T', title: 'task', kind: 'other', status: 'pending' }, undefined, { subagent: { name: 'worker' } });
+			// The child A starts its own task call T2, which starts B; B's events arrive wrapped twice.
+			const tree = (event: RunEventWire): ReturnType<typeof unwrapChild> => unwrapChild({ type: 'child', agentId: 'A', toolCallId: 'T', event });
+			const a = tree({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'T2', title: 'task', kind: 'other', status: 'pending' }, subagent: { name: 'scout' } });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'T2', title: 'task', kind: 'other', status: 'pending' }, undefined, { subagent: { name: 'scout' }, child: a.child! });
+			const b = unwrapChild({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'child', agentId: 'B', toolCallId: 'T2', event: { type: 'end', stopReason: 'end_turn' } } });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read', kind: 'read', status: 'pending' }, undefined, { child: b.child! });
+
+			expect(read('A')).toBe('Read agent `worker`');
+			expect(read('B')).toBe('Read agent `scout`');
+		});
+
+		it('unwrapChild names the run of the innermost wrapper, the top call that holds the tree, and the call that started the run', () => {
+			const end: RunEventWire = { type: 'end', stopReason: 'end_turn' };
+
+			expect(unwrapChild({ type: 'child', agentId: 'A', toolCallId: 'T', event: end }).child).toEqual({ agentId: 'A', toolCallId: 'T', taskCardId: 'T' });
+			expect(unwrapChild({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'child', agentId: 'B', toolCallId: 'T2', event: end } }).child).toEqual({ agentId: 'B', toolCallId: 'T', taskCardId: 'A:T2' });
+			expect(unwrapChild(end)).toEqual({ event: end });
+		});
+
+		it('a name already known is not overwritten', () => {
+			const { calls, surface: s } = surface();
+			const renderer = new RunRenderer(s);
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'T', title: 'task', kind: 'other', status: 'pending' }, undefined, { subagent: { name: 'first' } });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'U', title: 'task', kind: 'other', status: 'pending' }, undefined, { subagent: { name: 'second' } });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read', kind: 'read', status: 'pending' }, undefined, { child: { agentId: 'A', toolCallId: 'T', taskCardId: 'T' } });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'y', title: 'Read', kind: 'read', status: 'pending' }, undefined, { child: { agentId: 'A', toolCallId: 'U', taskCardId: 'U' } });
+
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'read', kind: 'other', status: 'pending', rawInput: { agent_id: 'A' } }, undefined, { hubTool: 'read_agent' });
+
+			expect((calls.at(-1)![1] as ToolCard).title).toBe('Read agent `first`');
 		});
 
 		it('a card whose title mentions read_agent keeps its title', () => {
