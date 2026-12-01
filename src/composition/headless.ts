@@ -18,6 +18,7 @@ import { findInstalled } from '../core/installers';
 import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
 import { killStrayAgents } from '../core/processes';
 import { readAgentSettings } from '../core/settings';
+import { modelsStateKey, type ModelEntry } from '../core/modelInfo';
 import { RunService } from '../engine/agentRuns/RunService';
 import { RunLogStore } from '../engine/agentRuns/runLog';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
@@ -484,6 +485,11 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		store: new RunLogStore(path.join(root, 'runs')),
 		log,
 		allTargets: () => runTargetsOf(targets),
+		// The saved model lists: a run's tool description reads them without starting an agent.
+		models: () => prefixOwners().flatMap(owner => {
+			const saved = owner.kind === 'agent' && services.get(owner.key)?.enabled ? host.state.get<unknown>(modelsStateKey(owner.key)) : undefined;
+			return Array.isArray(saved) ? saved.flatMap((entry: Partial<ModelEntry>) => typeof entry?.value === 'string' && typeof entry.info?.name === 'string' ? [{ id: `${owner.prefix}/${entry.value}`, agent: owner.key, name: entry.info.name }] : []) : [];
+		}),
 	});
 
 	return {

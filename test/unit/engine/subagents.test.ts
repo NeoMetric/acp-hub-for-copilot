@@ -3,6 +3,8 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentAdapter } from '../../../src/core/adapter';
 import type { RunClientToolWire, RunContentBlockWire, RunEventWire } from '../../../src/hosts/http/wire';
@@ -341,5 +343,103 @@ describe('background children and the rest of the family', () => {
 		const [child] = server.runs.subagents.childrenOf(runId);
 		expect(child.status).toBe('cancelled');
 		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
+	});
+});
+describe('limits, other agents and closing', () => {
+	it('a fourth task waits until one of three running children finishes', async () => {
+		const { server, runId } = await open();
+		const children = [await background(server, runId, 'one'), await background(server, runId, 'two'), await background(server, runId, 'three')];
+		const fourth = await background(server, runId, 'four');
+		await until(() => children.every(child => server.runs.read(child.id)?.entries.some(entry => entry.type === 'request')) ? true : undefined, 'three children to ask');
+		await new Promise(resolve => setTimeout(resolve, 100));
+
+		expect(server.runs.read(fourth.id)?.entries.some(entry => entry.type === 'request')).toBe(false);
+		expect(fourth.status).toBe('running');
+
+		await release(server, children[0]);
+		await until(() => server.runs.read(fourth.id)?.entries.some(entry => entry.type === 'request') ? true : undefined, 'the fourth child to start');
+		await release(server, fourth);
+		await Promise.all(children.slice(1).map(child => release(server, child)));
+		await until(() => [...children, fourth].every(child => child.status === 'idle') ? true : undefined, 'every child to finish');
+	});
+
+	it('a child names another agent\'s model and opens on that agent with the parent\'s preset name', async () => {
+		const seen: Array<{ agent: string; groups: readonly string[] | undefined }> = [];
+		const grouped = (id: string, groups: string[]): AgentAdapter => ({
+			...mockAdapter({ id }),
+			toolGroups: groups.map(group => ({ id: group, label: group, category: 'read' as const })),
+			sessionParams: input => { seen.push({ agent: id, groups: input.builtInTools }); return {}; },
+		});
+		const server = await start([{ adapter: grouped('mock', ['read-a']) }, { adapter: grouped('other', ['read-b']) }]);
+		const parent = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [] });
+
+		const result = await callOf(server, parent.runId, 'task', { name: 'worker', description: 'Works', prompt: 'hello', model: 'other/mock-2' });
+
+		expect(textOf(result)).toBe('hello');
+		const [child] = server.runs.subagents.childrenOf(parent.runId);
+		expect(child.model).toBe('other/mock-2');
+		expect(server.runs.read(child.id)).toMatchObject({ agent: 'other', model: 'other/mock-2', preset: 'agent-tools' });
+		expect(seen).toEqual([{ agent: 'mock', groups: ['read-a'] }, { agent: 'other', groups: ['read-b'] }]);
+	});
+
+	it('an unknown model is a tool error', async () => {
+		const { server, runId } = await open();
+
+		const unknownAgent = await callOf(server, runId, 'task', { name: 'w', description: 'd', prompt: 'hello', model: 'nobody/mock-1' });
+		const unknownModel = await callOf(server, runId, 'task', { name: 'w', description: 'd', prompt: 'hello', model: 'mock/no-such-model' });
+
+		expect(unknownAgent.isError).toBe(true);
+		expect(unknownModel.isError).toBe(true);
+		expect(textOf(unknownModel)).toContain('no-such-model');
+		expect(server.runs.subagents.childrenOf(runId)).toHaveLength(0);
+	});
+
+	it('closing the parent closes its children', async () => {
+		const { server, runId } = await open();
+		await callOf(server, runId, 'task', { name: 'done', description: 'd', prompt: 'hello' });
+		const running = await background(server, runId, 'running');
+		await until(() => server.runs.read(running.id)?.entries.some(entry => entry.type === 'request') ? true : undefined, 'the child to ask');
+
+		await server.runs.close(runId);
+
+		const [idle] = server.runs.subagents.childrenOf(runId);
+		expect(idle.status).toBe('completed');
+		expect(running.status).toBe('cancelled');
+		for (const child of [idle, running]) {
+			expect(() => server.runs.prompt(child.id, { prompt: text('hi') }, () => undefined, NEVER)).toThrow(expect.objectContaining({ code: 'run_closed' }));
+		}
+	});
+
+	it('the idle sweep closes a parent\'s children with it, and not before it', async () => {
+		let clock = 1_000;
+		const server = await start([{ adapter: mockAdapter() }], { runClock: { now: () => clock, idleMs: 50 } });
+		const parent = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] });
+		await callOf(server, parent.runId, 'task', { name: 'worker', description: 'd', prompt: 'hello' });
+		const [child] = server.runs.subagents.childrenOf(parent.runId);
+
+		clock += 25;
+		await server.runs.sweep();
+		clock += 100;
+		await server.runs.sweep();
+
+		expect(() => server.runs.prompt(parent.runId, { prompt: text('hi') }, () => undefined, NEVER)).toThrow(expect.objectContaining({ code: 'run_closed' }));
+		expect(() => server.runs.prompt(child.id, { prompt: text('hi') }, () => undefined, NEVER)).toThrow(expect.objectContaining({ code: 'run_closed' }));
+	});
+
+	it('a child\'s edits are reported like the parent\'s', async () => {
+		const { server, runId } = await open(named());
+		const file = path.join(server.root, 'child-edited.txt');
+		fs.writeFileSync(file, 'a\nb\nc\n');
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit', kind: 'edit', status: 'pending', content: [{ type: 'diff', path: file, oldText: 'b', newText: 'B' }] },
+			{ write: { path: file, text: 'a\nB\nc\n' } },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' },
+		];
+
+		const turn = streamOf(server.runs, runId, calling('task', { name: 'editor', description: 'Edits', prompt: `emit:${JSON.stringify(steps)}` }));
+		await turn.done;
+
+		const edit = childEvents(turn.events).find(event => event.event.type === 'edit');
+		expect(edit?.event).toEqual({ type: 'edit', edit: { toolCallId: 'e1', path: file, before: 'a\nb\nc\n', after: 'a\nB\nc\n' } });
 	});
 });

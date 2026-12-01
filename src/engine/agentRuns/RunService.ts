@@ -218,6 +218,7 @@ export class RunService {
 			toolPresentation: adapter.toolPresentation?.(service.adapterSettings ?? {}),
 		});
 		let changes: { dispose(): void } | undefined;
+		let opened: AgentSession | undefined;
 		try {
 			const session = await agent.createSession({
 				cwd: input.cwd,
@@ -227,6 +228,12 @@ export class RunService {
 				replaceSystemPrompt: false,
 				systemPromptAppend: openingPromptOf(input.instructions),
 			});
+			opened = session;
+			// A child names its model itself, so a model the agent does not offer is refused rather than left to the session's own.
+			const offered = options.parentId === undefined ? undefined : findModelOption(session.configOptions);
+			if (offered && choiceValuesOf(offered).length > 0 && !choiceValuesOf(offered).includes(target.agentModel)) {
+				throw new RunError(`The agent offers no model "${input.model}".`, 400);
+			}
 			await this.applyModel(agent, session, target.agentModel);
 			if (options.reasoningEffort !== undefined) {
 				await this.applyEffort(agent, session, adapter, options.reasoningEffort);
@@ -250,6 +257,9 @@ export class RunService {
 		} catch (error) {
 			changes?.dispose();
 			this.deps.bridge.unregisterSession(endpoint.token);
+			if (opened) {
+				await agent.closeSession(opened.sessionId).catch(() => undefined);
+			}
 			throw error;
 		}
 	}
