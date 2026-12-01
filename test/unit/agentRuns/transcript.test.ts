@@ -21,6 +21,19 @@ function log(runId: string, turns: Array<[string, string]>): RunLogWire {
 }
 
 describe('transcriptOf', () => {
+	it('a later prompt entry in a turn does not replace the turn\'s prompt', () => {
+		const entries = [
+			{ at: 1, turn: 1, type: 'prompt' as const, prompt: [{ type: 'text' as const, text: 'start a worker' }] },
+			{ at: 2, turn: 1, type: 'update' as const, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Started.' } } },
+			{ at: 3, turn: 1, type: 'prompt' as const, prompt: [{ type: 'text' as const, text: 'Agent "worker" has finished.' }] },
+			{ at: 4, turn: 1, type: 'update' as const, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' It finished.' } } },
+		];
+
+		const text = transcriptOf([{ runId: 'r', agent: 'a', model: 'a/m', preset: 'agent-tools', entries }]);
+
+		expect(text).toBe(`${HEADER}\n\nUser: start a worker\nAgent: Started. It finished.`);
+	});
+
 	it('is undefined when there are no turns', () => {
 		expect(transcriptOf([])).toBeUndefined();
 		expect(transcriptOf([{ runId: 'r', agent: 'a', model: 'm', preset: 'p', entries: [] }])).toBeUndefined();

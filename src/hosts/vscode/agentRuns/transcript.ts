@@ -12,15 +12,19 @@ const MAX_CHARS = 40_000;
 export function transcriptOf(logs: readonly RunLogWire[]): string | undefined {
 	const blocks: string[] = [];
 	for (const log of logs) {
-		const turns = new Map<number, { prompt: string; answer: string }>();
+		const turns = new Map<number, { prompt: string; prompted: boolean; answer: string }>();
 		for (const entry of log.entries) {
 			let turn = turns.get(entry.turn);
 			if (!turn) {
-				turn = { prompt: '', answer: '' };
+				turn = { prompt: '', prompted: false, answer: '' };
 				turns.set(entry.turn, turn);
 			}
 			if (entry.type === 'prompt') {
-				turn.prompt = promptTextOf(entry.prompt);
+				// Only the first prompt of a turn is the user's; a later one is the hub telling the agent something.
+				if (!turn.prompted) {
+					turn.prompted = true;
+					turn.prompt = promptTextOf(entry.prompt);
+				}
 			} else if (entry.type === 'update' && entry.update.sessionUpdate === 'agent_message_chunk') {
 				const content = entry.update.content as { type?: unknown; text?: unknown } | undefined;
 				if (content?.type === 'text' && typeof content.text === 'string') {

@@ -48,6 +48,7 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 		let current: number | undefined;
 		let prompt = '';
 		let requestId: string | undefined;
+		let prompted = false;
 		const finish = (): void => {
 			if (current !== undefined) {
 				turns.push({ prompt, ...(requestId === undefined ? {} : { requestId }), parts: parts.map(part => part.kind === 'tool' && edited.has(part.card.id) ? { kind: 'edit', card: part.card, files: edited.get(part.card.id)!.map(file => withId(file, edits[part.card.id])) } : part) });
@@ -61,10 +62,15 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 				current = entry.turn;
 				prompt = '';
 				requestId = undefined;
+				prompted = false;
 			}
 			if (entry.type === 'prompt') {
-				prompt = promptTextOf(entry.prompt);
-				requestId = entry.requestId;
+				// Only the first prompt of a turn is the user's; a later one is the hub telling the agent something.
+				if (!prompted) {
+					prompted = true;
+					prompt = promptTextOf(entry.prompt);
+					requestId = entry.requestId;
+				}
 			} else if (entry.type === 'update') {
 				renderer.update(entry.update, entry.clientTool);
 			} else if (entry.type === 'edit') {

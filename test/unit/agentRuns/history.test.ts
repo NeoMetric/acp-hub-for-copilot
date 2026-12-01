@@ -23,6 +23,18 @@ function log(runId: string, entries: RunLogEntryWire[]): RunLogWire {
 }
 
 describe('historyOf', () => {
+	it('a later prompt entry in a turn keeps the turn\'s first prompt and requestId', () => {
+		const { turns } = historyOf([log('r1', [
+			promptWithId(1, 'start a worker', 'req-1'),
+			text(1, 'Started.'),
+			prompt(1, 'Agent "worker" (agent_id: a1) has finished. Use read_agent to read its result.'),
+			text(1, 'It finished.'),
+		])]);
+
+		expect(turns).toHaveLength(1);
+		expect(turns[0].prompt).toBe('start a worker');
+		expect(turns[0].requestId).toBe('req-1');
+	});
 	it('gives the turns of each log in order, joining text and keeping tool cards as tool parts', () => {
 		const first = log('r1', [
 			prompt(1, 'read it'),
