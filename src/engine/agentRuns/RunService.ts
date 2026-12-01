@@ -22,7 +22,7 @@ import { permissionDetailOf, permissionKindOf } from './permissionKind';
 import { agentToolNameOf, clientToolOf, isCatalogCall, isHubCall } from './clientToolCalls';
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
-import { MAX_SUBAGENT_DEPTH, SubagentService, type ParentProfile } from './SubagentService';
+import { MAX_SUBAGENT_DEPTH, noticeOf, SubagentService, type ParentProfile } from './SubagentService';
 import { subagentToolsOf, type SubagentModel } from './subagentTools';
 
 /** The agent a run is for, as the model id and account name it. */
@@ -327,6 +327,7 @@ export class RunService {
 		if (run.turn) {
 			this.stopTurn(run.turn, 'The run was closed.');
 		}
+		await this.subagents.closeChildren(runId);
 		run.changes.dispose();
 		this.deps.bridge.unregisterSession(run.endpoint.token);
 		this.deps.log(`Run ${runId} closed.`);
@@ -342,7 +343,7 @@ export class RunService {
 	async sweep(): Promise<void> {
 		const limit = this.deps.idleMs ?? RUN_IDLE_MS;
 		const now = this.now();
-		const idle = [...this.runs.values()].filter(run => !run.closed && !run.turn && now - run.lastActive >= limit);
+		const idle = [...this.runs.values()].filter(run => !run.closed && !run.parentId && !run.turn && now - run.lastActive >= limit);
 		await Promise.all(idle.map(run => this.close(run.id)));
 	}
 
@@ -388,17 +389,37 @@ export class RunService {
 				this.push(run, turn, { type: 'end', stopReason: 'cancelled' });
 				return;
 			}
-			const result = await run.agent.prompt(run.session.sessionId, input.prompt.map(blockOf), {
+			const callbacks = {
 				onText: () => undefined,
-				onUpdate: update => this.pushUpdate(run, turn, update as unknown as Record<string, unknown>),
-				onPermission: ask => this.askPermission(run, turn, ask),
+				onUpdate: (update: unknown) => this.pushUpdate(run, turn, update as Record<string, unknown>),
+				onPermission: (ask: PermissionAsk) => this.askPermission(run, turn, ask),
 				token: turn.cancellation,
-			});
-			this.push(run, turn, { type: 'end', stopReason: result.stopReason });
+			};
+			let { stopReason } = await run.agent.prompt(run.session.sessionId, input.prompt.map(blockOf), callbacks);
+			// The turn stays open while a background child runs: the agent is told as each one finishes.
+			const stopped = new AbortController();
+			turn.cancellation.onCancellationRequested(() => stopped.abort());
+			if (turn.cancellation.isCancellationRequested) {
+				stopped.abort();
+			}
+			while (stopReason !== 'cancelled' && !stopped.signal.aborted) {
+				const finished = await this.subagents.nextNotice(run.id, stopped.signal);
+				if (!finished) {
+					stopReason = stopped.signal.aborted ? 'cancelled' : stopReason;
+					break;
+				}
+				const notice: RunContentBlockWire[] = [{ type: 'text', text: noticeOf(finished) }];
+				this.record(run, turn, { type: 'prompt', prompt: notice });
+				stopReason = (await run.agent.prompt(run.session.sessionId, notice.map(blockOf), callbacks)).stopReason;
+			}
+			// A child's last events come before the end of the turn.
+			await this.subagents.stopChildren(run.id);
+			this.push(run, turn, { type: 'end', stopReason });
 		} catch (error) {
 			this.push(run, turn, { type: 'error', message: error instanceof Error ? error.message : String(error) });
 		} finally {
 			signal.removeEventListener('abort', onAbort);
+			await this.subagents.stopChildren(run.id);
 			this.settleAll(turn, CLIENT_WENT_AWAY);
 			run.turn = undefined;
 			run.lastActive = this.now();
@@ -412,6 +433,7 @@ export class RunService {
 	/** Cancels the agent's turn and answers every request it still waits on. */
 	private stopTurn(turn: Turn, reason: string): void {
 		turn.cancellation.cancel();
+		void this.subagents.stopChildren(turn.runId);
 		this.settleAll(turn, reason);
 	}
 

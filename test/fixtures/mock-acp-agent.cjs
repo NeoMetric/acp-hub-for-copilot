@@ -26,6 +26,7 @@
 //   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead, {"call":{"name","arguments"}} shows a call of the MCP tool mcp__hub__<name>, makes it and shows its result, and {"permission":<toolCall>} asks for permission and ends the steps; then replies with "done"
 //   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
 //   think        thinks first, then replies with "hello"
+//   turn         replies with the number of prompts the session has had, this one included
 //   tools        replies with the name and description of every MCP tool it was offered, as JSON
 //   tool         calls the MCP tool "do_a_thing", then replies with what it returned
 //   tool2        calls it twice in a row, then replies with what the second call returned
@@ -48,6 +49,7 @@ let newRequests = 0;
 let permissionRequests = 0;
 let toolRequests = 0;
 let hubCalls = 0;
+const promptCounts = new Map();
 const awaitingPermission = new Map();
 const knownSessions = new Set();
 const slowPrompts = new Map();
@@ -215,6 +217,7 @@ function handlePrompt(message) {
 		fail(message.id, -32602, `Session ${sessionId} does not exist`);
 		return;
 	}
+	promptCounts.set(sessionId, (promptCounts.get(sessionId) || 0) + 1);
 	if (prompt.startsWith('late-')) {
 		const rest = { ...message, params: { ...message.params, prompt: [{ type: 'text', text: prompt.slice('late-'.length) }] } };
 		setTimeout(() => handlePrompt(rest), 200);
@@ -269,6 +272,11 @@ function handlePrompt(message) {
 			text(sessionId, `tool failed: ${error.message}`);
 			reply(message.id, { stopReason: 'end_turn' });
 		});
+		return;
+	}
+	if (prompt === 'turn') {
+		text(sessionId, `turn:${promptCounts.get(sessionId)}`);
+		reply(message.id, { stopReason: 'end_turn' });
 		return;
 	}
 	if (prompt === 'tools') {

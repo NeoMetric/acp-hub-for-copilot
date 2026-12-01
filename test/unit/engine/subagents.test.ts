@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentAdapter } from '../../../src/core/adapter';
 import type { RunClientToolWire, RunContentBlockWire, RunEventWire } from '../../../src/hosts/http/wire';
 import type { RunService } from '../../../src/engine/agentRuns/RunService';
+import type { Child } from '../../../src/engine/agentRuns/SubagentService';
 import { closeServers, mockAdapter, start, type RunningServer } from './serverHarness';
 
 afterEach(closeServers);
@@ -180,5 +181,165 @@ describe('a child in the parent\'s stream', () => {
 		expect(kept.length).toBeGreaterThan(0);
 		expect(kept.every(entry => entry.type === 'child' && entry.agentId === child.id && entry.turn === 1)).toBe(true);
 		expect(kept.some(entry => entry.type === 'child' && entry.event.type === 'end')).toBe(true);
+	});
+});
+/** A child that waits on its client's permission, so it stays running until the test answers it. */
+const HOLD = `emit:${JSON.stringify([{ permission: ASK }])}`;
+
+function textOf(result: { content: ReadonlyArray<{ type: string; text?: string }> }): string {
+	return result.content.map(part => part.text ?? '').join('');
+}
+
+async function background(server: RunningServer, runId: string, name: string, prompt = HOLD): Promise<Child> {
+	const result = await server.runs.subagents.call(runId, 'task', { name, description: 'Works', prompt, mode: 'background' }, NEVER);
+	const id = /agent_id: ([0-9a-f-]+)\./.exec(textOf(result))?.[1];
+	return server.runs.subagents.childrenOf(runId).find(child => child.id === id)!;
+}
+
+/** Answers the permission a held child waits on, once it asks. */
+async function release(server: RunningServer, child: Child): Promise<void> {
+	await until(() => server.runs.reply(child.id, { id: `${child.id}:1`, permission: { optionId: 'allow_once' } }) ? true : undefined, 'the child\'s permission request');
+}
+
+function callOf(server: RunningServer, runId: string, name: string, args: Record<string, unknown>): Promise<{ content: ReadonlyArray<{ type: string; text?: string }>; isError?: boolean }> {
+	return server.runs.subagents.call(runId, name, args, NEVER);
+}
+
+describe('background children and the rest of the family', () => {
+	it('a background task returns an id at once and the child runs on', async () => {
+		const { server, runId } = await open();
+
+		const result = await callOf(server, runId, 'task', { name: 'worker', description: 'Works', prompt: HOLD, mode: 'background' });
+
+		const child = server.runs.subagents.childrenOf(runId)[0];
+		expect(textOf(result)).toBe(`Agent started in background with agent_id: ${child.id}.`);
+		expect(child.status).toBe('running');
+		await release(server, child);
+		await until(() => child.status === 'idle' ? true : undefined, 'the child to finish');
+	});
+
+	it('the turn stays open until a background child finishes, and the parent is told', async () => {
+		const { server, runId } = await open(named());
+
+		const turn = streamOf(server.runs, runId, calling('task', { name: 'worker', description: 'Works', prompt: HOLD, mode: 'background' }));
+		const request = await until(() => childRequest(turn.events), 'the child\'s permission request');
+		await until(() => messageOf(turn.events) === 'done' ? true : undefined, 'the parent\'s prompt to end');
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(turn.events.some(event => event.type === 'end')).toBe(false);
+		const started = turn.events.find(event => event.type === 'update' && event.update.status === 'completed');
+		expect(JSON.stringify(started)).toContain(`Agent started in background with agent_id: ${request.agentId}.`);
+
+		server.runs.reply(request.agentId, { id: request.id, permission: { optionId: 'allow_once' } });
+		await turn.done;
+
+		const entries = server.runs.read(runId)!.entries;
+		const prompts = entries.filter(entry => entry.type === 'prompt');
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1]).toMatchObject({ turn: 1, prompt: [{ type: 'text', text: `Agent "worker" (agent_id: ${request.agentId}) has finished. Use read_agent to read its result.` }] });
+		expect(entries.indexOf(prompts[1])).toBeLessThan(entries.findIndex(entry => entry.type === 'end'));
+		expect(messageOf(turn.events)).toBe('donehello');
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('read_agent waits for a running child and returns its reply', async () => {
+		const { server, runId } = await open();
+		const child = await background(server, runId, 'worker');
+
+		let settled = false;
+		const read = callOf(server, runId, 'read_agent', { agent_id: child.id, wait: true, timeout: 10 }).then(result => { settled = true; return result; });
+		await new Promise(resolve => setTimeout(resolve, 100));
+		expect(settled).toBe(false);
+		await release(server, child);
+		const result = await read;
+
+		expect(textOf(result)).toContain(`agent_id: ${child.id}`);
+		expect(textOf(result)).toContain('name: worker');
+		expect(textOf(result)).toContain('status: idle');
+		expect(textOf(result)).toContain('model: mock/mock-1');
+		expect(textOf(result)).toMatch(/elapsed: \d+s/);
+		expect(textOf(result)).toContain('allow_once');
+	});
+
+	it('read_agent without wait reports a running child, and reads only the turns since since_turn', async () => {
+		const { server, runId } = await open();
+		const child = await background(server, runId, 'worker', 'turn');
+		await callOf(server, runId, 'read_agent', { agent_id: child.id, wait: true });
+		await callOf(server, runId, 'write_agent', { agent_id: child.id, message: 'turn' });
+		await callOf(server, runId, 'read_agent', { agent_id: child.id, wait: true });
+
+		const later = textOf(await callOf(server, runId, 'read_agent', { agent_id: child.id, since_turn: 1 }));
+
+		expect(later).toContain('turn:2');
+		expect(later).not.toContain('turn:1');
+		expect((await callOf(server, runId, 'read_agent', { agent_id: 'nobody' })).isError).toBe(true);
+	});
+
+	it('write_agent gives an idle child its next turn, with its context kept', async () => {
+		const { server, runId } = await open();
+		const child = await background(server, runId, 'worker', 'turn');
+		await callOf(server, runId, 'read_agent', { agent_id: child.id, wait: true });
+
+		const written = await callOf(server, runId, 'write_agent', { agent_id: child.id, message: 'turn' });
+		const read = textOf(await callOf(server, runId, 'read_agent', { agent_id: child.id, wait: true }));
+
+		expect(textOf(written)).toBe(`Message delivered to agent ${child.id}.`);
+		expect(read).toContain('turn:1');
+		expect(read).toContain('turn:2');
+		expect(child.turns).toHaveLength(2);
+	});
+
+	it('write_agent to a running child is refused', async () => {
+		const { server, runId } = await open();
+		const child = await background(server, runId, 'worker');
+
+		const written = await callOf(server, runId, 'write_agent', { agent_id: child.id, message: 'hello' });
+
+		expect(written.isError).toBe(true);
+		expect(textOf(written)).toContain('running');
+		await release(server, child);
+	});
+
+	it('list_agents names every child', async () => {
+		const { server, runId } = await open();
+		await callOf(server, runId, 'task', { name: 'first', description: 'Works', prompt: 'hello' });
+		const second = await background(server, runId, 'second');
+
+		const listed = textOf(await callOf(server, runId, 'list_agents', {}));
+
+		const lines = listed.split('\n');
+		expect(lines).toHaveLength(2);
+		expect(lines[0]).toContain('first');
+		expect(lines[0]).toContain('idle');
+		expect(lines[1]).toContain(second.id);
+		expect(lines[1]).toContain('second');
+		expect(lines[1]).toContain('running');
+		expect(lines[1]).toContain('mock/mock-1');
+		await release(server, second);
+	});
+
+	it('stop_agent cancels a running child', async () => {
+		const { server, runId } = await open();
+		const child = await background(server, runId, 'worker');
+		await until(() => server.runs.read(child.id)?.entries.some(entry => entry.type === 'request') ? true : undefined, 'the child to ask');
+
+		const stopped = await callOf(server, runId, 'stop_agent', { agent_id: child.id });
+
+		expect(stopped.isError).toBeFalsy();
+		expect(child.status).toBe('cancelled');
+		expect(textOf(await callOf(server, runId, 'list_agents', {}))).toContain('cancelled');
+	});
+
+	it('stopping the parent\'s turn stops its children', async () => {
+		const { server, runId } = await open(named());
+		const turn = streamOf(server.runs, runId, calling('task', { name: 'worker', description: 'Works', prompt: HOLD, mode: 'background' }));
+		await until(() => childRequest(turn.events), 'the child\'s permission request');
+		await until(() => messageOf(turn.events) === 'done' ? true : undefined, 'the parent\'s prompt to end');
+
+		server.runs.cancel(runId);
+		await turn.done;
+
+		const [child] = server.runs.subagents.childrenOf(runId);
+		expect(child.status).toBe('cancelled');
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
 	});
 });
