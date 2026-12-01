@@ -257,6 +257,10 @@ export interface AgentAdapter {
 	sessionParams?(options: SessionParamsInput): Record<string, unknown>;
 	/** The name of the agent's own tool that a `tool_call` update is for, when the agent carries it apart from the title. */
 	toolNameOf?(update: Readonly<Record<string, unknown>>): string | undefined;
+	/** The id of the tool call a tool call of a native subagent belongs to, when the agent carries it. */
+	parentToolCallOf?(update: Readonly<Record<string, unknown>>): string | undefined;
+	/** What a tool call that starts a native subagent says of it, or `undefined` for any other update. */
+	subagentOf?(update: Readonly<Record<string, unknown>>): { name?: string; model?: string } | undefined;
 	/** Value the session's `mode` config option is set to after a session is opened. */
 	defaultSessionMode?: string;
 	/** Merged into `clientCapabilities` of `initialize`. */

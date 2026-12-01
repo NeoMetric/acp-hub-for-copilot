@@ -123,6 +123,8 @@ interface Turn {
 	readonly toolNames: Map<string, string>;
 	/** The tool calls a hub tool call of the turn was matched to. */
 	readonly matched: Set<string>;
+	/** The tool call each tool call of a native subagent belongs to, by tool call id. */
+	readonly parents: Map<string, string>;
 	/** What each tool call that starts a subagent is known to be, by tool call id. */
 	readonly subagents: Map<string, { name?: string; model?: string }>;
 }
@@ -297,7 +299,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), subagents: new Map() };
+		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -464,10 +466,33 @@ export class RunService {
 		} catch (error) {
 			this.deps.log(`Could not read the edits of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		}
-		const subagent = typeof update.toolCallId === 'string' ? turn.subagents.get(update.toolCallId) : undefined;
-		this.push(run, turn, { type: 'update', update, ...(clientTool === undefined ? {} : { clientTool }), ...(subagent === undefined ? {} : { subagent }) });
+		const { parentToolCallId, subagent } = this.nativeSubagentOfCall(run, turn, update);
+		this.push(run, turn, { type: 'update', update, ...(clientTool === undefined ? {} : { clientTool }), ...(parentToolCallId === undefined ? {} : { parentToolCallId }), ...(subagent === undefined ? {} : { subagent }) });
 	}
 
+	/**
+	 * What the agent's own subagents add to a tool call: the call a child's tool call belongs to, and
+	 * what a call that starts a subagent is. The first parent seen for a tool call id is kept, and what
+	 * later updates say of the subagent is merged into what is known.
+	 */
+	private nativeSubagentOfCall(run: Run, turn: Turn, update: Record<string, unknown>): { parentToolCallId?: string; subagent?: { name?: string; model?: string } } {
+		const id = update.toolCallId;
+		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
+			return {};
+		}
+		const adapter = run.target.service.adapter;
+		if (!turn.parents.has(id)) {
+			const parent = adapter.parentToolCallOf?.(update);
+			if (parent !== undefined) {
+				turn.parents.set(id, parent);
+			}
+		}
+		const own = adapter.subagentOf?.(update);
+		if (own) {
+			turn.subagents.set(id, { ...turn.subagents.get(id), ...own });
+		}
+		return { parentToolCallId: turn.parents.get(id), subagent: turn.subagents.get(id) };
+	}
 	/** The tool call a permission request names, with each field it lacks taken from what the turn showed of it. */
 	private withSeen(turn: Turn, toolCall: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
 		const seen = typeof toolCall?.toolCallId === 'string' ? turn.calls.get(toolCall.toolCallId) : undefined;

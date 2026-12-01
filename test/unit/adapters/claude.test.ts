@@ -323,3 +323,29 @@ describe('claude usage', () => {
 		expect(reading?.windows.map(window => [window.label, window.usedPercent])).toEqual([['5-hour', 42], ['Weekly', 17.5]]);
 	});
 });
+
+describe('claude native subagents', () => {
+	const agentCall = (rawInput: unknown, toolResponse?: unknown): Record<string, unknown> => ({
+		sessionUpdate: 'tool_call', toolCallId: 'toolu_1', kind: 'think', title: 'Task', rawInput,
+		_meta: { claudeCode: { toolName: 'Agent', ...(toolResponse === undefined ? {} : { toolResponse }) } },
+	});
+
+	it('names the Agent call a child\'s tool call belongs to', () => {
+		expect(claudeAdapter.parentToolCallOf?.({ sessionUpdate: 'tool_call', toolCallId: 'c1', _meta: { claudeCode: { toolName: 'Read', parentToolUseId: 'toolu_1' } } })).toBe('toolu_1');
+		expect(claudeAdapter.parentToolCallOf?.({ sessionUpdate: 'tool_call', toolCallId: 'c2', _meta: { claudeCode: { toolName: 'Read' } } })).toBeUndefined();
+		expect(claudeAdapter.parentToolCallOf?.({ sessionUpdate: 'tool_call', toolCallId: 'c3' })).toBeUndefined();
+	});
+
+	it('reads the name and model of an Agent call, preferring the resolved model', () => {
+		const input = { description: 'List files', prompt: 'List them', model: 'haiku', run_in_background: false };
+
+		expect(claudeAdapter.subagentOf?.(agentCall(input))).toEqual({ name: 'List files', model: 'haiku' });
+		expect(claudeAdapter.subagentOf?.(agentCall(input, { resolvedModel: 'claude-haiku-4-5' }))).toEqual({ name: 'List files', model: 'claude-haiku-4-5' });
+		expect(claudeAdapter.subagentOf?.(agentCall({}))).toEqual({});
+	});
+
+	it('answers nothing for a call that is not an Agent call', () => {
+		expect(claudeAdapter.subagentOf?.({ sessionUpdate: 'tool_call', toolCallId: 'c1', rawInput: { description: 'x' }, _meta: { claudeCode: { toolName: 'Read' } } })).toBeUndefined();
+		expect(claudeAdapter.subagentOf?.({ sessionUpdate: 'agent_message_chunk' })).toBeUndefined();
+	});
+});

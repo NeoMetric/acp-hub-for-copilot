@@ -116,6 +116,29 @@ function toolNameOf(update: Readonly<Record<string, unknown>>): string | undefin
 	return typeof toolName === 'string' ? toolName : undefined;
 }
 
+function claudeMetaOf(update: Readonly<Record<string, unknown>>): Record<string, unknown> | undefined {
+	const meta = (update._meta as { claudeCode?: unknown } | undefined)?.claudeCode;
+	return typeof meta === 'object' && meta !== null ? meta as Record<string, unknown> : undefined;
+}
+
+/** The `Agent` call a tool call of a native subagent belongs to. */
+function parentToolCallOf(update: Readonly<Record<string, unknown>>): string | undefined {
+	const parent = claudeMetaOf(update)?.parentToolUseId;
+	return typeof parent === 'string' && parent !== '' ? parent : undefined;
+}
+
+/** The name and model of the subagent an `Agent` call starts; the model the agent resolved wins over the one asked for. */
+function subagentOf(update: Readonly<Record<string, unknown>>): { name?: string; model?: string } | undefined {
+	const meta = claudeMetaOf(update);
+	if (meta?.toolName !== 'Agent') {
+		return undefined;
+	}
+	const input = update.rawInput as { description?: unknown; model?: unknown } | undefined;
+	const resolved = (meta.toolResponse as { resolvedModel?: unknown } | undefined)?.resolvedModel;
+	const name = typeof input?.description === 'string' && input.description !== '' ? input.description : undefined;
+	const model = typeof resolved === 'string' && resolved !== '' ? resolved : typeof input?.model === 'string' && input.model !== '' ? input.model : undefined;
+	return { ...(name === undefined ? {} : { name }), ...(model === undefined ? {} : { model }) };
+}
 /**
  * Reads the token usage of one model call, from the raw `assistant` message the
  * agent sends when a session asks for its messages. `undefined` for anything
@@ -227,6 +250,8 @@ export const claudeAdapter: AgentAdapter = {
 	mergeConfig,
 	sessionParams,
 	toolNameOf,
+	parentToolCallOf,
+	subagentOf,
 	clientCapabilities: {
 		// Advertised so the agent lists its terminal sign-in methods; terminal methods themselves stay disabled.
 		auth: { terminal: true },

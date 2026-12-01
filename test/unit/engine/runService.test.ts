@@ -6,6 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { claudeAdapter } from '../../../src/adapters/claude';
 import type { AgentAdapter } from '../../../src/core/adapter';
 import { permissionDetailOf, permissionKindOf } from '../../../src/engine/agentRuns/permissionKind';
 import { RunError, type RunService } from '../../../src/engine/agentRuns/RunService';
@@ -361,6 +362,32 @@ describe('RunService', () => {
 		expect(turn.events.filter(event => event.type === 'update' && 'clientTool' in event && event.update.toolCallId === 't2')).toEqual([]);
 	});
 
+	it('a native child\'s tool calls carry the parent call\'s id, and the Agent call is marked as a subagent', async () => {
+		const adapter: AgentAdapter = { ...mockAdapter({ id: 'claude' }), toolNameOf: claudeAdapter.toolNameOf, parentToolCallOf: claudeAdapter.parentToolCallOf, subagentOf: claudeAdapter.subagentOf };
+		const { server, runId } = await open(adapter);
+		const meta = (extra: Record<string, unknown>): Record<string, unknown> => ({ claudeCode: extra });
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'think', title: 'Task', status: 'pending', rawInput: {}, _meta: meta({ toolName: 'Agent' }) },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 't1', rawInput: { description: 'List files', prompt: 'List them', model: 'haiku', run_in_background: false }, _meta: meta({ toolName: 'Agent' }) },
+			{ sessionUpdate: 'tool_call', toolCallId: 'c1', kind: 'read', title: 'Read', status: 'pending', _meta: meta({ toolName: 'Read', parentToolUseId: 't1' }) },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' },
+			{ sessionUpdate: 'tool_call', toolCallId: 'o1', kind: 'read', title: 'Read', status: 'pending', _meta: meta({ toolName: 'Read' }) },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', _meta: meta({ toolName: 'Agent', toolResponse: { resolvedModel: 'claude-haiku-4-5' } }) },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		await turn.done;
+
+		const labelled = turn.events.flatMap(event => event.type === 'update' && typeof event.update.toolCallId === 'string' ? [[event.update.toolCallId, event.parentToolCallId, event.subagent]] : []);
+		expect(labelled).toEqual([
+			['t1', undefined, {}],
+			['t1', undefined, { name: 'List files', model: 'haiku' }],
+			['c1', 't1', undefined],
+			['c1', 't1', undefined],
+			['o1', undefined, undefined],
+			['t1', undefined, { name: 'List files', model: 'claude-haiku-4-5' }],
+		]);
+	});
 	it('a permission for a tool call seen as an edit is an edit permission', async () => {
 		const { server, runId } = await open();
 		const steps = [
