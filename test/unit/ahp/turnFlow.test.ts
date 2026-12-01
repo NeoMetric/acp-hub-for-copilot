@@ -3,9 +3,12 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ROOT, type ChatState, type SessionState, type StateAction } from '../../../src/hosts/ahp/protocol';
+import { AhpSessionStore } from '../../../src/hosts/ahp/sessionStore';
 import { closeServers, mockAdapter, start, type RunningServer } from '../engine/serverHarness';
 import { connect, type AhpClient } from './ahpClient';
 
@@ -200,6 +203,85 @@ describe('AHP turns through the engine', () => {
 		expect(textOf(turns[1] as never)).toBe('turn:2');
 		expect(turns[1].responseParts.some(part => part.kind === 'systemNotification')).toBe(false);
 		expect(server.ahp.sessions.runOf(chat)?.runId).not.toBe(before);
+	});
+
+	it('runs a client tool on the client and returns its result', async () => {
+		// The agent's tool names carry the hub's prefix only where the registry gives it a template, so this one is claude.
+		const server = await start([{ adapter: mockAdapter({ id: 'claude' }) }], { token: 't', models: [{ id: 'claude/mock-1', agent: 'claude', name: 'Mock 1' }] });
+		const client = await open(server);
+		await client.call('createSession', {
+			channel: 'ahp-session:/s1', provider: 'claude', workingDirectories: [pathToFileURL(server.root).href],
+			activeClient: { clientId: 'c1', tools: [{ name: 'read_thing', description: 'Reads a thing' }] },
+		});
+		const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: 'ahp-session:/s1' });
+		const chat = snapshot.state.defaultChat as string;
+		await client.call('subscribe', { channel: chat });
+		const turnId = ask(client, chat, 'emit:[{"call":{"name":"read_thing","arguments":{}}}]');
+		await client.waitFor(actions => actions.some(({ action }) => action.type === 'chat/toolCallReady' && (action as unknown as { contributor?: unknown }).contributor !== undefined));
+
+		const ready = client.actions().map(({ action }) => action as unknown as { type: string; toolCallId: string; contributor?: unknown }).filter(action => action.type === 'chat/toolCallReady').at(-1);
+		expect(ready?.contributor).toEqual({ kind: 'client', clientId: 'c1' });
+		client.dispatch(chat, { type: 'chat/toolCallComplete', turnId, toolCallId: ready?.toolCallId, result: { success: true, pastTenseMessage: 'Read the thing', content: [{ type: 'text', text: '42' }] } } as unknown as StateAction);
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		const call = chatState(server, chat).turns[0].responseParts.find(part => part.kind === 'toolCall') as unknown as { toolCall: { status: string; content: Array<{ text: string }> } };
+		expect(call.toolCall).toMatchObject({ status: 'completed', content: [{ text: '42' }] });
+		expect(client.actions().filter(({ action, rejectionReason }) => action.type === 'chat/toolCallComplete' && rejectionReason === undefined)).toHaveLength(1);
+	});
+
+	it('rejects a tool call completion that no client tool waits for', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const turnId = ask(client, chat, 'permission');
+		await client.waitFor(has('chat/toolCallReady'));
+		client.dispatch(chat, { type: 'chat/toolCallComplete', turnId, toolCallId: 'call-1', result: { success: true, pastTenseMessage: 'x' } } as unknown as StateAction);
+		await client.waitFor(actions => actions.some(envelope => envelope.rejectionReason !== undefined));
+
+		expect(client.actions().find(envelope => envelope.rejectionReason !== undefined)?.rejectionReason).toBe('No client tool call is waiting for this tool call.');
+		cancel(client, chat, turnId);
+		await client.waitFor(has('chat/turnCancelled', turnId));
+	});
+
+	it('shows an agent edit with its diff', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const file = path.join(server.root, 'f.txt');
+		fs.writeFileSync(file, 'a\nb\n');
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit f.txt', kind: 'edit', status: 'pending', locations: [{ path: file }] },
+			{ write: { path: file, text: 'a\nB\nc\n' } },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' },
+		];
+		const turnId = ask(client, chat, `emit:${JSON.stringify(steps)}`);
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		const complete = client.actions().map(({ action }) => action as unknown as { type: string; toolCallId: string; result: { content: Array<Record<string, any>> } }).find(action => action.type === 'chat/toolCallComplete');
+		const edit = complete?.result.content.find(block => block.type === 'fileEdit') as Record<string, any>;
+		expect(edit.diff).toEqual({ added: 2, removed: 1 });
+		expect(edit.before.uri).toBe(pathToFileURL(file).href);
+		const after = await client.call<{ data: string }>('resourceRead', { channel: ROOT, uri: edit.after.content.uri });
+		const before = await client.call<{ data: string }>('resourceRead', { channel: ROOT, uri: edit.before.content.uri });
+		expect([before.data, after.data]).toEqual(['a\nb\n', 'a\nB\nc\n']);
+	});
+
+	it('keeps a terminal with its session', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'Run', kind: 'execute', status: 'in_progress', rawInput: { command: 'echo hi' } },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'x1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] },
+		];
+		const turnId = ask(client, chat, `emit:${JSON.stringify(steps)}`);
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		const terminal = `ahp-terminal:/${chat.split('/').pop()}/x1`;
+		const { snapshot } = await client.call<{ snapshot: { state: { lifecycle: { status: string }; content: unknown[] } } }>('subscribe', { channel: terminal });
+		expect(snapshot.state.lifecycle.status).toBe('exited');
+		const stored = new AhpSessionStore(path.join(server.root, 'ahp')).all()[0];
+		expect(stored.terminals[terminal]).toMatchObject({ title: 'echo hi', lifecycle: { status: 'exited' }, content: [{ value: 'hi' }] });
 	});
 
 	it('shows a notice when the agent starts fresh', async () => {

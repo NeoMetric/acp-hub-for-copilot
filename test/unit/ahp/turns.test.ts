@@ -3,10 +3,16 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { RunEventWire, RunPermissionOptionWire } from '../../../src/hosts/http/wire';
-import type { Message } from '../../../src/hosts/ahp/protocol';
+import { ChannelStore } from '../../../src/hosts/ahp/channels';
+import { EditRecorder } from '../../../src/hosts/ahp/edits';
+import { loadReducers, type Message } from '../../../src/hosts/ahp/protocol';
 import { promptOf } from '../../../src/hosts/ahp/promptOf';
+import { TerminalRecorder } from '../../../src/hosts/ahp/terminals';
 import { TurnTranslator } from '../../../src/hosts/ahp/turns';
 
 function translator(): { turn: TurnTranslator; actions: Array<Record<string, unknown>> } {
@@ -185,6 +191,144 @@ describe('AHP turn translation', () => {
 
 		expect(types(actions)).toEqual(['chat/error']);
 		expect(actions[0]).toMatchObject({ turnId: 't1', part: { kind: 'error', error: { message: 'boom' } } });
+	});
+});
+
+describe('AHP terminals and edits', () => {
+	const SESSION = 'ahp-session:/s';
+	const CHAT = 'ahp-chat:/c1';
+
+	async function wired(): Promise<{ turn: TurnTranslator; actions: Array<Record<string, any>>; channels: ChannelStore; contents: Record<string, string> }> {
+		const channels = new ChannelStore(await loadReducers());
+		const contents: Record<string, string> = {};
+		const sessions = { sessionOf: () => SESSION, addTerminal: () => undefined, persist: () => undefined, contentsOf: () => contents };
+		const actions: Array<Record<string, any>> = [];
+		const turn = new TurnTranslator(CHAT, 't1', action => { actions.push(action as unknown as Record<string, any>); }, {
+			reply: () => undefined, terminals: new TerminalRecorder(channels, sessions), edits: new EditRecorder(sessions),
+		});
+		return { turn, actions, channels, contents };
+	}
+
+	const shell = (command: string): RunEventWire => update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Run it', kind: 'execute', rawInput: { command } });
+	const finished = (output: string): RunEventWire => update({ sessionUpdate: 'tool_call_update', toolCallId: 'x', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: output } }] });
+
+	it('runs a shell command as a terminal', async () => {
+		const { turn, actions, channels } = await wired();
+		turn.event(shell('ls'));
+
+		const terminal = 'ahp-terminal:/c1/x';
+		expect(types(actions)).toEqual(['chat/toolCallStart', 'chat/toolCallReady', 'chat/toolCallContentChanged']);
+		expect(actions[2].content).toEqual([{ type: 'terminal', resource: terminal, title: 'ls', isPty: false }]);
+		expect(channels.state(terminal)).toEqual({
+			title: 'ls', content: [], lifecycle: { status: 'running' }, isPty: false,
+			claim: { kind: 'session', session: SESSION, chat: CHAT, turnId: 't1', toolCallId: 'x' },
+		});
+
+		turn.event(finished('a\nb'));
+		expect(channels.state(terminal)).toMatchObject({ content: [{ type: 'unclassified', value: 'a\r\nb' }], lifecycle: { status: 'exited' } });
+		expect(actions.at(-1)?.result.content).toEqual([
+			{ type: 'text', text: 'a\nb' },
+			{ type: 'terminal', resource: terminal, title: 'ls', isPty: false, result: { preview: 'a\nb' } },
+		]);
+	});
+
+	it('names the terminal after the title when the input has no command', async () => {
+		const { turn, actions } = await wired();
+		turn.event(update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'npm test', kind: 'execute' }));
+
+		expect(actions[2].content[0].title).toBe('npm test');
+	});
+
+	it('strips a fenced output', async () => {
+		const { turn, actions, channels } = await wired();
+		turn.event(shell('ls'));
+		turn.event(finished('```sh\none\ntwo\n```'));
+
+		expect(channels.state('ahp-terminal:/c1/x')).toMatchObject({ content: [{ value: 'one\r\ntwo' }] });
+		expect(actions.at(-1)?.result.content[1].result.preview).toBe('one\ntwo');
+	});
+
+	it('adds file edits to the completed tool call', async () => {
+		const { turn, actions, contents } = await wired();
+		const file = path.join(os.tmpdir(), 'a.txt');
+		turn.event(update({ sessionUpdate: 'tool_call', toolCallId: 'e', title: 'Edit a.txt', kind: 'edit' }));
+		turn.event({ type: 'edit', edit: { toolCallId: 'e', path: file, before: 'a\nb\n', after: 'a\nB\nc\n' } });
+		turn.event(update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed' }));
+
+		const [edit] = actions[actions.length - 1].result.content;
+		expect(edit).toMatchObject({ type: 'fileEdit', diff: { added: 2, removed: 1 } });
+		expect(edit.before.uri).toBe(pathToFileURL(file).href);
+		expect(edit.after.uri).toBe(pathToFileURL(file).href);
+		expect(contents[edit.before.content.uri]).toBe('a\nb\n');
+		expect(contents[edit.after.content.uri]).toBe('a\nB\nc\n');
+		expect(edit.before.content.uri).toMatch(/^ahp-hub-content:\/s\/\d+$/);
+	});
+
+	it('marks a created file without before', async () => {
+		const { turn, actions } = await wired();
+		const file = path.join(os.tmpdir(), 'new.txt');
+		turn.event(update({ sessionUpdate: 'tool_call', toolCallId: 'e', title: 'Write', kind: 'edit' }));
+		turn.event({ type: 'edit', edit: { toolCallId: 'e', path: file, before: null, after: 'x\ny\n' } });
+		turn.event(update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed' }));
+
+		const [edit] = actions[actions.length - 1].result.content;
+		expect('before' in edit).toBe(false);
+		expect(edit.diff).toEqual({ added: 2, removed: 0 });
+	});
+
+	it('marks a deleted file without after', async () => {
+		const { turn, actions } = await wired();
+		turn.event(update({ sessionUpdate: 'tool_call', toolCallId: 'e', title: 'Delete', kind: 'edit' }));
+		turn.event({ type: 'edit', edit: { toolCallId: 'e', path: path.join(os.tmpdir(), 'gone.txt'), before: 'x\n', after: null } });
+		turn.event(update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed' }));
+
+		const [edit] = actions[actions.length - 1].result.content;
+		expect('after' in edit).toBe(false);
+		expect(edit.diff).toEqual({ added: 0, removed: 1 });
+	});
+});
+
+describe('AHP client tool calls', () => {
+	const CLIENT_CALL = { kind: 'client_tool_call', id: 'r1', name: 'read_thing', input: { a: 1 } } as const;
+
+	function clientTurn(): { turn: TurnTranslator; actions: Array<Record<string, any>> } {
+		const actions: Array<Record<string, any>> = [];
+		const turn = new TurnTranslator('ahp-chat:/c', 't1', action => { actions.push(action as unknown as Record<string, any>); }, { reply: () => undefined, clientOf: () => 'c1' });
+		return { turn, actions };
+	}
+
+	it('readies a call the agent showed again with the client as contributor', () => {
+		const { turn, actions } = clientTurn();
+		turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
+		turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+
+		expect(types(actions)).toEqual(['chat/toolCallStart', 'chat/toolCallReady', 'chat/toolCallReady']);
+		expect(actions[0].contributor).toBeUndefined();
+		expect(actions[2]).toMatchObject({ toolCallId: 'hub-1', contributor: { kind: 'client', clientId: 'c1' }, confirmed: 'not-needed', toolInput: '{"a":1}' });
+		expect(turn.isClientPending('hub-1')).toBe(true);
+	});
+
+	it('starts a call of its own when the agent showed none', () => {
+		const { turn, actions } = clientTurn();
+		turn.event({ type: 'request', request: CLIENT_CALL });
+
+		expect(types(actions)).toEqual(['chat/toolCallStart', 'chat/toolCallReady']);
+		expect(actions[0]).toMatchObject({ toolCallId: 'client-r1', contributor: { kind: 'client', clientId: 'c1' } });
+		expect(turn.isClientPending('client-r1')).toBe(true);
+	});
+
+	it('leaves the call to the client and replies with its result', () => {
+		const { turn, actions } = clientTurn();
+		turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
+		turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+		const before = actions.length;
+		turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call_update', toolCallId: 'hub-1', status: 'completed' } });
+		expect(actions).toHaveLength(before);
+
+		const result = { success: true, pastTenseMessage: 'Read', content: [{ type: 'text', text: '42' }, { type: 'embeddedResource', data: 'x', contentType: 'a/b' }] };
+		expect(turn.clientResult('hub-1', result as never)).toEqual({ id: 'r1', toolResult: { content: [{ type: 'text', text: '42' }], isError: false } });
+		expect(turn.isClientPending('hub-1')).toBe(false);
+		expect(turn.clientResult('hub-1', result as never)).toBeUndefined();
 	});
 });
 

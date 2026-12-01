@@ -14,6 +14,7 @@ import {
 	RpcError, UNSUPPORTED_PROTOCOL_VERSION, type RpcMessage
 } from './connection';
 import { loadReducers, negotiateVersion, ROOT, SUPPORTED_VERSIONS, type ActionEnvelope, type Reducers, type RootState } from './protocol';
+import { Resources } from './resources';
 import { initialRootState, rootAgentsOf } from './rootState';
 import { Sessions } from './sessions';
 import { TurnFlow } from './turnFlow';
@@ -78,6 +79,7 @@ export class Host implements AhpHost {
 		this.channels.onEnvelope(envelope => this.broadcast(envelope));
 		this.sessions = new Sessions(this, deps);
 		this.sessions.register();
+		new Resources(this.sessions).register(this.handlers);
 		this.turns = new TurnFlow(this.sessions, this.channels, deps.runs, deps.log);
 		this.turns.install();
 		// Stored sessions come back as soon as the reducers are there, so no frame sees a half-restored host.

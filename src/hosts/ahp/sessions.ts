@@ -257,6 +257,29 @@ export class Sessions {
 		return this.entries.get(session)?.contents;
 	}
 
+	/** The text stored under a content URI, from whichever session holds it. */
+	contentOf(uri: string): string | undefined {
+		for (const entry of this.entries.values()) {
+			if (Object.prototype.hasOwnProperty.call(entry.contents, uri)) {
+				return entry.contents[uri];
+			}
+		}
+		return undefined;
+	}
+
+	/** The working folders of every session, as paths. */
+	folders(): string[] {
+		return [...this.entries.keys()].flatMap(session => this.host.channels.state<SessionState>(session)?.workingDirectories ?? []).flatMap(url => folderOf(url) ?? []);
+	}
+
+	/** Keeps a terminal channel with the session, so it is stored with it and goes when it does. */
+	addTerminal(session: string, terminal: string): void {
+		const entry = this.entries.get(session);
+		if (entry && !entry.terminals.includes(terminal)) {
+			entry.terminals.push(terminal);
+		}
+	}
+
 	/** Writes the session's present state to the store. */
 	persist(session: string): void {
 		const entry = this.entries.get(session);

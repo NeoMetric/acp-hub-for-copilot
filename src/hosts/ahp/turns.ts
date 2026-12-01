@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { RunEditWire, RunEventWire, RunPermissionOptionWire, RunReplyWire, RunRequestWire } from '../http/wire';
+import { toolResultOf } from './clientTools';
 import type { StateAction } from './protocol';
 
 /** A piece of a tool call's result content, as the protocol shapes it. */
@@ -24,6 +25,8 @@ export interface TurnContext {
  */
 export interface TranslatorHooks {
 	reply(runId: string, reply: RunReplyWire): void;
+	/** The client that provides the tool of that name, when one is active in the session. */
+	clientOf?(toolName: string, context: TurnContext): string | undefined;
 	/** Takes a `child` event, or an update that belongs to a subagent (`parentToolCallId`, `subagent`); true when it has handled the event. */
 	childChat?(event: RunEventWire, context: TurnContext): boolean;
 	edits?: {
@@ -47,6 +50,11 @@ interface Tool {
 	title: string;
 }
 
+interface Contributor {
+	kind: 'client';
+	clientId: string;
+}
+
 interface Waiting {
 	requestId: string;
 	options: RunPermissionOptionWire[];
@@ -60,7 +68,7 @@ const GROUP_DENY = 2;
 const stringOf = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined;
 
 /** The text of an update's `content` items, joined. */
-function contentText(content: unknown): string {
+export function contentText(content: unknown): string {
 	if (!Array.isArray(content)) {
 		return '';
 	}
@@ -77,6 +85,8 @@ export class TurnTranslator {
 	private readonly startedAt = Date.now();
 	private readonly tools = new Map<string, Tool>();
 	private readonly waiting = new Map<string, Waiting>();
+	/** The request of each client tool call that waits for its client's result. */
+	private readonly clientCalls = new Map<string, string>();
 	private part: { kind: 'markdown' | 'reasoning'; id: string } | undefined;
 	private cancelled = false;
 	private finished = false;
@@ -94,6 +104,25 @@ export class TurnTranslator {
 	/** Whether the tool call waits for a confirmation. */
 	isPending(toolCallId: string): boolean {
 		return this.waiting.has(toolCallId);
+	}
+
+	/** Whether the tool call waits for its client to run it. */
+	isClientPending(toolCallId: string): boolean {
+		return this.clientCalls.has(toolCallId);
+	}
+
+	/** The reply for the request of a client tool call the client has completed, or `undefined` when none waits. */
+	clientResult(toolCallId: string, result: Parameters<typeof toolResultOf>[0]): RunReplyWire | undefined {
+		const requestId = this.clientCalls.get(toolCallId);
+		if (requestId === undefined) {
+			return undefined;
+		}
+		this.clientCalls.delete(toolCallId);
+		const tool = this.tools.get(toolCallId);
+		if (tool) {
+			tool.status = 'done';
+		}
+		return { id: requestId, toolResult: toolResultOf(result) };
 	}
 
 	event(event: RunEventWire): void {
@@ -147,6 +176,7 @@ export class TurnTranslator {
 	cancel(): void {
 		this.cancelled = true;
 		this.waiting.clear();
+		this.clientCalls.clear();
 	}
 
 	/** Ends the turn as complete, unless it was cancelled or has already ended. */
@@ -169,6 +199,7 @@ export class TurnTranslator {
 	private fail(message: string): void {
 		this.finished = true;
 		this.waiting.clear();
+		this.clientCalls.clear();
 		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
 	}
 
@@ -201,31 +232,42 @@ export class TurnTranslator {
 		this.emit({ type: kind === 'markdown' ? 'chat/delta' : 'chat/reasoning', partId: this.part.id, content: text } as unknown as StateAction);
 	}
 
-	private start(toolCallId: string, title: string | undefined, kind: string | undefined): Tool {
+	private start(toolCallId: string, title: string | undefined, kind: string | undefined, contributor?: Contributor): Tool {
 		const name = title ?? kind ?? toolCallId;
 		const tool: Tool = { status: 'streaming', title: title ?? name };
 		this.tools.set(toolCallId, tool);
 		this.part = undefined;
-		this.emit({ type: 'chat/toolCallStart', toolCallId, toolName: name, displayName: tool.title } as unknown as StateAction);
+		this.emit({ type: 'chat/toolCallStart', toolCallId, toolName: name, displayName: tool.title, ...(contributor ? { contributor } : {}) } as unknown as StateAction);
 		return tool;
 	}
 
-	private ready(toolCallId: string, tool: Tool, rawInput: unknown): void {
+	private ready(toolCallId: string, tool: Tool, input: unknown, contributor?: Contributor): void {
 		tool.status = 'running';
 		this.emit({
 			type: 'chat/toolCallReady', toolCallId, invocationMessage: tool.title,
-			toolInput: JSON.stringify(rawInput ?? {}), confirmed: 'not-needed',
+			toolInput: JSON.stringify(input ?? {}), confirmed: 'not-needed', ...(contributor ? { contributor } : {}),
 		} as unknown as StateAction);
+	}
+
+	private contributorOf(toolName: string): Contributor | undefined {
+		const clientId = this.hooks.clientOf?.(toolName, this.context);
+		return clientId === undefined ? undefined : { kind: 'client', clientId };
+	}
+
+	/** Starts and readies the call of an agent's update; a shell command also gets its terminal. */
+	private open(toolCallId: string, update: Record<string, unknown>): Tool {
+		// A client tool call has no contributor yet: the client runs it only once the engine has asked for its result.
+		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
+		this.ready(toolCallId, tool, update.rawInput);
+		this.changeContent(toolCallId, update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) : undefined);
+		return tool;
 	}
 
 	private toolCall(update: Record<string, unknown>): void {
 		const toolCallId = stringOf(update.toolCallId);
-		if (toolCallId === undefined || this.tools.has(toolCallId)) {
-			return;
+		if (toolCallId !== undefined && !this.tools.has(toolCallId)) {
+			this.open(toolCallId, update);
 		}
-		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
-		this.ready(toolCallId, tool, update.rawInput);
-		this.changeContent(toolCallId, update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) : undefined);
 	}
 
 	private toolCallUpdate(update: Record<string, unknown>): void {
@@ -233,12 +275,12 @@ export class TurnTranslator {
 		if (toolCallId === undefined) {
 			return;
 		}
-		let tool = this.tools.get(toolCallId);
-		if (!tool) {
-			tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
-			this.ready(toolCallId, tool, update.rawInput);
-		}
+		const tool = this.tools.get(toolCallId) ?? this.open(toolCallId, update);
 		if (tool.status === 'cancelled' || tool.status === 'done') {
+			return;
+		}
+		if (this.clientCalls.has(toolCallId)) {
+			// The client runs this call and completes it; what the agent reports of it is not the result.
 			return;
 		}
 		if (update.status === 'completed' || update.status === 'failed') {
@@ -266,9 +308,25 @@ export class TurnTranslator {
 	}
 
 	private request(request: RunRequestWire): void {
-		if (request.kind !== 'permission') {
+		if (request.kind === 'client_tool_call') {
+			this.clientRequest(request);
+		} else {
+			this.permissionRequest(request);
+		}
+	}
+
+	private clientRequest(request: Extract<RunRequestWire, { kind: 'client_tool_call' }>): void {
+		const toolCallId = request.toolCallId ?? `client-${request.id}`;
+		const contributor = this.contributorOf(request.name);
+		const tool = this.tools.get(toolCallId) ?? this.start(toolCallId, request.name, undefined, contributor);
+		if (tool.status === 'done' || tool.status === 'cancelled') {
 			return;
 		}
+		this.clientCalls.set(toolCallId, request.id);
+		this.ready(toolCallId, tool, request.input, contributor);
+	}
+
+	private permissionRequest(request: Extract<RunRequestWire, { kind: 'permission' }>): void {
 		const toolCallId = request.toolCallId ?? `permission-${request.id}`;
 		const tool = this.tools.get(toolCallId) ?? this.start(toolCallId, request.title, undefined);
 		tool.status = 'pending';

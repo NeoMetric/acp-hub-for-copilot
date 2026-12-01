@@ -7,15 +7,19 @@ import { fileURLToPath } from 'node:url';
 import { RunError, type RunService } from '../../engine/agentRuns/RunService';
 import { RUN_CLOSED_CODE } from '../http/wire';
 import type { ChannelStore } from './channels';
+import { activeToolsOf, clientToolsOf, ownerOfTool } from './clientTools';
+import { EditRecorder } from './edits';
 import { promptOf } from './promptOf';
 import type { ChatState, Message, SessionState, StateAction } from './protocol';
 import type { ClientActionEvent, Sessions } from './sessions';
+import { TerminalRecorder } from './terminals';
 import { TurnTranslator, type TranslatorHooks } from './turns';
 
 type Log = (message: string, level?: 'debug' | 'info' | 'warn' | 'error') => void;
 
 const TURN_RUNNING = 'A turn is already running.';
 const NO_CONFIRMATION = 'No confirmation is waiting for this tool call.';
+const NO_CLIENT_TOOL = 'No client tool call is waiting for this tool call.';
 const STARTS_FRESH = 'The agent starts this turn without the earlier conversation.';
 const TITLE_LENGTH = 60;
 
@@ -42,9 +46,10 @@ const errorText = (error: unknown): string => error instanceof Error ? error.mes
 
 /** Runs the chats' turns through the engine: a client's turn becomes a run's prompt, and the run's events become the turn's actions. */
 export class TurnFlow {
-	/** What the translators hand on; Tasks that add subagent chats, edits and terminals set their parts here. */
+	/** What the translators hand on; the part that adds subagent chats sets its `childChat` here. */
 	readonly translatorHooks: TranslatorHooks;
 	private readonly flows = new Map<string, Flow>();
+	private readonly terminals: TerminalRecorder;
 
 	constructor(
 		private readonly sessions: Sessions,
@@ -52,7 +57,18 @@ export class TurnFlow {
 		private readonly runs: RunService,
 		private readonly log: Log
 	) {
-		this.translatorHooks = { reply: (runId, reply) => { this.runs.reply(runId, reply); } };
+		this.terminals = new TerminalRecorder(channels, sessions);
+		this.translatorHooks = {
+			reply: (runId, reply) => { this.runs.reply(runId, reply); },
+			clientOf: (name, context) => ownerOfTool(this.sessionStateOf(context.chat), name),
+			terminals: this.terminals,
+			edits: new EditRecorder(sessions),
+		};
+	}
+
+	private sessionStateOf(chat: string): SessionState | undefined {
+		const session = this.sessions.sessionOf(chat);
+		return session === undefined ? undefined : this.channels.state<SessionState>(session);
 	}
 
 	/** Takes over the sessions' turn hooks. */
@@ -62,6 +78,7 @@ export class TurnFlow {
 		hooks.onTurnStarted = event => this.started(event);
 		hooks.onTurnCancelled = event => this.cancelled(event);
 		hooks.onConfirmed = event => this.confirmed(event);
+		hooks.onClientToolComplete = event => this.clientToolCompleted(event);
 		hooks.onSessionDisposed = (_session, chats) => this.disposed(chats);
 	}
 
@@ -83,6 +100,10 @@ export class TurnFlow {
 				const flow = this.flows.get(event.chat);
 				return flow && flow.turnId === action.turnId && flow.translator.isPending(action.toolCallId) ? undefined : NO_CONFIRMATION;
 			}
+			case 'chat/toolCallComplete': {
+				const flow = this.flows.get(event.chat);
+				return flow && flow.turnId === action.turnId && flow.translator.isClientPending(action.toolCallId) ? undefined : NO_CLIENT_TOOL;
+			}
 			default:
 				return undefined;
 		}
@@ -92,6 +113,15 @@ export class TurnFlow {
 		const action = event.action as unknown as TurnAction;
 		const flow = this.flows.get(event.chat);
 		const reply = flow?.translator.confirm(action.toolCallId, action.selectedOptionId, action.approved);
+		if (flow?.runId !== undefined && reply) {
+			this.runs.reply(flow.runId, reply);
+		}
+	}
+
+	private clientToolCompleted(event: ClientActionEvent): void {
+		const { toolCallId, result } = event.action as unknown as TurnAction & { result: Parameters<TurnTranslator['clientResult']>[1] };
+		const flow = this.flows.get(event.chat);
+		const reply = flow?.translator.clientResult(toolCallId, result);
 		if (flow?.runId !== undefined && reply) {
 			this.runs.reply(flow.runId, reply);
 		}
@@ -173,6 +203,7 @@ export class TurnFlow {
 			this.log(`The turn ${flow.turnId} failed: ${errorText(error)}`, 'debug');
 			flow.translator.event({ type: 'error', message: errorText(error) });
 		} finally {
+			this.terminals.release(chat);
 			if (this.flows.get(chat) === flow) {
 				this.flows.delete(chat);
 			}
@@ -206,7 +237,7 @@ export class TurnFlow {
 		const values = (sessionState?.config as { values?: Record<string, unknown> } | undefined)?.values ?? {};
 		const model = message.model?.id ?? this.runs.models().find(candidate => candidate.agent === chatState?.provider)?.id ?? '';
 		const created = await this.runs.create(
-			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: String(values.preset ?? ''), clientTools: [] },
+			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: String(values.preset ?? ''), clientTools: clientToolsOf(activeToolsOf(sessionState)) },
 			{
 				resume: agentSessionId === undefined ? undefined : {
 					sessionId: agentSessionId,
