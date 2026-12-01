@@ -215,6 +215,14 @@ describe('claude sessionParams', () => {
 		expect(optionsOf({ ...sessionInput, ephemeral: true }).persistSession).toBe(false);
 	});
 
+	it('puts plugin folders in the claude code options', () => {
+		const optionsOf = (input: SessionParamsInput) => (claudeAdapter.sessionParams?.(input) as { _meta: { claudeCode: { options: Record<string, unknown> } } })._meta.claudeCode.options;
+
+		expect(optionsOf({ ...sessionInput, plugins: ['C:/p1'] }).plugins).toEqual([{ type: 'local', path: 'C:/p1' }]);
+		expect(optionsOf({ ...sessionInput, plugins: [] })).not.toHaveProperty('plugins');
+		expect(optionsOf(sessionInput)).not.toHaveProperty('plugins');
+	});
+
 	it('asks for the thinking text on a chat session but not on an ephemeral one', () => {
 		const optionsOf = (input: SessionParamsInput) => (claudeAdapter.sessionParams?.(input) as { _meta: { claudeCode: { options: Record<string, unknown> } } })._meta.claudeCode.options;
 

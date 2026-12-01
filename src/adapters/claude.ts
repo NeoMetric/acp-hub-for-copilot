@@ -84,6 +84,9 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	if (input.model) {
 		claudeCodeOptions.model = input.model;
 	}
+	if (input.plugins?.length) {
+		claudeCodeOptions.plugins = input.plugins.map(path => ({ type: 'local', path }));
+	}
 	if (input.ephemeral) {
 		// Otherwise every session, even a `/usage` read, leaves a transcript under `projects/` in the account's config folder (its CLAUDE_CONFIG_DIR).
 		claudeCodeOptions.persistSession = false;

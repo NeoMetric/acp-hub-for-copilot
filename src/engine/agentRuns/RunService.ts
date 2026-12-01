@@ -8,7 +8,7 @@ import type { AgentAdapter } from '../../core/adapter';
 import { BUILT_IN_PRESETS, clientToolsFor, enabledGroupsOf, presetsOf } from '../../core/presets';
 import { registryAgentOf } from '../../core/registry';
 import { RUN_CLOSED_CODE, type RunClientToolWire, type RunContentBlockWire, type RunCreatedWire, type RunCreateWire, type RunEventWire, type RunLogWire, type RunOptionsWire, type RunPermissionOptionWire, type RunPromptWire, type RunReplyWire } from '../../hosts/http/wire';
-import { AdapterNotInstalledError, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
+import { AdapterNotInstalledError, type CreateSessionOptions, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
 import type { CancellationToken } from '../acp/emitter';
 import type { AcpConfigOption, AcpContentBlock, AgentSession } from '../acp/protocol';
 import type { ChatService } from '../chat/ChatService';
@@ -53,6 +53,10 @@ export interface RunOpenOptions {
 	readonly parentId?: string;
 	readonly depth?: number;
 	readonly reasoningEffort?: string;
+	/** Local plugin folders the agent may load natively. */
+	readonly plugins?: readonly string[];
+	/** An agent session to continue; if the agent cannot resume it, a fresh one opens and `onFresh` is called. */
+	readonly resume?: { readonly sessionId: string; readonly onFresh?: () => void };
 }
 
 /** A run with no turn for this long is closed. */
@@ -225,14 +229,27 @@ export class RunService {
 		let changes: { dispose(): void } | undefined;
 		let opened: AgentSession | undefined;
 		try {
-			const session = await agent.createSession({
+			const sessionOptions: CreateSessionOptions = {
 				cwd: input.cwd,
 				mcpServers: [bridgeServer(endpoint)],
 				model: target.agentModel,
 				builtInTools: enabled.map(group => group.id),
 				replaceSystemPrompt: false,
 				systemPromptAppend: openingPromptOf(input.instructions),
-			});
+				plugins: options.plugins,
+			};
+			let session: AgentSession | undefined;
+			if (options.resume) {
+				try {
+					session = await agent.resumeSession(options.resume.sessionId, sessionOptions);
+				} catch (error) {
+					this.deps.log(`Could not resume agent session ${options.resume.sessionId} (${error instanceof Error ? error.message : String(error)}); opening a fresh one.`, 'debug');
+				}
+			}
+			if (!session) {
+				session = await agent.createSession(sessionOptions);
+				options.resume?.onFresh?.();
+			}
 			opened = session;
 			// A child names its model itself, so a model the agent does not offer is refused rather than left to the session's own.
 			const offered = options.parentId === undefined ? undefined : findModelOption(session.configOptions);
@@ -640,7 +657,8 @@ export class RunService {
 		if (signal.aborted) {
 			return errorResult(CLIENT_WENT_AWAY);
 		}
-		const answer = await this.ask(run, turn, 'client_tool_call', id => ({ type: 'request', request: { kind: 'client_tool_call', id, name, input } }), signal);
+		const toolCallId = await this.matchCall(run, turn, name, input);
+		const answer = await this.ask(run, turn, 'client_tool_call', id => ({ type: 'request', request: { kind: 'client_tool_call', id, name, input, toolCallId } }), signal);
 		if ('abandoned' in answer) {
 			return errorResult(answer.abandoned);
 		}
@@ -682,6 +700,11 @@ export class RunService {
 		}
 	}
 
+	/** The agent's session id of an open run. */
+	sessionIdOf(runId: string): string | undefined {
+		return this.runs.get(runId)?.session.sessionId;
+	}
+
 	/** The facts of a run a child it starts is opened from. */
 	profileOf(runId: string): ParentProfile | undefined {
 		const run = this.runs.get(runId);
@@ -696,7 +719,7 @@ export class RunService {
 		}
 		let toolCallId: string | undefined;
 		if (name === 'task') {
-			toolCallId = await this.matchHubCall(run, turn, name, input);
+			toolCallId = await this.matchCall(run, turn, name, input);
 			const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
 			if (toolCallId !== undefined) {
 				turn.subagents.set(toolCallId, {
@@ -710,10 +733,10 @@ export class RunService {
 
 	/**
 	 * The tool call of the agent that a call on the bridge is, found by the name the agent gives the
-	 * hub tool and an equal input, among the calls of this turn not matched yet, earliest first. The
+	 * tool and an equal input, among the calls of this turn not matched yet, earliest first. The
 	 * bridge hands over no tool call id.
 	 */
-	private async matchHubCall(run: Run, turn: Turn, name: string, input: unknown): Promise<string | undefined> {
+	private async matchCall(run: Run, turn: Turn, name: string, input: unknown): Promise<string | undefined> {
 		for (let attempt = 0; attempt < 4; attempt++) {
 			const found = [...turn.calls].find(([id, seen]) => !turn.matched.has(id) && isHubCall(turn.toolNames.get(id), run.toolTemplate, name, seen.rawInput, input));
 			if (found) {

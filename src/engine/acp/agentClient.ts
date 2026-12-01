@@ -77,6 +77,8 @@ export interface CreateSessionOptions {
 	readonly builtInTools?: readonly string[];
 	/** Overrides the agent's `replaceSystemPrompt` setting for this session. */
 	readonly replaceSystemPrompt?: boolean;
+	/** Local plugin folders the agent may load natively. */
+	readonly plugins?: readonly string[];
 }
 
 /** A permission request of the agent, as the handler of a turn sees it. */
@@ -414,6 +416,7 @@ export class AgentClient implements Disposable {
 			replaceSystemPrompt: options.replaceSystemPrompt ?? (this.ctx.settings.replaceSystemPrompt === true),
 			model: options.model,
 			builtInTools: options.builtInTools,
+			plugins: options.plugins,
 			disableBuiltInTools: options.builtInTools
 				? options.builtInTools.length === 0
 				: this.adapter.disableBuiltInTools?.(this.ctx.settings) ?? false,

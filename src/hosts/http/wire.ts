@@ -196,7 +196,7 @@ export interface RunPermissionOptionWire {
 /** What the agent waits on the client for during a turn; the client answers it on `/replies`. */
 export type RunRequestWire =
 	| { kind: 'permission'; id: string; title: string; permissionKind: 'edit' | 'execute' | 'fetch' | 'other'; detail?: string; toolCallId?: string; options: RunPermissionOptionWire[] }
-	| { kind: 'client_tool_call'; id: string; name: string; input: unknown };
+	| { kind: 'client_tool_call'; id: string; name: string; input: unknown; toolCallId?: string };
 
 /**
  * A file an agent's tool call changed, with what it held before and after. A text is the file's

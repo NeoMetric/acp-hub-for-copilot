@@ -172,6 +172,8 @@ export interface SessionParamsInput {
 	disableBuiltInTools: boolean;
 	/** The ids of the tool groups the session enables, for a run; absent, the session behaves as a chat's does. */
 	builtInTools?: readonly string[];
+	/** Local plugin folders the agent may load natively; an adapter that cannot ignores them. */
+	plugins?: readonly string[];
 	reportEachModelCall: boolean;
 	/** True for a session that is never resumed, so the agent need not keep a transcript of it. */
 	ephemeral?: boolean;

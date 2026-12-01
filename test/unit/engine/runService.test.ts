@@ -458,6 +458,58 @@ describe('RunService', () => {
 	});
 });
 
+describe('run options', () => {
+	it('passes plugin folders to the agent session', async () => {
+		const seen: Array<readonly string[] | undefined> = [];
+		const adapter: AgentAdapter = { ...mockAdapter(), sessionParams: input => { seen.push(input.plugins); return {}; } };
+		const server = await start([{ adapter }]);
+
+		await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] }, { plugins: ['C:/p1'] });
+
+		expect(seen).toEqual([['C:/p1']]);
+	});
+
+	it('resumes the agent session it is given', async () => {
+		const { server, runId } = await open();
+		const sessionId = server.runs.sessionIdOf(runId)!;
+		await turnOf(server.runs, runId, 'turn').done;
+		await server.runs.close(runId);
+
+		const resumed = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] }, { resume: { sessionId } });
+		const turn = turnOf(server.runs, resumed.runId, 'turn');
+		await turn.done;
+
+		expect(server.runs.sessionIdOf(resumed.runId)).toBe(sessionId);
+		expect(messageOf(turn.events)).toBe('turn:2');
+	});
+
+	it('opens a fresh session and says so when resuming fails', async () => {
+		const server = await start([{ adapter: mockAdapter({ env: { MOCK_ACP_MODE: 'no-resume' } }) }]);
+		let fresh = 0;
+
+		const created = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] }, { resume: { sessionId: 'gone', onFresh: () => { fresh++; } } });
+		const turn = turnOf(server.runs, created.runId, 'turn');
+		await turn.done;
+
+		expect(fresh).toBe(1);
+		expect(messageOf(turn.events)).toBe('turn:1');
+	});
+
+	it('names the tool call of a client tool request', async () => {
+		const readThing: RunClientToolWire = { ...TOOL, name: 'read_thing', category: 'read' };
+		const { server, runId } = await open(mockAdapter({ id: 'claude' }), 'client-tools', [readThing]);
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify([{ call: { name: 'read_thing', arguments: {} } }])}`);
+		const request = await requestOf(turn, 'client_tool_call');
+		server.runs.reply(runId, { id: request.id, toolResult: { content: [{ type: 'text', text: 'ok' }] } });
+		await turn.done;
+
+		const call = turn.events.find(event => event.type === 'update' && event.update.sessionUpdate === 'tool_call');
+		expect(call?.type === 'update' ? call.update.toolCallId : undefined).toBeDefined();
+		expect(request).toMatchObject({ kind: 'client_tool_call', toolCallId: call?.type === 'update' ? call.update.toolCallId : undefined });
+	});
+});
+
 describe('permission requests', () => {
 	it('classify the tool call', () => {
 		expect(permissionKindOf({ kind: 'delete' })).toBe('edit');

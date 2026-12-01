@@ -15,6 +15,7 @@
 //   usage              like normal; also answers account/rateLimits/read with fixed numbers
 //   fork               like normal; advertises session forking and deletion, and session/fork answers a new session id
 //   fork-empty         advertises forking, but session/fork answers {}
+//   no-resume          like normal, but session/resume fails
 //   fork-same          advertises forking, but session/fork answers the id of the session it was asked to copy
 // Prompt text with a special meaning:
 //   meta         replies with the _meta of the last session/fork request, as JSON
@@ -371,6 +372,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 		// A test can hold a new session open, as an agent that is slow to start does.
 		setTimeout(() => openSession(message), Number(process.env.MOCK_ACP_NEW_DELAY_MS || 0));
 	} else if (message.method === 'session/resume') {
+		if (mode === 'no-resume') {
+			fail(message.id, -32602, `Session ${message.params.sessionId} cannot be resumed`);
+			return;
+		}
 		knownSessions.add(message.params.sessionId);
 		reply(message.id, { configOptions });
 	} else if (message.method === 'session/fork') {
