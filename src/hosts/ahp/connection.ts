@@ -80,12 +80,13 @@ export class AhpConnection {
 		this.send({ jsonrpc: '2.0', id, error: { code: error.code, message: error.message, ...(error.data === undefined ? {} : { data: error.data }) } });
 	}
 
-	onClose(listener: () => void): void {
+	onClose(listener: () => void): () => void {
 		if (this.closed) {
 			listener();
-			return;
+			return () => {};
 		}
 		this.closeListeners.add(listener);
+		return () => this.closeListeners.delete(listener);
 	}
 
 	/** Settles a request of ours when the message answers one; returns whether it did. */

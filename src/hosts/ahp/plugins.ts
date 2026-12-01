@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { AcpPromptSection } from '../http/wire';
-import type { AhpConnection } from './connection';
+import { RpcError, type AhpConnection } from './connection';
 import { ROOT, type Customization } from './protocol';
 
 export interface LoadedPlugins { folders: string[]; rules: AcpPromptSection[]; report: Customization[] }
@@ -20,52 +20,74 @@ const resource = (uri: string, relative: string): string => `${uri.replace(/\/$/
 const safe = (name: string): boolean => name !== '.' && name !== '..' && name.length > 0 && !/[\\/:]/.test(name) && !path.isAbsolute(name) && !path.win32.isAbsolute(name);
 
 export class PluginLoader {
-	constructor(private readonly dir: string) {}
+	constructor(private readonly dir: string, private readonly deadlineMs = 20_000, private readonly rename: typeof fs.rename = fs.rename) {}
 
 	async load(conn: AhpConnection, customizations: readonly Customization[]): Promise<LoadedPlugins> {
 		const result: LoadedPlugins = { folders: [], rules: [], report: [] };
+		let closed = false;
+		let active: AbortController | undefined;
+		const unsubscribe = conn.onClose?.(() => { closed = true; active?.abort(); });
+		try {
 		for (const item of customizations) {
 			if (item.type !== 'plugin') { continue; }
 			const plugin = item as Plugin;
 			if (plugin.enablement?.some(decision => (decision.kind === 'global' || decision.kind === 'session') && !decision.enabled)) { continue; }
+			const controller = new AbortController();
+			active = controller;
+			const deadline = Date.now() + this.deadlineMs;
+			const timer = setTimeout(() => controller.abort(), this.deadlineMs);
 			try {
-				const nonce = plugin.nonce ?? 'none';
-				const segment = safe(nonce) ? nonce : hash(nonce);
+				if (closed) { throw new Error('The connection is closed.'); }
+				const segment = plugin.nonce === undefined ? 'none' : `n-${hash(plugin.nonce)}`;
 				const folder = path.join(this.dir, 'plugins', hash(plugin.uri), segment);
+				const work = async (): Promise<{ cached: Cached; rules: AcpPromptSection[] }> => {
 				let cached: Cached;
 				try { cached = JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; }
-				catch { cached = await this.copy(conn, plugin, folder); }
+				catch { cached = await this.copy(conn, plugin, folder, controller.signal, deadline); }
 				const rules: AcpPromptSection[] = [];
 				for (const relative of cached.paths.filter(p => p.startsWith('rules/')).sort()) {
 					rules.push({ id: `${plugin.uri}#${relative}`, text: await fs.readFile(path.join(folder, ...relative.split('/')), 'utf8') });
 				}
+				return { cached, rules };
+				};
+				const { cached, rules } = await Promise.race([work(), new Promise<never>((_, reject) => { controller.signal.addEventListener('abort', () => reject(new Error('Plugin load deadline exceeded.')), { once: true }); })]);
 				result.folders.push(folder);
 				result.rules.push(...rules);
 				result.report.push({ ...plugin, children: cached.children, load: cached.warning ? { kind: 'degraded', message: cached.warning } : { kind: 'loaded' } } as Customization);
 			} catch (error) {
 				result.report.push({ ...plugin, load: { kind: 'error', message: error instanceof Error ? error.message : String(error) } } as Customization);
-			}
+			} finally { clearTimeout(timer); active = undefined; }
 		}
+		} finally { unsubscribe?.(); }
 		return result;
 	}
 
-	private async copy(conn: AhpConnection, plugin: Plugin, folder: string): Promise<Cached> {
+	private async copy(conn: AhpConnection, plugin: Plugin, folder: string, signal: AbortSignal, deadline: number): Promise<Cached> {
 		const parent = path.dirname(folder);
 		await fs.mkdir(parent, { recursive: true });
 		const temp = path.join(parent, `.partial-${randomUUID()}`);
 		await fs.mkdir(temp);
 		const cached: Cached = { children: [], paths: [] };
 		let count = 0; let bytes = 0;
+		const check = (): void => { if (signal.aborted) { throw new Error('Plugin load deadline exceeded.'); } };
+		const request = async <T>(method: string, params: object): Promise<T> => {
+			check();
+			return new Promise<T>((resolve, reject) => {
+				const abort = (): void => reject(new Error('Plugin load deadline exceeded.'));
+				signal.addEventListener('abort', abort, { once: true });
+				conn.request<T>(method, params, Math.max(1, deadline - Date.now())).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+			});
+		};
 		const read = async (relative: string): Promise<Buffer> => {
-			const answer = await conn.request<{ data: string; encoding: string }>('resourceRead', { channel: ROOT, uri: resource(plugin.uri, relative), encoding: 'base64' });
+			const answer = await request<{ data: string; encoding: string }>('resourceRead', { channel: ROOT, uri: resource(plugin.uri, relative), encoding: 'base64' });
 			if (typeof answer?.data !== 'string' || !['base64', 'utf-8'].includes(answer.encoding)) { throw new Error('Invalid resource response'); }
 			return Buffer.from(answer.data, answer.encoding === 'base64' ? 'base64' : 'utf8');
 		};
 		const walk = async (relative: string, depth: number, type: string): Promise<void> => {
 			if (depth > 6 || cached.warning) { return; }
 			let entries: Entry[];
-			try { ({ entries } = await conn.request<{ entries: Entry[] }>('resourceList', { channel: ROOT, uri: resource(plugin.uri, relative) })); }
-			catch (error) { if (error && typeof error === 'object' && 'code' in error) { return; } throw error; }
+			try { ({ entries } = await request<{ entries: Entry[] }>('resourceList', { channel: ROOT, uri: resource(plugin.uri, relative) })); }
+			catch (error) { if (error instanceof RpcError) { return; } throw error; }
 			if (!Array.isArray(entries)) { throw new Error('Invalid directory response'); }
 			for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
 				if (!safe(entry.name) || cached.warning) { continue; }
@@ -86,14 +108,19 @@ export class PluginLoader {
 		try {
 			let manifest: Record<string, unknown> = {};
 			for (const source of ['.claude-plugin/plugin.json', '.plugin/plugin.json', 'plugin.json']) {
-				try { manifest = JSON.parse((await read(source)).toString('utf8')) as Record<string, unknown>; break; } catch { /* Try the next manifest. */ }
+				try { manifest = JSON.parse((await read(source)).toString('utf8')) as Record<string, unknown>; break; } catch (error) { if (!(error instanceof RpcError)) { throw error; } }
 			}
 			for (const [root, type] of Object.entries(roots)) { await walk(root, 0, type); }
 			await fs.mkdir(path.join(temp, '.claude-plugin'), { recursive: true });
 			await fs.writeFile(path.join(temp, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: typeof manifest.name === 'string' ? manifest.name : plugin.name, ...(typeof manifest.description === 'string' ? { description: manifest.description } : {}), ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}) }));
 			await fs.writeFile(path.join(temp, '.ahp-cache.json'), JSON.stringify(cached));
-			try { await fs.rename(temp, folder); } catch (error) {
-				try { return JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; } catch { throw error; }
+			for (let attempt = 0; ; attempt++) {
+				check();
+				try { await this.rename(temp, folder); break; } catch (error) {
+					try { return JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; } catch { /* No completed copy yet. */ }
+					if (attempt >= 9 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) { throw error; }
+					await new Promise(resolve => setTimeout(resolve, Math.min(50 * (attempt + 1), 300)));
+				}
 			}
 			return cached;
 		} finally { await fs.rm(temp, { recursive: true, force: true }); }
