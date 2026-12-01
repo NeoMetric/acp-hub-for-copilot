@@ -50,7 +50,26 @@ describe('toolPartOf', () => {
 	});
 });
 
+describe('toolPartOf for history', () => {
+	it('leaves enablePartialUpdate unset, as the editor drops presentation from a partial update', () => {
+		expect(toolPartOf(card({}), { history: true }).enablePartialUpdate).toBeUndefined();
+	});
+
+	it('still sets enablePartialUpdate on a live part', () => {
+		expect(toolPartOf(card({})).enablePartialUpdate).toBe(true);
+	});
+});
+
 describe('editPartsOf', () => {
+	it('hides the first part without a partial update, and does the same for the fallback part', () => {
+		const hidden = editPartsOf(card({ kind: 'edit' }), [{ path: '/w/a.txt', editId: 'id1' }])[0] as vscode.ChatToolInvocationPart;
+		const fallback = editPartsOf(card({ kind: 'edit' }), [{ path: '/w/a.txt' }])[0] as vscode.ChatToolInvocationPart;
+
+		expect(hidden.presentation).toBe('hidden');
+		expect(hidden.enablePartialUpdate).toBeUndefined();
+		expect(fallback.enablePartialUpdate).toBeUndefined();
+	});
+
 	it('draws each file with its edit id as Copilot does, behind a hidden tool part', () => {
 		const parts = editPartsOf(card({ kind: 'edit' }), [{ path: '/w/a.txt', editId: 'id1' }]);
 

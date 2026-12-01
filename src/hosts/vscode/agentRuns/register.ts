@@ -127,7 +127,7 @@ function build(deps: AgentRunsDeps, disposables: vscode.Disposable[]): void {
 				history.push(new vscode.ChatRequestTurn2(turn.prompt, undefined, [], PARTICIPANT, [], [], turn.requestId, undefined, undefined));
 				const parts = turn.parts.flatMap(part => part.kind === 'markdown'
 					? [new vscode.ChatResponseMarkdownPart(new vscode.MarkdownString(part.text))]
-					: part.kind === 'edit' ? editPartsOf(part.card, part.files) : [toolPartOf(part.card)]);
+					: part.kind === 'edit' ? editPartsOf(part.card, part.files) : [toolPartOf(part.card, { history: true })]);
 				if (missing && index === turns.length - 1) {
 					parts.push(new vscode.ChatResponseMarkdownPart(new vscode.MarkdownString(`\n\n${HISTORY_MISSING}`)));
 				}

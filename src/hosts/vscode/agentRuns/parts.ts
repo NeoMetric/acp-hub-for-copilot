@@ -20,15 +20,21 @@ export function terminalOf(card: ToolCard): { command: string; output?: string }
 	return card.output === undefined ? { command } : { command, output: card.output.replace(/\r?\n/g, '\r\n') };
 }
 
-/** The tool card of a run's tool call, as the chat shows it; the same id updates the card in place. */
-export function toolPartOf(card: ToolCard): vscode.ChatToolInvocationPart {
+/**
+ * The tool card of a run's tool call, as the chat shows it; the same id updates the card in place.
+ * A history part is complete and not updated, and leaves partial updates off: the editor drops the
+ * presentation of a part that allows them.
+ */
+export function toolPartOf(card: ToolCard, options: { history?: boolean } = {}): vscode.ChatToolInvocationPart {
 	const part = new vscode.ChatToolInvocationPart(card.kind, card.id);
 	part.invocationMessage = card.title;
 	part.pastTenseMessage = card.title;
 	part.isConfirmed = true;
 	part.isComplete = card.status === 'completed' || card.status === 'failed';
 	part.isError = card.status === 'failed';
-	part.enablePartialUpdate = true;
+	if (!options.history) {
+		part.enablePartialUpdate = true;
+	}
 	const terminal = terminalOf(card);
 	if (terminal) {
 		part.toolSpecificData = {
@@ -53,11 +59,11 @@ type EditPart = vscode.ChatToolInvocationPart | vscode.ChatResponseMarkdownPart 
  */
 export function editPartsOf(card: ToolCard, files: ReadonlyArray<{ path: string; editId?: string }>): EditPart[] {
 	if (files.length === 0 || files.some(file => file.editId === undefined)) {
-		const part = toolPartOf(card);
+		const part = toolPartOf(card, { history: true });
 		part.pastTenseMessage = files.length > 0 ? `Edited ${files.map(file => path.basename(file.path)).join(', ')}` : card.title;
 		return [part];
 	}
-	const hidden = toolPartOf(card);
+	const hidden = toolPartOf(card, { history: true });
 	hidden.presentation = 'hidden';
 	const parts: EditPart[] = [hidden];
 	for (const file of files) {
