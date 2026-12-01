@@ -134,10 +134,17 @@ export class ChatToolInvocationPart {
 	enablePartialUpdate?: boolean;
 	toolSpecificData?: unknown;
 	presentation?: string;
+	subAgentInvocationId?: string;
 
 	constructor(readonly toolName: string, readonly toolCallId: string, isError?: boolean) {
 		this.isError = isError;
 	}
+}
+
+export class ChatSubagentToolInvocationData {
+	modelName?: string;
+
+	constructor(public description?: string, public agentName?: string, public prompt?: string, public result?: string) { }
 }
 
 export class ChatResponseMarkdownPart {

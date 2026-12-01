@@ -41,7 +41,8 @@ class FakeClient implements RunsClient {
 		const script = this.scripts.shift() ?? (async (_id, _input, emit) => { emit(say('ok')); emit(END); });
 		await script(runId, input, onEvent, signal);
 	}
-	reply(_runId: string, reply: RunReplyWire): Promise<void> { this.replies.push(reply); return Promise.resolve(); }
+	readonly replyRuns: string[] = [];
+	reply(runId: string, reply: RunReplyWire): Promise<void> { this.replyRuns.push(runId); this.replies.push(reply); return Promise.resolve(); }
 	cancel(runId: string): Promise<void> { this.cancels.push(runId); return Promise.resolve(); }
 	close(): Promise<void> { return Promise.resolve(); }
 	log(runId: string): Promise<RunLogWire | undefined> { return Promise.resolve(this.logs.get(runId)); }
@@ -335,6 +336,96 @@ describe('runTurn', () => {
 		expect(result).toEqual({ stopReason: 'cancelled' });
 		expect(client.prompts).toHaveLength(2);
 		expect(client.created).toHaveLength(1);
+	});
+
+	it('a child\'s permission is answered on the child\'s run', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+		const request: RunEventWire = { type: 'request', request: { kind: 'permission', id: 'q1', title: 'Fetch', permissionKind: 'fetch', options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'No', kind: 'reject_once' }] } };
+		client.scripts.push(async (_id, _input, emit) => {
+			emit({ type: 'child', agentId: 'child-1', toolCallId: 'T', event: request });
+			await new Promise(resolve => setTimeout(resolve, 20));
+			emit(END);
+		});
+
+		await runTurn(ports, input(), NEVER);
+
+		expect(client.replyRuns).toEqual(['child-1']);
+		expect(client.replies).toEqual([{ id: 'q1', permission: { optionId: 'yes' } }]);
+	});
+
+	it('a grandchild\'s client tool call is answered on the grandchild\'s run', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+		client.scripts.push(async (_id, _input, emit) => {
+			emit({ type: 'child', agentId: 'child-1', toolCallId: 'T', event: { type: 'child', agentId: 'grand-1', toolCallId: 'T2', event: { type: 'request', request: { kind: 'client_tool_call', id: 'c1', name: 'read_file', input: {} } } } });
+			await new Promise(resolve => setTimeout(resolve, 20));
+			emit(END);
+		});
+
+		await runTurn(ports, input(), NEVER);
+
+		expect(client.replyRuns).toEqual(['grand-1']);
+		expect(client.replies).toEqual([{ id: 'c1', toolResult: { content: [] } }]);
+	});
+
+	it('a child\'s edit goes through the edit queue, and its edit id is stored under the child\'s card id', async () => {
+		const { client, items, ports, shown } = setup();
+		await openChat(items);
+		const applied: string[] = [];
+		const stored: Array<[string, string, string]> = [];
+		const edits = new EditApplier({ read: () => Promise.resolve(null), write: () => Promise.resolve(), externalEdit: async (path, change) => { await change(); applied.push(path); return 'id1'; } }, () => undefined, (toolCallId, path, editId) => stored.push([toolCallId, path, editId]));
+		const drawn: string[] = [];
+		const renderer = new RunRenderer({ markdown: text => shown.push(text), thinking: () => undefined, toolCard: card => { drawn.push(card.id); }, plan: () => undefined }, { live: true });
+		client.scripts.push(async (_id, _input, emit) => {
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' } } });
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: EDIT });
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'completed' } } });
+			emit(END);
+		});
+
+		await runTurn({ ...ports, edits, renderer }, input(), NEVER);
+
+		expect(applied).toEqual(['/w/a.txt']);
+		expect(stored).toEqual([['A:e1', '/w/a.txt', 'id1']]);
+		expect(drawn).toEqual([]);
+	});
+
+	it('a child\'s steps are drawn nested, and its end and error events do not end or fail the turn', async () => {
+		const { client, items, ports, shown } = setup();
+		await openChat(items);
+		const cards: Array<[string, string | undefined]> = [];
+		const renderer = new RunRenderer({ markdown: text => shown.push(text), thinking: () => undefined, toolCard: card => { cards.push([card.id, card.parentToolCallId]); }, plan: () => undefined }, { live: true });
+		client.scripts.push(async (_id, _input, emit) => {
+			emit({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'T', title: 'task', kind: 'other', status: 'pending' }, subagent: { name: 'worker' } });
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r', title: 'Read', kind: 'read', status: 'pending' } } });
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: say('child says') });
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'end', stopReason: 'cancelled' } });
+			emit({ type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'error', message: 'child failed' } });
+			emit(END);
+		});
+
+		const result = await runTurn({ ...ports, renderer }, input(), NEVER);
+
+		expect(result).toEqual({ stopReason: 'end_turn' });
+		expect(cards).toEqual([['T', undefined], ['A:r', 'T']]);
+		expect(shown).toEqual([]);
+	});
+
+	it('a native child\'s update carries its parent call to the renderer', async () => {
+		const { client, items, ports } = setup();
+		await openChat(items);
+		const cards: Array<[string, string | undefined]> = [];
+		const renderer = new RunRenderer({ markdown: () => undefined, thinking: () => undefined, toolCard: card => { cards.push([card.id, card.parentToolCallId]); }, plan: () => undefined }, { live: true });
+		client.scripts.push(async (_id, _input, emit) => {
+			emit({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'agent1', title: 'Task', kind: 'think', status: 'pending' }, subagent: { name: 'Count' } });
+			emit({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read', kind: 'read', status: 'pending' }, parentToolCallId: 'agent1' });
+			emit(END);
+		});
+
+		await runTurn({ ...ports, renderer }, input(), NEVER);
+
+		expect(cards).toEqual([['agent1', undefined], ['r1', 'agent1']]);
 	});
 
 	it('rejects with the message of an error event', async () => {

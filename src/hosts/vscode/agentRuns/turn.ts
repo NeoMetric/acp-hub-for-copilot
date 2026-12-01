@@ -6,7 +6,7 @@
 import type { AcpPromptSection, RunClientToolWire, RunContentBlockWire, RunEventWire, RunLogWire } from '../../http/wire';
 import type { EditApplier } from './edits';
 import type { RunItemStore } from './itemStore';
-import type { RunRenderer } from './render';
+import { childCardId, unwrapChild, type RunRenderer } from './render';
 import type { RequestAnswerer } from './requests';
 import { RunClosedError, type RunsClient } from './runsClient';
 import { transcriptOf } from './transcript';
@@ -101,17 +101,26 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 	signal.addEventListener('abort', cancel, { once: true });
 	// The stream is read to its end even when the user cancels: the server ends the turn, and only then takes the next one.
 	const reading = new AbortController();
-	const onEvent = (event: RunEventWire): void => {
+	const onEvent = (wire: RunEventWire): void => {
+		// A subagent's events come wrapped; its requests are answered on its own run, and its steps are drawn inside its card.
+		const { event, child } = unwrapChild(wire);
 		switch (event.type) {
 			case 'update':
-				ports.renderer.update(event.update, event.clientTool);
+				ports.renderer.update(event.update, event.clientTool, {
+					...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+					...(event.subagent === undefined ? {} : { subagent: event.subagent }),
+					...(child === undefined ? {} : { child }),
+				});
 				break;
-			case 'edit':
-				ports.renderer.edited(event.edit.toolCallId);
-				ports.edits.apply(event.edit);
+			case 'edit': {
+				const edit = child ? { ...event.edit, toolCallId: childCardId(child.agentId, event.edit.toolCallId) } : event.edit;
+				ports.renderer.edited(edit.toolCallId);
+				ports.edits.apply(edit);
 				break;
+			}
 			case 'request': {
 				const { request } = event;
+				const target = child?.agentId ?? runId;
 				// The agent reads the files its next step needs, so the edits before this request land first:
 				// a tool call waits to run, and a permission answer waits to be sent.
 				const applied = ports.edits.idle();
@@ -121,16 +130,20 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 				replies.push(answer
 					.then(async reply => {
 						await applied;
-						await ports.client.reply(runId, reply);
+						await ports.client.reply(target, reply);
 					})
 					.catch(() => undefined));
 				break;
 			}
 			case 'end':
-				stopReason = event.stopReason;
+				if (!child) {
+					stopReason = event.stopReason;
+				}
 				break;
 			case 'error':
-				failure = event.message;
+				if (!child) {
+					failure = event.message;
+				}
 				break;
 		}
 	};

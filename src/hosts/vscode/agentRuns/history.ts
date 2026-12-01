@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import type { RunLogWire } from '../../http/wire';
 import type { RunItem } from './itemStore';
-import { RunRenderer, type RunSurface, type ToolCard } from './render';
+import { childCardId, RunRenderer, unwrapChild, type RunSurface, type ToolCard } from './render';
 import { promptTextOf } from './transcript';
 
 export interface HistoryTurn {
@@ -20,6 +20,7 @@ export interface HistoryTurn {
 export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: RunItem['edits'] = {}): { turns: HistoryTurn[]; missing: boolean } {
 	const turns: HistoryTurn[] = [];
 	let missing = false;
+	const agentNames = new Map<string, string>();
 	for (const log of logs) {
 		if (!log) {
 			missing = true;
@@ -44,7 +45,7 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 			},
 			plan: () => undefined,
 		};
-		const renderer = new RunRenderer(surface);
+		const renderer = new RunRenderer(surface, { live: false, agentNames });
 		let current: number | undefined;
 		let prompt = '';
 		let requestId: string | undefined;
@@ -71,14 +72,22 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 					prompt = promptTextOf(entry.prompt);
 					requestId = entry.requestId;
 				}
-			} else if (entry.type === 'update') {
-				renderer.update(entry.update, entry.clientTool);
-			} else if (entry.type === 'edit') {
-				const files = edited.get(entry.edit.toolCallId) ?? [];
-				if (!files.includes(entry.edit.path)) {
-					files.push(entry.edit.path);
+			} else {
+				const { event, child } = unwrapChild(entry);
+				if (event.type === 'update') {
+					renderer.update(event.update, event.clientTool, {
+						...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+						...(event.subagent === undefined ? {} : { subagent: event.subagent }),
+						...(child === undefined ? {} : { child }),
+					});
+				} else if (event.type === 'edit') {
+					const toolCallId = child ? childCardId(child.agentId, event.edit.toolCallId) : event.edit.toolCallId;
+					const files = edited.get(toolCallId) ?? [];
+					if (!files.includes(event.edit.path)) {
+						files.push(event.edit.path);
+					}
+					edited.set(toolCallId, files);
 				}
-				edited.set(entry.edit.toolCallId, files);
 			}
 		}
 		finish();

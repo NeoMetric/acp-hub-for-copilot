@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import { describe, expect, it } from 'vitest';
 import { historyOf } from '../../../src/hosts/vscode/agentRuns/history';
-import type { RunLogEntryWire, RunLogWire } from '../../../src/hosts/http/wire';
+import type { RunEventWire, RunLogEntryWire, RunLogWire } from '../../../src/hosts/http/wire';
 
 function text(turn: number, value: string): RunLogEntryWire {
 	return { at: 1, turn, type: 'update', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } } };
@@ -118,6 +118,48 @@ describe('historyOf', () => {
 
 			expect(turns[0].parts).toEqual([{ kind: 'edit', card: expect.objectContaining({ id: 'e1' }), files: [{ path: '/w/notes.txt' }] }]);
 		});
+	});
+
+	it('a turn with a child rebuilds the card and its nested steps', () => {
+		const inChild = (event: RunEventWire): RunLogEntryWire => ({ at: 1, turn: 1, type: 'child', agentId: 'A', toolCallId: 'T', event });
+		const { turns } = historyOf([log('r1', [
+			prompt(1, 'delegate'),
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'T', title: 'mcp__hub__task', kind: 'other', status: 'pending', rawInput: { name: 'worker', description: 'Count', prompt: 'p' } }, subagent: { name: 'worker', model: 'claude/sonnet' } },
+			inChild({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r', title: 'Read a', kind: 'read', status: 'pending' } }),
+			inChild({ type: 'update', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child text' } } }),
+			inChild({ type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'r', status: 'completed' } }),
+			inChild({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' } }),
+			inChild({ type: 'edit', edit: { toolCallId: 'e1', path: '/w/a.txt', before: 'a', after: 'b' } }),
+			inChild({ type: 'end', stopReason: 'end_turn' }),
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'T', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'done' } }] }, subagent: { name: 'worker', model: 'claude/sonnet' } },
+			text(1, 'All done.'),
+		])], { 'A:e1': [{ path: '/w/a.txt', editId: 'id1' }] });
+
+		expect(turns[0].parts).toEqual([
+			{ kind: 'tool', card: expect.objectContaining({ id: 'T', status: 'completed', output: 'done', subagent: { name: 'worker', model: 'claude/sonnet' } }) },
+			{ kind: 'tool', card: expect.objectContaining({ id: 'A:r', parentToolCallId: 'T', status: 'completed' }) },
+			{ kind: 'edit', card: expect.objectContaining({ id: 'A:e1', parentToolCallId: 'T' }), files: [{ path: '/w/a.txt', editId: 'id1' }] },
+			{ kind: 'markdown', text: 'All done.' },
+		]);
+	});
+
+	it('a native child in history nests under its Agent call', () => {
+		const { turns } = historyOf([log('r1', [
+			prompt(1, 'go'),
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'agent1', title: 'Task', kind: 'think', status: 'pending' }, subagent: { name: 'Count' } },
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read', kind: 'read', status: 'pending' }, parentToolCallId: 'agent1' },
+		])]);
+
+		expect(turns[0].parts.map(part => 'card' in part ? [part.card.id, part.card.parentToolCallId] : undefined)).toEqual([['agent1', undefined], ['r1', 'agent1']]);
+	});
+
+	it('the children of earlier runs are known by name to a read_agent of a later one', () => {
+		const { turns } = historyOf([
+			log('r1', [prompt(1, 'go'), { at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'T', title: 'task', kind: 'other', status: 'pending' }, subagent: { name: 'worker' } }, { at: 1, turn: 1, type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read', kind: 'read', status: 'pending' } } }]),
+			log('r2', [prompt(1, 'again'), { at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'A' } } }]),
+		]);
+
+		expect(turns[1].parts[0]).toMatchObject({ kind: 'tool', card: { title: 'Read agent `worker`' } });
 	});
 
 	it('leaves thinking out', () => {

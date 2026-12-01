@@ -64,6 +64,51 @@ describe('toolPartOf for history', () => {
 	});
 });
 
+describe('toolPartOf for subagents', () => {
+	const task = (extra: Partial<ToolCard> = {}): ToolCard => card({ title: 'mcp__hub__task', input: { name: 'worker', description: 'Count files', prompt: 'List src' }, subagent: { name: 'worker', model: 'Claude Sonnet' }, ...extra });
+
+	it('a subagent card carries the subagent data, with its result once it has one', () => {
+		const running = toolPartOf(task({ status: 'in_progress' }));
+		const done = toolPartOf(task({ output: '12 files' }));
+
+		expect(running.toolSpecificData).toMatchObject({ description: 'Count files', agentName: 'worker', prompt: 'List src', modelName: 'Claude Sonnet' });
+		expect((running.toolSpecificData as { result?: string }).result).toBeUndefined();
+		expect(done.toolSpecificData).toMatchObject({ result: '12 files' });
+		expect(done.invocationMessage).toBe('Count files');
+		expect(done.subAgentInvocationId).toBeUndefined();
+		expect(done.enablePartialUpdate).toBe(true);
+	});
+
+	it('a subagent card in history leaves partial updates off', () => {
+		const part = toolPartOf(task({ output: 'x' }), { history: true });
+
+		expect(part.enablePartialUpdate).toBeUndefined();
+		expect(part.toolSpecificData).toMatchObject({ result: 'x' });
+	});
+
+	it('a child\'s card carries the id of its task card, live and in history, and no subagent data', () => {
+		const child = card({ id: 'A:x', parentToolCallId: 'T', subagent: { name: 'inner' } });
+
+		expect(toolPartOf(child).subAgentInvocationId).toBe('T');
+		expect(toolPartOf(child).toolSpecificData).toBeUndefined();
+		expect(toolPartOf(child, { history: true }).subAgentInvocationId).toBe('T');
+		expect(toolPartOf(child, { history: true }).enablePartialUpdate).toBeUndefined();
+	});
+
+	it('a child\'s terminal card keeps its terminal data and nests', () => {
+		const part = toolPartOf(card({ parentToolCallId: 'T', clientTool: 'run_in_terminal', input: { command: 'ls' } }), { history: true });
+
+		expect(part.subAgentInvocationId).toBe('T');
+		expect(part.toolSpecificData).toMatchObject({ commandLine: { original: 'ls' } });
+	});
+
+	it('an edit part of a child nests as well', () => {
+		const parts = editPartsOf(card({ id: 'A:e1', kind: 'edit', parentToolCallId: 'T' }), [{ path: '/w/a.txt', editId: 'id1' }]);
+
+		expect((parts[0] as vscode.ChatToolInvocationPart).subAgentInvocationId).toBe('T');
+	});
+});
+
 describe('editPartsOf', () => {
 	it('hides the first part without a partial update, and does the same for the fallback part', () => {
 		const hidden = editPartsOf(card({ kind: 'edit' }), [{ path: '/w/a.txt', editId: 'id1' }])[0] as vscode.ChatToolInvocationPart;

@@ -52,7 +52,25 @@ export function toolPartOf(card: ToolCard, options: { history?: boolean } = {}):
 		part.pastTenseMessage = `Ran \`${card.clientTool}\``;
 		part.toolSpecificData = { input: JSON.stringify(card.input ?? {}, null, 2), output: card.output ?? '' };
 	}
+	if (card.parentToolCallId !== undefined) {
+		part.subAgentInvocationId = card.parentToolCallId;
+	} else if (card.subagent) {
+		const description = stringOf(card.input?.description);
+		const data = new vscode.ChatSubagentToolInvocationData(description, card.subagent.name, stringOf(card.input?.prompt), card.status === 'completed' || card.status === 'failed' ? card.output : undefined);
+		if (card.subagent.model !== undefined) {
+			data.modelName = card.subagent.model;
+		}
+		part.toolSpecificData = data;
+		if (description !== undefined) {
+			part.invocationMessage = description;
+			part.pastTenseMessage = description;
+		}
+	}
 	return part;
+}
+
+function stringOf(value: unknown): string | undefined {
+	return typeof value === 'string' ? value : undefined;
 }
 
 type EditPart = vscode.ChatToolInvocationPart | vscode.ChatResponseMarkdownPart | vscode.ChatResponseCodeblockUriPart | vscode.ChatResponseTextEditPart;

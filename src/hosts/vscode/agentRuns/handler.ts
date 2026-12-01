@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Log } from '../../../core/logging';
-import type { AcpPromptSection, RunContentBlockWire } from '../../http/wire';
+import type { AcpPromptSection, RunClientToolWire, RunContentBlockWire } from '../../http/wire';
 import type { PromptFiles } from '../promptFiles';
 import { EditApplier, type EditPorts } from './edits';
 import { instructionFilesSection } from '../promptSections';
@@ -21,6 +21,7 @@ import { categoryOf } from './toolCategories';
 import { presetFor, runTurn } from './turn';
 
 const CONFIRMATION_TOOL = 'vscode_get_confirmation';
+const VSCODE_SUBAGENT_TOOL = 'runSubagent';
 /** The `permissionLevel` values that approve every tool call. */
 const AUTO_APPROVE_LEVELS: readonly string[] = ['autoApprove', 'autopilot'];
 
@@ -37,6 +38,8 @@ export interface HandlerDeps {
 export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 	/** The client tools that proved to have no implementation, by chat. */
 	const droppedByChat = new Map<string, Set<string>>();
+	/** The names of the subagents a chat has seen, by id, so a later turn can name a background one. */
+	const agentNamesByChat = new Map<string, Map<string, string>>();
 
 	return async (request, chatContext, stream, token) => {
 		const abort = new AbortController();
@@ -71,12 +74,13 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 			const instructions: AcpPromptSection[] = section ? [section] : [];
 
 			const answerer = new RequestAnswerer(portsOf(request, token), () => policyOf(request), dropped);
-			const renderer = new RunRenderer(surfaceOf(stream), { live: true });
-			const clientTools = [...request.tools]
-				.filter(([, on]) => on)
-				.map(([tool]) => tool)
-				.filter(tool => !dropped.has(tool.name))
-				.map(tool => ({ name: tool.name, description: tool.description, inputSchema: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>, ...categoryOf(tool) }));
+			let agentNames = agentNamesByChat.get(resource);
+			if (!agentNames) {
+				agentNames = new Map();
+				agentNamesByChat.set(resource, agentNames);
+			}
+			const renderer = new RunRenderer(surfaceOf(stream), { live: true, agentNames });
+			const clientTools = clientToolsOf(request.tools, dropped);
 
 			const edits = new EditApplier(editPortsOf(stream), message => deps.log(message, 'warn'), (toolCallId, file, editId) => {
 				deps.items.addEdit(resource, toolCallId, file, editId).catch(error => deps.log(`Could not store an edit id: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
@@ -103,6 +107,18 @@ export function agentRunsHandler(deps: HandlerDeps): vscode.ChatRequestHandler {
 			cancellation.dispose();
 		}
 	};
+}
+
+/**
+ * The tools of a request that a run is offered: the enabled ones that did not prove to have no
+ * implementation. VS Code's own subagent tool is left out, as the hub gives every agent its own.
+ */
+export function clientToolsOf(tools: ReadonlyMap<vscode.LanguageModelToolInformation, boolean>, dropped: ReadonlySet<string>): RunClientToolWire[] {
+	return [...tools]
+		.filter(([, on]) => on)
+		.map(([tool]) => tool)
+		.filter(tool => tool.name !== VSCODE_SUBAGENT_TOOL && !dropped.has(tool.name))
+		.map(tool => ({ name: tool.name, description: tool.description, inputSchema: (tool.inputSchema ?? { type: 'object', properties: {} }) as Record<string, unknown>, ...categoryOf(tool) }));
 }
 
 /** Shows the chat's preset as chosen and locked in the live dropdown; a proposed API, so a refusal is only logged. */
