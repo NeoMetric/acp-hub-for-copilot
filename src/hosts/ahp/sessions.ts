@@ -25,6 +25,74 @@ const HOST_ONLY = 'Only the host sends this action.';
 /** The chat actions after which a session is written to the store; deltas and the like are left out. */
 const PERSISTED_CHAT_ACTIONS = new Set(['chat/turnStarted', 'chat/turnComplete', 'chat/turnCancelled', 'chat/error', 'chat/turnsLoaded']);
 
+// SessionStatus is a bit field (a const enum in the package, so its values are repeated here).
+const STATUS_ERROR = 2;
+const STATUS_ACTIVITY_MASK = (1 << 5) - 1;
+
+type FieldKind = 'string' | 'boolean' | 'object' | 'array';
+
+const SESSION_REQUIRED: Record<string, Record<string, FieldKind>> = {
+	'session/titleChanged': { title: 'string' },
+	'session/activeClientSet': { activeClient: 'object' },
+	'session/activeClientRemoved': { clientId: 'string' },
+	'session/workingDirectorySet': { directory: 'string' },
+	'session/workingDirectoryRemoved': { directory: 'string' },
+	'session/workingDirectoryReplaced': { directory: 'string', replacement: 'string' },
+	'session/customizationToggled': { id: 'string', enablement: 'array' },
+	'session/mcpServerStartRequested': { id: 'string' },
+	'session/mcpServerStopRequested': { id: 'string' },
+	'session/mcpServerBackgroundRequested': { id: 'string' },
+	'session/isReadChanged': { isRead: 'boolean' },
+	'session/isArchivedChanged': { isArchived: 'boolean' },
+	'session/configChanged': { config: 'object' },
+};
+
+const TOOL_CALL = { turnId: 'string', toolCallId: 'string' } as const;
+
+const CHAT_REQUIRED: Record<string, Record<string, FieldKind>> = {
+	'chat/turnStarted': { turnId: 'string', startedAt: 'string', message: 'object' },
+	'chat/toolCallConfirmed': { ...TOOL_CALL, approved: 'boolean' },
+	'chat/toolCallComplete': { ...TOOL_CALL, result: 'object' },
+	'chat/toolCallResultConfirmed': { ...TOOL_CALL, approved: 'boolean' },
+	'chat/toolCallContentChanged': { ...TOOL_CALL, content: 'array' },
+	'chat/turnCancelled': { turnId: 'string' },
+	'chat/turnResume': { turnId: 'string' },
+	'chat/workingDirectorySet': { directory: 'string' },
+	'chat/workingDirectoryRemoved': { directory: 'string' },
+	'chat/pendingMessageSet': { kind: 'string', id: 'string', message: 'object' },
+	'chat/pendingMessageRemoved': { kind: 'string', id: 'string' },
+	'chat/queuedMessagesReordered': { order: 'array' },
+	'chat/draftChanged': {},
+	'chat/isReadChanged': { isRead: 'boolean' },
+	'chat/isArchivedChanged': { isArchived: 'boolean' },
+	'chat/configChanged': { config: 'object' },
+	'chat/inputAnswerChanged': { requestId: 'string', questionId: 'string' },
+	'chat/inputCompleted': { requestId: 'string', response: 'string' },
+	'chat/truncated': {},
+};
+
+function hasKind(value: unknown, kind: FieldKind): boolean {
+	switch (kind) {
+		case 'array': return Array.isArray(value);
+		case 'object': return typeof value === 'object' && value !== null && !Array.isArray(value);
+		default: return typeof value === kind;
+	}
+}
+
+/** Why a client's action cannot be applied to a channel of this kind, or `undefined` when it can. */
+function invalidReason(kind: string | undefined, action: StateAction): string | undefined {
+	const table = kind === 'session' ? SESSION_REQUIRED : kind === 'chat' ? CHAT_REQUIRED : undefined;
+	if (!table) {
+		return 'Clients cannot dispatch actions to this channel.';
+	}
+	const required = table[action.type];
+	if (!required) {
+		return `The action ${action.type} does not belong on a ${kind} channel.`;
+	}
+	const missing = Object.entries(required).find(([field, fieldKind]) => !hasKind((action as unknown as Record<string, unknown>)[field], fieldKind));
+	return missing ? `The action ${action.type} needs ${missing[0]} as ${missing[1]}.` : undefined;
+}
+
 /** What the host hands a hook when a client's action has been applied. */
 export interface ClientActionEvent {
 	readonly connection: AhpConnection;
@@ -36,7 +104,11 @@ export interface ClientActionEvent {
 
 export type ClientActionHook = (event: ClientActionEvent) => void | Promise<void>;
 
-/** Where the turn logic plugs in; each is called once the reducer has applied the client's action. */
+/**
+ * Where the turn logic plugs in; each is called once the reducer has applied the client's action.
+ * The host does not wait for a hook: it may run as long as it likes (a hook can drive a whole turn)
+ * and the same client's next action is still applied meanwhile. A hook that throws or rejects is logged only.
+ */
 export interface SessionHooks {
 	onTurnStarted?: ClientActionHook;
 	onTurnCancelled?: ClientActionHook;
@@ -249,8 +321,9 @@ export class Sessions {
 				return chat ? { ...summary, status: chat.status, modifiedAt: chat.modifiedAt } : summary;
 			}),
 		};
-		if (chats.some((chat, index) => chat.status !== record.chats[index].status)) {
-			session.status = chats.find(chat => chat.status === 2 as ChatState['status'])?.status ?? session.status;
+		if (chats.some((chat, index) => chat.status !== record.chats[index].status && (chat.status & STATUS_ERROR) !== 0)) {
+			// Only the activity part changes; the session keeps its read and archived flags.
+			session.status = (session.status & ~STATUS_ACTIVITY_MASK | STATUS_ERROR) as SessionState['status'];
 		}
 		channels.create(record.resource, 'session', session);
 		this.entries.set(record.resource, {
@@ -374,13 +447,15 @@ export class Sessions {
 			.map(entry => this.summaryOf(entry));
 	}
 
-	private fetchTurns(params: Record<string, unknown>): { turns: ChatState['turns'] } {
-		const chat = typeof params.channel === 'string' ? this.host.channels.state<ChatState>(params.channel) : undefined;
-		if (!chat) {
+	private fetchTurns(params: Record<string, unknown>): Record<string, never> {
+		if (typeof params.channel !== 'string' || !this.host.channels.state<ChatState>(params.channel)) {
 			throw new RpcError(NOT_FOUND, `Unknown channel ${String(params.channel)}`);
 		}
-		// Every turn is in the chat's state already, so there is never an older page to load.
-		return { turns: chat.turns };
+		// Every turn is in the chat's state already, so the host never issues a cursor and has nothing to page.
+		if (params.cursor !== undefined) {
+			throw new RpcError(INVALID_PARAMS, 'There is no older page to fetch.');
+		}
+		return {};
 	}
 
 	private async dispose(params: Record<string, unknown>): Promise<null> {
@@ -424,14 +499,27 @@ export class Sessions {
 			channels.reject(channel, action, origin, HOST_ONLY);
 			return null;
 		}
-		const envelope = channels.apply(channel, action, origin);
+		const invalid = invalidReason(channels.kindOf(channel), action);
+		if (invalid !== undefined) {
+			channels.reject(channel, action, origin, invalid);
+			return null;
+		}
+		let envelope: ActionEnvelope;
+		try {
+			envelope = channels.apply(channel, action, origin);
+		} catch (error) {
+			this.deps.log(`Could not apply ${action.type}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
+			channels.reject(channel, action, origin, 'The action could not be applied.');
+			return null;
+		}
 		const hook = HOOK_OF[action.type];
 		const session = this.sessionOfChat.get(channel);
 		if (hook && session !== undefined) {
+			const logFailure = (error: unknown): void => this.deps.log(`The ${hook} hook failed: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 			try {
-				await this.hooks[hook]?.({ connection, session, chat: channel, action, envelope });
+				Promise.resolve(this.hooks[hook]?.({ connection, session, chat: channel, action, envelope })).catch(logFailure);
 			} catch (error) {
-				this.deps.log(`The ${hook} hook failed: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+				logFailure(error);
 			}
 		}
 		return null;

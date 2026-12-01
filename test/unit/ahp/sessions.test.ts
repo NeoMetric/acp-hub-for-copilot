@@ -133,7 +133,97 @@ describe('AHP sessions', () => {
 		expect(session.lifecycle).toBe('ready');
 		expect(session.activeClients).toEqual([]);
 		expect((await snapshotOf<ChatState>(again, chatUri)).resource).toBe(chatUri);
-		await expect(again.call('fetchTurns', { channel: chatUri })).resolves.toEqual({ turns: [] });
+		await expect(again.call('fetchTurns', { channel: chatUri })).resolves.toEqual({});
+		await expect(again.call('fetchTurns', { channel: chatUri, cursor: 'x' })).rejects.toMatchObject({ code: -32602 });
+	});
+
+	it('keeps the other status flags when an interrupted turn ends as an error', async () => {
+		const server = await started();
+		const at = '2026-01-01T00:00:00.000Z';
+		await restart(server, storeDir => {
+			const record: StoredSession = {
+				resource: 'ahp-session:/flags', createdAt: at,
+				// InProgress | IsRead | IsArchived on the session, InProgress | IsRead on the chat.
+				session: { provider: 'mock', title: 't', status: 104, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/flags', title: 't', status: 40, modifiedAt: at }], defaultChat: 'ahp-chat:/flags' } as unknown as SessionState,
+				chats: [{
+					resource: 'ahp-chat:/flags', title: 't', status: 40, modifiedAt: at, origin: { kind: 'user' }, turns: [],
+					activeTurn: { id: 'turn-1', startedAt: at, message: { text: 'hi' }, responseParts: [], usage: undefined },
+				} as unknown as ChatState],
+				terminals: {}, runs: {}, contents: {},
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+
+		const client = await open(server);
+		expect((await snapshotOf<ChatState>(client, 'ahp-chat:/flags')).status).toBe(34);
+		const session = await snapshotOf<SessionState>(client, 'ahp-session:/flags');
+		expect(session.status).toBe(98);
+		expect(session.chats[0].status).toBe(34);
+	});
+
+	it('rejects a client action that lacks a required field, without storing it', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const session = await snapshotOf<SessionState>(client, 'ahp-session:/s1');
+		const chatUri = session.defaultChat as string;
+		await snapshotOf<ChatState>(client, chatUri);
+		await tick();
+
+		client.dispatch('ahp-session:/s1', { type: 'session/titleChanged' } as never, 1);
+		client.dispatch(chatUri, { type: 'chat/turnStarted' } as never, 2);
+		await client.waitFor(actions => actions.filter(action => action.rejectionReason !== undefined).length === 2);
+
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('New session');
+		expect(server.ahp.channels.state<ChatState>(chatUri)?.activeTurn).toBeUndefined();
+		const saved = new AhpSessionStore(path.join(server.root, 'ahp')).all();
+		expect(saved[0].session.title).toBe('New session');
+		expect(saved[0].chats[0].activeTurn).toBeUndefined();
+	});
+
+	it('rejects an action sent to the wrong kind of channel', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		await snapshotOf<ChatState>(client, chatUri);
+		await client.call('subscribe', { channel: ROOT });
+
+		client.dispatch(chatUri, { type: 'session/titleChanged', title: 'Wrong' } as never, 1);
+		client.dispatch('ahp-session:/s1', { type: 'chat/isReadChanged', isRead: true } as never, 2);
+		client.dispatch(ROOT, { type: 'root/configChanged', config: {} } as never, 3);
+		await client.waitFor(actions => actions.filter(action => action.rejectionReason !== undefined).length === 3);
+
+		expect(server.ahp.channels.state<ChatState>(chatUri)?.title).toBe('New chat');
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('New session');
+	});
+
+	it('rejects an invalid action on a chat channel and applies a valid one', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		await snapshotOf<ChatState>(client, chatUri);
+
+		client.dispatch(chatUri, { type: 'chat/isReadChanged', isRead: 'yes' } as never, 1);
+		await client.waitFor(actions => actions.some(action => action.channel === chatUri && action.rejectionReason !== undefined));
+		client.dispatch(chatUri, { type: 'chat/isReadChanged', isRead: true } as never, 2);
+		await client.waitFor(actions => actions.some(action => action.channel === chatUri && action.origin?.clientSeq === 2 && action.rejectionReason === undefined));
+	});
+
+	it('does not wait for a hook before applying the same client\'s next action', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		await snapshotOf<ChatState>(client, chatUri);
+		let calls = 0;
+		server.ahp.sessions.hooks.onTurnStarted = () => { calls++; return new Promise<void>(() => undefined); };
+
+		client.dispatch(chatUri, { type: 'chat/turnStarted', turnId: 't1', startedAt: '2026-01-01T00:00:00.000Z', message: { text: 'hi' } } as never, 1);
+		client.dispatch(chatUri, { type: 'chat/isReadChanged', isRead: true } as never, 2);
+		await client.waitFor(actions => actions.some(action => action.origin?.clientSeq === 2 && action.rejectionReason === undefined));
+		expect(calls).toBe(1);
 	});
 
 	it('finishes an interrupted turn as an error on restart', async () => {
