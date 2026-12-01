@@ -50,4 +50,12 @@ describe('adapter boundaries', () => {
 			expect(readFileSync(file, 'utf8')).not.toMatch(/from 'vscode'/);
 		}
 	});
+
+	it('ahp host files never name a client', () => {
+		const files = tsFilesIn('src/hosts/ahp');
+		expect(files.length).toBeGreaterThan(0);
+		for (const file of files) {
+			expect(readFileSync(file, 'utf8'), `${file} names a client`).not.toMatch(/vscode|copilot/i);
+		}
+	});
 });

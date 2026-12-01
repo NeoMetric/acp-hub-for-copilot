@@ -1,4 +1,4 @@
-/*---------------------------------------------------------------------------------------------
+to /*---------------------------------------------------------------------------------------------
  *  Copyright (c) NeoMetric. All rights reserved.
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
@@ -60,6 +60,8 @@ const builds = tests
 		// extension bundle, not inside it, and dies with the window that started it.
 		...shared,
 		entryPoints: ["src/main/server.ts"],
+		// ws loads these native speedups only when they are installed.
+		external: ["vscode", "bufferutil", "utf-8-validate"],
 		outfile: "dist/server.js",
 		minify: !watch
 	}];

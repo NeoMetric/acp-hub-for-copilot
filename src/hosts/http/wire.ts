@@ -255,3 +255,6 @@ export interface RunLogWire {
 	preset: string;
 	entries: RunLogEntryWire[];
 }
+
+/** The WebSocket path of the Agent Host Protocol endpoint. */
+export const AHP_ROUTE = '/ahp';
