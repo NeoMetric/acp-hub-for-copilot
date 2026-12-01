@@ -230,6 +230,37 @@ describe('AHP turns through the engine', () => {
 		expect(client.actions().filter(({ action, rejectionReason }) => action.type === 'chat/toolCallComplete' && rejectionReason === undefined)).toHaveLength(1);
 	});
 
+	it('runs a hub subagent in a child chat', async () => {
+		const server = await start(
+			[{ adapter: mockAdapter({ id: 'claude' }) }, { adapter: mockAdapter({ id: 'other' }) }],
+			{ token: 't', models: [{ id: 'claude/mock-1', agent: 'claude', name: 'Mock 1' }, { id: 'other/mock-1', agent: 'other', name: 'Other 1' }] }
+		);
+		const client = await open(server);
+		await client.call('createSession', { channel: 'ahp-session:/s1', provider: 'claude', workingDirectories: [pathToFileURL(server.root).href] });
+		const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: 'ahp-session:/s1' });
+		const chat = snapshot.state.defaultChat as string;
+		await client.call('subscribe', { channel: chat });
+		const task = { name: 'worker', description: 'Says hello', prompt: 'turn', model: 'other/mock-1', mode: 'sync' };
+		const turnId = ask(client, chat, `emit:${JSON.stringify([{ call: { name: 'task', arguments: task } }])}`);
+		await client.waitFor(has('chat/turnComplete', turnId));
+		await client.waitFor(has('session/chatAdded'));
+
+		const added = client.actions().map(({ action }) => action as unknown as { type: string; summary: { resource: string; origin: { kind: string; chat: string; toolCallId: string } } }).find(action => action.type === 'session/chatAdded');
+		const child = added?.summary.resource as string;
+		expect(added?.summary).toMatchObject({ title: 'worker', origin: { kind: 'tool', chat } });
+		const childState = chatState(server, child);
+		expect(childState.activeTurn).toBeUndefined();
+		expect(childState.turns).toHaveLength(1);
+		expect(childState.turns[0]).toMatchObject({ state: 'complete' });
+		expect(textOf(childState.turns[0] as never)).toBe('turn:1');
+		const call = chatState(server, chat).turns[0].responseParts.find(part => part.kind === 'toolCall') as unknown as { toolCall: { toolCallId: string; content: Array<Record<string, unknown>> } };
+		expect(call.toolCall.toolCallId).toBe(added?.summary.origin.toolCallId);
+		expect(call.toolCall.content).toContainEqual({ type: 'subagent', resource: child, title: 'worker', agentName: 'worker', description: 'Says hello' });
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats?.map(summary => summary.resource)).toEqual([chat, child]);
+		const stored = new AhpSessionStore(path.join(server.root, 'ahp')).all()[0];
+		expect(stored.chats.map(stored => stored.resource)).toEqual([chat, child]);
+	});
+
 	it('rejects a tool call completion that no client tool waits for', async () => {
 		const server = await started();
 		const client = await open(server);

@@ -247,6 +247,20 @@ export class Sessions {
 		this.persist(session);
 	}
 
+	/** Adds a chat to the session of `parentChat` and tells its clients. */
+	addChat(parentChat: string, chat: ChatState): void {
+		const session = this.sessionOfChat.get(parentChat);
+		const entry = session === undefined ? undefined : this.entries.get(session);
+		if (!entry || session === undefined) {
+			return;
+		}
+		this.host.channels.create(chat.resource, 'chat', chat);
+		entry.chats.push(chat.resource);
+		this.sessionOfChat.set(chat.resource, session);
+		const summary = { resource: chat.resource, title: chat.title, status: chat.status, modifiedAt: chat.modifiedAt, origin: chat.origin };
+		this.host.channels.apply(session, { type: 'session/chatAdded', summary } as unknown as StateAction);
+	}
+
 	/** The session a chat belongs to. */
 	sessionOf(chat: string): string | undefined {
 		return this.sessionOfChat.get(chat);

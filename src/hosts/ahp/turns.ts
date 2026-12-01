@@ -27,8 +27,14 @@ export interface TranslatorHooks {
 	reply(runId: string, reply: RunReplyWire): void;
 	/** The client that provides the tool of that name, when one is active in the session. */
 	clientOf?(toolName: string, context: TurnContext): string | undefined;
-	/** Takes a `child` event, or an update that belongs to a subagent (`parentToolCallId`, `subagent`); true when it has handled the event. */
+	/** Takes a `child` event, or an update that belongs to a subagent (`parentToolCallId`, `subagent`, `hubTool`); true when it has handled the event. */
 	childChat?(event: RunEventWire, context: TurnContext): boolean;
+	children?: {
+		/** What a tool call that started a subagent adds to its result: the link to the subagent's chat. */
+		contentFor(toolCallId: string, context: TurnContext): ResultContent[];
+		/** The tool call has completed, which ends the turn of the chat its subagent runs in. */
+		finish(toolCallId: string, context: TurnContext): void;
+	};
 	edits?: {
 		/** An `edit` event, which precedes the update that completes its tool call. */
 		record(edit: RunEditWire, context: TurnContext): void;
@@ -145,7 +151,7 @@ export class TurnTranslator {
 		}
 		switch (event.type) {
 			case 'update':
-				if ((event.parentToolCallId !== undefined || event.subagent !== undefined) && this.hooks.childChat?.(event, this.context)) {
+				if ((event.parentToolCallId !== undefined || event.subagent !== undefined || event.hubTool !== undefined) && this.hooks.childChat?.(event, this.context)) {
 					return;
 				}
 				this.update(event.update, event.clientTool);
@@ -319,11 +325,13 @@ export class TurnTranslator {
 				...(text === '' ? [] : [{ type: 'text', text }]),
 				...(this.hooks.edits?.contentFor(toolCallId, this.context) ?? []),
 				...(this.hooks.terminals?.finish(toolCallId, update, this.context) ?? []),
+				...(this.hooks.children?.contentFor(toolCallId, this.context) ?? []),
 			];
 			this.emit({
 				type: 'chat/toolCallComplete', toolCallId,
 				result: { success: update.status === 'completed', pastTenseMessage: tool.title, content },
 			} as unknown as StateAction);
+			this.hooks.children?.finish(toolCallId, this.context);
 		} else if (tool.status === 'running') {
 			const text = contentText(update.content);
 			this.changeContent(toolCallId, text === '' ? undefined : [{ type: 'text', text }]);

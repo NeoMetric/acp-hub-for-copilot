@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { RunError, type RunService } from '../../engine/agentRuns/RunService';
 import { RUN_CLOSED_CODE } from '../http/wire';
 import type { ChannelStore } from './channels';
+import { ChildChats } from './children';
 import { activeToolsOf, clientToolsOf, ownerOfTool } from './clientTools';
 import { EditRecorder } from './edits';
 import { promptOf } from './promptOf';
@@ -51,6 +52,7 @@ export class TurnFlow {
 	private readonly flows = new Map<string, Flow>();
 	private readonly terminals: TerminalRecorder;
 	private readonly edits: EditRecorder;
+	private readonly children: ChildChats;
 
 	constructor(
 		private readonly sessions: Sessions,
@@ -60,12 +62,30 @@ export class TurnFlow {
 	) {
 		this.terminals = new TerminalRecorder(channels, sessions);
 		this.edits = new EditRecorder(sessions);
+		this.children = new ChildChats({
+			hooks: () => this.translatorHooks,
+			stateOf: chat => this.channels.state<ChatState>(chat),
+			add: (parent, chat) => { this.sessions.addChat(parent, chat); },
+			apply: (chat, action) => { this.apply(chat, action); },
+			ended: chat => { this.terminals.release(chat); this.edits.release(chat); },
+		});
 		this.translatorHooks = {
 			reply: (runId, reply) => { this.runs.reply(runId, reply); },
 			clientOf: (name, context) => ownerOfTool(this.sessionStateOf(context.chat), name),
 			terminals: this.terminals,
 			edits: this.edits,
+			...this.children.hooks,
 		};
+	}
+
+	/** The turn of a chat that is running now, and the run that answers its requests. */
+	private active(chat: string): { translator: TurnTranslator; runId: string | undefined } | undefined {
+		const flow = this.flows.get(chat);
+		if (flow) {
+			return { translator: flow.translator, runId: flow.runId };
+		}
+		const translator = this.children.translatorFor(chat);
+		return translator && { translator, runId: translator.runId };
 	}
 
 	private sessionStateOf(chat: string): SessionState | undefined {
@@ -99,12 +119,12 @@ export class TurnFlow {
 			case 'chat/turnStarted':
 				return this.channels.state<ChatState>(event.chat)?.activeTurn ? TURN_RUNNING : undefined;
 			case 'chat/toolCallConfirmed': {
-				const flow = this.flows.get(event.chat);
-				return flow && flow.turnId === action.turnId && flow.translator.isPending(action.toolCallId) ? undefined : NO_CONFIRMATION;
+				const active = this.active(event.chat);
+				return active && active.translator.turnId === action.turnId && active.translator.isPending(action.toolCallId) ? undefined : NO_CONFIRMATION;
 			}
 			case 'chat/toolCallComplete': {
-				const flow = this.flows.get(event.chat);
-				return flow && flow.turnId === action.turnId && flow.translator.isClientPending(action.toolCallId) ? undefined : NO_CLIENT_TOOL;
+				const active = this.active(event.chat);
+				return active && active.translator.turnId === action.turnId && active.translator.isClientPending(action.toolCallId) ? undefined : NO_CLIENT_TOOL;
 			}
 			default:
 				return undefined;
@@ -113,25 +133,36 @@ export class TurnFlow {
 
 	private confirmed(event: ClientActionEvent): void {
 		const action = event.action as unknown as TurnAction;
-		const flow = this.flows.get(event.chat);
-		const reply = flow?.translator.confirm(action.toolCallId, action.selectedOptionId, action.approved);
-		if (flow?.runId !== undefined && reply) {
-			this.runs.reply(flow.runId, reply);
+		const active = this.active(event.chat);
+		const reply = active?.translator.confirm(action.toolCallId, action.selectedOptionId, action.approved);
+		if (active?.runId !== undefined && reply) {
+			this.runs.reply(active.runId, reply);
 		}
 	}
 
 	private clientToolCompleted(event: ClientActionEvent): void {
 		const { toolCallId, result } = event.action as unknown as TurnAction & { result: Parameters<TurnTranslator['clientResult']>[1] };
-		const flow = this.flows.get(event.chat);
-		const reply = flow?.translator.clientResult(toolCallId, result);
-		if (flow?.runId !== undefined && reply) {
-			this.runs.reply(flow.runId, reply);
+		const active = this.active(event.chat);
+		const reply = active?.translator.clientResult(toolCallId, result);
+		if (active?.runId !== undefined && reply) {
+			this.runs.reply(active.runId, reply);
 		}
 	}
 
 	private cancelled(event: ClientActionEvent): void {
 		const flow = this.flows.get(event.chat);
-		if (!flow || flow.turnId !== (event.action as unknown as TurnAction).turnId) {
+		const { turnId } = event.action as unknown as TurnAction;
+		if (!flow) {
+			const child = this.children.translatorFor(event.chat);
+			if (child?.turnId === turnId) {
+				this.children.cancelled(event.chat);
+				if (child.runId !== undefined) {
+					this.runs.cancel(child.runId);
+				}
+			}
+			return;
+		}
+		if (flow.turnId !== turnId) {
 			return;
 		}
 		flow.cancelled = true;
@@ -142,6 +173,7 @@ export class TurnFlow {
 	}
 
 	private disposed(chats: readonly string[]): void {
+		this.children.forget(chats);
 		for (const chat of chats) {
 			const flow = this.flows.get(chat);
 			if (flow) {
@@ -205,6 +237,8 @@ export class TurnFlow {
 			this.log(`The turn ${flow.turnId} failed: ${errorText(error)}`, 'debug');
 			flow.translator.event({ type: 'error', message: errorText(error) });
 		} finally {
+			// A subagent's turn may be left open when the parent's turn is cancelled or fails.
+			this.children.release(chat);
 			this.terminals.release(chat);
 			this.edits.release(chat);
 			if (this.flows.get(chat) === flow) {

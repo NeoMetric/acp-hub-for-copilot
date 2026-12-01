@@ -13,7 +13,8 @@ import { EditRecorder } from '../../../src/hosts/ahp/edits';
 import { loadReducers, type ChatState, type Message } from '../../../src/hosts/ahp/protocol';
 import { promptOf } from '../../../src/hosts/ahp/promptOf';
 import { TerminalRecorder } from '../../../src/hosts/ahp/terminals';
-import { TurnTranslator } from '../../../src/hosts/ahp/turns';
+import { ChildChats } from '../../../src/hosts/ahp/children';
+import { TurnTranslator, type TranslatorHooks } from '../../../src/hosts/ahp/turns';
 
 function translator(): { turn: TurnTranslator; actions: Array<Record<string, unknown>> } {
 	const actions: Array<Record<string, unknown>> = [];
@@ -447,6 +448,120 @@ describe('AHP client tool calls', () => {
 			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
 			expect(replies).toEqual([]);
 		});
+	});
+});
+
+describe('AHP subagent chats', () => {
+	const PARENT = 'ahp-chat:/p';
+	const TASK = { sessionUpdate: 'tool_call', toolCallId: 'task-1', title: 'Run task', kind: 'other', rawInput: { name: 'worker', description: 'Says hello', prompt: 'hello' } };
+	const taskCall = (fields: Record<string, unknown> = {}): RunEventWire =>
+		({ type: 'update', hubTool: 'task', subagent: { name: 'worker' }, update: { ...TASK, ...fields } });
+	const fromChild = (event: RunEventWire, toolCallId = 'task-1'): RunEventWire => ({ type: 'child', agentId: 'a1', toolCallId, event });
+
+	function wired() {
+		const added: ChatState[] = [];
+		const log: Array<{ chat: string; action: Record<string, any> }> = [];
+		const states = new Map<string, ChatState>([[PARENT, { resource: PARENT, activeTurn: { id: 't1' }, workingDirectories: ['file:///w'] } as unknown as ChatState]]);
+		const hooks: TranslatorHooks = { reply: () => undefined };
+		const chats = new ChildChats({
+			hooks: () => hooks,
+			stateOf: chat => states.get(chat),
+			add: (_parent, chat) => { states.set(chat.resource, chat); added.push(chat); },
+			apply: (chat, action) => { log.push({ chat, action: action as unknown as Record<string, any> }); },
+		});
+		Object.assign(hooks, chats.hooks);
+		const parent = new TurnTranslator(PARENT, 't1', action => { log.push({ chat: PARENT, action: action as unknown as Record<string, any> }); }, hooks);
+		const on = (chat: string): Array<Record<string, any>> => log.filter(entry => entry.chat === chat).map(entry => entry.action);
+		return { chats, parent, added, on, log };
+	}
+
+	it('opens a child chat for a task call and links it from the parent', () => {
+		const { parent, added, on } = wired();
+		parent.event(taskCall());
+		parent.event(fromChild(text('hi')));
+
+		expect(added).toHaveLength(1);
+		const [chat] = added;
+		expect(chat.resource).toMatch(/^ahp-chat:\/[0-9a-f-]+$/);
+		expect(chat).toMatchObject({ title: 'worker', status: 8, origin: { kind: 'tool', chat: PARENT, toolCallId: 'task-1' } });
+		const block = { type: 'subagent', resource: chat.resource, title: 'worker', agentName: 'worker', description: 'Says hello' };
+		expect(on(PARENT).find(action => action.type === 'chat/toolCallContentChanged')).toMatchObject({ turnId: 't1', toolCallId: 'task-1', content: [block] });
+
+		parent.event(taskCall({ sessionUpdate: 'tool_call_update', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] }));
+		const complete = on(PARENT).find(action => action.type === 'chat/toolCallComplete');
+		expect(complete?.result.content).toEqual([{ type: 'text', text: 'hi' }, block]);
+	});
+
+	it('titles an unnamed subagent', () => {
+		const { parent, added } = wired();
+		parent.event({ type: 'update', hubTool: 'task', update: { ...TASK, rawInput: { prompt: 'p' } } });
+		parent.event(fromChild(text('hi')));
+
+		expect(added[0].title).toBe('Subagent');
+	});
+
+	it('routes a child\'s events to its own chat', () => {
+		const { parent, added, on } = wired();
+		parent.event(taskCall());
+		parent.event(fromChild(text('hi')));
+		parent.event(fromChild({ type: 'end', stopReason: 'end_turn' }));
+		parent.event({ type: 'update', hubTool: 'write_agent', update: { sessionUpdate: 'tool_call', toolCallId: 'w1', title: 'Run write_agent', kind: 'other', rawInput: { agent_id: 'a1', message: 'again' } } });
+		parent.event(fromChild(text('more')));
+
+		const chat = added[0].resource;
+		expect(on(chat).map(action => action.type)).toEqual([
+			'chat/turnStarted', 'chat/responsePart', 'chat/delta', 'chat/turnComplete',
+			'chat/turnStarted', 'chat/responsePart', 'chat/delta',
+		]);
+		const [first, , , , second] = on(chat);
+		expect(first.message).toEqual({ text: 'hello', origin: { kind: 'tool' } });
+		expect(second.message).toEqual({ text: 'again', origin: { kind: 'tool' } });
+		expect(second.turnId).not.toBe(first.turnId);
+		expect(on(chat)[2]).toMatchObject({ content: 'hi', turnId: first.turnId });
+		expect(on(PARENT).some(action => action.type === 'chat/delta')).toBe(false);
+		expect(added).toHaveLength(1);
+	});
+
+	it('answers a child\'s permission on the child run', () => {
+		const { chats, parent, added } = wired();
+		parent.event(taskCall());
+		parent.event(fromChild(permission()));
+
+		const child = chats.translatorFor(added[0].resource);
+		expect(child?.runId).toBe('a1');
+		expect(child?.isPending('call-1')).toBe(true);
+		expect(parent.isPending('call-1')).toBe(false);
+		expect(child?.confirm('call-1', 'allow', true)).toEqual({ id: 'req-1', permission: { optionId: 'allow' } });
+	});
+
+	it('routes native subagent tool calls to a child chat', () => {
+		const { chats, parent, added, on } = wired();
+		const agent = { sessionUpdate: 'tool_call', toolCallId: 'agent-1', title: 'Agent', kind: 'other', rawInput: { description: 'Look around', prompt: 'look' } };
+		parent.event({ type: 'update', subagent: { name: 'explorer' }, update: agent });
+		parent.event({ type: 'update', parentToolCallId: 'agent-1', update: { sessionUpdate: 'tool_call', toolCallId: 'inner-1', title: 'Read a', kind: 'read' } });
+
+		const chat = added[0].resource;
+		expect(added[0]).toMatchObject({ title: 'explorer', origin: { kind: 'tool', chat: PARENT, toolCallId: 'agent-1' } });
+		expect(on(chat).map(action => action.type)).toEqual(['chat/turnStarted', 'chat/toolCallStart', 'chat/toolCallReady']);
+		expect(on(chat)[0].message).toEqual({ text: 'look', origin: { kind: 'tool' } });
+		expect(on(PARENT).filter(action => action.type === 'chat/toolCallStart').map(action => action.toolCallId)).toEqual(['agent-1']);
+		expect(on(PARENT).find(action => action.type === 'chat/toolCallContentChanged')?.content).toEqual([
+			{ type: 'subagent', resource: chat, title: 'explorer', agentName: 'explorer', description: 'Look around' },
+		]);
+
+		parent.event({ type: 'update', subagent: { name: 'explorer' }, update: { sessionUpdate: 'tool_call_update', toolCallId: 'agent-1', status: 'completed' } });
+		expect(on(chat).at(-1)?.type).toBe('chat/turnComplete');
+		expect(chats.translatorFor(chat)).toBeUndefined();
+	});
+
+	it('ends the child turns still open when the parent turn is over', () => {
+		const { chats, parent, added, on } = wired();
+		parent.event(taskCall());
+		parent.event(fromChild(text('hi')));
+		chats.release(PARENT);
+
+		expect(on(added[0].resource).at(-1)?.type).toBe('chat/turnComplete');
+		expect(chats.translatorFor(added[0].resource)).toBeUndefined();
 	});
 });
 
