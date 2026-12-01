@@ -23,7 +23,7 @@
 //   count        replies with the number of session/new requests received
 //   permission   asks the client for permission first, then replies with the outcome
 //   toolcard     sends a tool call and its completion as updates, then replies with "done"
-//   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead; then replies with "done"
+//   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead, and {"permission":<toolCall>} asks for permission and ends the steps; then replies with "done"
 //   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
 //   think        thinks first, then replies with "hello"
 //   tool         calls the MCP tool "do_a_thing", then replies with what it returned
@@ -205,6 +205,24 @@ function handlePrompt(message) {
 		for (const step of JSON.parse(prompt.slice('emit:'.length))) {
 			if (step.write) {
 				fs.writeFileSync(step.write.path, step.write.text);
+			} else if (step.permission) {
+				// Ends the steps: the turn goes on as a `permission` prompt does, once the client answers.
+				const requestId = `perm-${++permissionRequests}`;
+				awaitingPermission.set(requestId, { promptId: message.id, sessionId });
+				send({
+					jsonrpc: '2.0',
+					id: requestId,
+					method: 'session/request_permission',
+					params: {
+						sessionId,
+						toolCall: step.permission,
+						options: [
+							{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
+							{ optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
+						],
+					},
+				});
+				return;
 			} else {
 				send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: step } });
 			}

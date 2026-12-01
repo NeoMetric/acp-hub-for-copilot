@@ -105,6 +105,8 @@ interface Turn {
 	/** The client tool each tool call of the turn is for, by tool call id; `undefined` for the agent's own. */
 	readonly clientTools: Map<string, string | undefined>;
 	readonly edits: EditTracker;
+	/** What the turn's tool calls have shown so far, by tool call id: the latest non-empty `kind`, `locations`, `rawInput` and `content`. */
+	readonly calls: Map<string, Record<string, unknown>>;
 }
 
 interface Run {
@@ -243,7 +245,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable) };
+		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -380,6 +382,7 @@ export class RunService {
 	/** Sends a session update, labelled with the client tool its tool call is for, after the edits its completion reveals. */
 	private pushUpdate(run: Run, turn: Turn, update: Record<string, unknown>): void {
 		const clientTool = this.clientToolOfCall(run, turn, update);
+		this.noteCall(turn, update);
 		try {
 			for (const edit of turn.edits.observe(update)) {
 				this.push(run, turn, { type: 'edit', edit });
@@ -388,6 +391,35 @@ export class RunService {
 			this.deps.log(`Could not read the edits of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		}
 		this.push(run, turn, clientTool === undefined ? { type: 'update', update } : { type: 'update', update, clientTool });
+	}
+
+	/** The tool call a permission request names, with each field it lacks taken from what the turn showed of it. */
+	private withSeen(turn: Turn, toolCall: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+		const seen = typeof toolCall?.toolCallId === 'string' ? turn.calls.get(toolCall.toolCallId) : undefined;
+		if (!toolCall || !seen) {
+			return toolCall;
+		}
+		const merged = { ...toolCall };
+		for (const field of SEEN_FIELDS) {
+			if (isEmpty(merged[field]) && seen[field] !== undefined) {
+				merged[field] = seen[field];
+			}
+		}
+		return merged;
+	}
+
+	private noteCall(turn: Turn, update: Record<string, unknown>): void {
+		const id = update.toolCallId;
+		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
+			return;
+		}
+		const seen = turn.calls.get(id) ?? {};
+		for (const field of SEEN_FIELDS) {
+			if (!isEmpty(update[field])) {
+				seen[field] = update[field];
+			}
+		}
+		turn.calls.set(id, seen);
 	}
 
 	/** The first update of a tool call decides which client tool it is for; later ones reuse the answer. */
@@ -451,14 +483,16 @@ export class RunService {
 	private async askPermission(run: Run, turn: Turn, ask: PermissionAsk): Promise<PermissionAnswer> {
 		const title = ask.toolCall?.title;
 		const toolCallId = ask.toolCall?.toolCallId;
+		// The agent may name the tool call only by its id, so what it showed earlier fills in the rest.
+		const call = this.withSeen(turn, ask.toolCall);
 		const answer = await this.ask(run, turn, 'permission', id => ({
 			type: 'request',
 			request: {
 				kind: 'permission',
 				id,
 				title: typeof title === 'string' && title.length > 0 ? title : 'Permission',
-				permissionKind: permissionKindOf(ask.toolCall),
-				detail: permissionDetailOf(ask.toolCall),
+				permissionKind: permissionKindOf(call),
+				detail: permissionDetailOf(call),
 				toolCallId: typeof toolCallId === 'string' ? toolCallId : undefined,
 				options: ask.options.map(option => ({ optionId: option.optionId, name: option.name, kind: option.kind as RunPermissionOptionWire['kind'] })),
 			},
@@ -510,6 +544,13 @@ export class RunService {
 		run.model = model;
 		run.agentModel = target.agentModel;
 	}
+}
+
+/** The fields of a tool call a permission request may leave out. */
+const SEEN_FIELDS = ['kind', 'locations', 'rawInput', 'content'] as const;
+
+function isEmpty(value: unknown): boolean {
+	return value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
 function toolDefOf(tool: RunClientToolWire): ToolDef {

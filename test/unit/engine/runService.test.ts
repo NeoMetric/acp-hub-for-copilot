@@ -350,6 +350,37 @@ describe('RunService', () => {
 		expect(turn.events.filter(event => event.type === 'update' && 'clientTool' in event && event.update.toolCallId === 't2')).toEqual([]);
 	});
 
+	it('a permission for a tool call seen as an edit is an edit permission', async () => {
+		const { server, runId } = await open();
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit', kind: 'edit', status: 'pending' },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'e1', content: [{ type: 'diff', path: '/w/notes.txt', oldText: 'a', newText: 'b' }] },
+			{ permission: { toolCallId: 'e1', title: 'Edit notes.txt' } },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		const request = await requestOf(turn, 'permission');
+		server.runs.reply(runId, { id: request.id, permission: { optionId: 'allow_once' } });
+		await turn.done;
+
+		expect(request).toMatchObject({ kind: 'permission', title: 'Edit notes.txt', permissionKind: 'edit', detail: '/w/notes.txt', toolCallId: 'e1' });
+	});
+
+	it('a permission keeps the kind it names over the one seen earlier', async () => {
+		const { server, runId } = await open();
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit', kind: 'edit', status: 'pending' },
+			{ permission: { toolCallId: 'e1', title: 'Run it', kind: 'execute', rawInput: { command: 'ls' } } },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		const request = await requestOf(turn, 'permission');
+		server.runs.reply(runId, { id: request.id, permission: { optionId: 'allow_once' } });
+		await turn.done;
+
+		expect(request).toMatchObject({ permissionKind: 'execute', detail: 'ls' });
+	});
+
 	it('edit events precede the completing update and are stored', async () => {
 		const { server, runId } = await open();
 		const file = path.join(server.root, 'edited.txt');
