@@ -263,7 +263,7 @@
 		"corpus": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/corpus-from-dumps.mts"
 	},
 	"dependencies": {
-		"@microsoft/agent-host-protocol": "^1.1.0",
+		"@microsoft/agent-host-protocol": "1.1.0",
 		"ajv": "^8.20.0",
 		"ajv-formats": "^3.0.1",
 		"ws": "^8.23.1"
