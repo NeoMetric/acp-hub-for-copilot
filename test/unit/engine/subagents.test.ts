@@ -437,15 +437,20 @@ describe('limits, other agents and closing', () => {
 		await callOf(server, parent.runId, 'task', { name: 'worker', description: 'd', prompt: 'hello' });
 		const [child] = server.runs.subagents.childrenOf(parent.runId);
 
-		clock += 25;
+		// The child goes idle first; the parent keeps working, so only the child is past the limit.
+		clock += 40;
+		await turnOf(server.runs, parent.runId, 'hello');
+		clock += 30;
 		await server.runs.sweep();
+
+		expect(await turnOf(server.runs, child.id, 'hello').then(messageOf)).toBe('hello');
+
 		clock += 100;
 		await server.runs.sweep();
 
 		expect(() => server.runs.prompt(parent.runId, { prompt: text('hi') }, () => undefined, NEVER)).toThrow(expect.objectContaining({ code: 'run_closed' }));
 		expect(() => server.runs.prompt(child.id, { prompt: text('hi') }, () => undefined, NEVER)).toThrow(expect.objectContaining({ code: 'run_closed' }));
 	});
-
 	it('a child\'s edits are reported like the parent\'s', async () => {
 		const { server, runId } = await open(named());
 		const file = path.join(server.root, 'child-edited.txt');
