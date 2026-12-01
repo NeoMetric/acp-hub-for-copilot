@@ -182,3 +182,39 @@ it('removes a partial copy after publication retries are exhausted', async () =>
 	const parent = path.join(dir, 'plugins', fs.readdirSync(path.join(dir, 'plugins'))[0]);
 	expect(fs.readdirSync(parent)).toEqual([]);
 });
+
+
+it('clears an outstanding publication backoff when the load times out', async () => {
+	const timers = vi.spyOn(globalThis, 'setTimeout');
+	const clears = vi.spyOn(globalThis, 'clearTimeout');
+	const rename: typeof fs.promises.rename = async () => { throw Object.assign(new Error('busy'), { code: 'EPERM' }); };
+	const conn = { request: async (method: string) => method === 'resourceRead' ? { data: '{}', encoding: 'utf-8' } : { entries: [] } } as unknown as AhpConnection;
+	const result = await new PluginLoader(dir, 120, rename).load(conn, [plugin('p:/backoff')]);
+	expect(result.report[0]).toMatchObject({ load: { kind: 'error' } });
+	const backoffIndex = timers.mock.calls.findIndex(([, delay]) => delay === 100);
+	expect(backoffIndex).toBeGreaterThanOrEqual(0);
+	expect(clears).toHaveBeenCalledWith(timers.mock.results[backoffIndex].value);
+});
+
+it('does not retry publication after a blocked rename fails after the deadline', async () => {
+	let release!: () => void;
+	let started!: () => void;
+	const entered = new Promise<void>(resolve => { started = resolve; });
+	const blocked = new Promise<void>(resolve => { release = resolve; });
+	let attempts = 0;
+	const rename: typeof fs.promises.rename = async () => {
+		attempts++;
+		started();
+		await blocked;
+		throw Object.assign(new Error('busy'), { code: 'EPERM' });
+	};
+	const conn = { request: async (method: string) => method === 'resourceRead' ? { data: '{}', encoding: 'utf-8' } : { entries: [] } } as unknown as AhpConnection;
+	const loading = new PluginLoader(dir, 100, rename).load(conn, [plugin('p:/blocked')]);
+	await entered;
+	const result = await loading;
+	expect(result.report[0]).toMatchObject({ load: { kind: 'error' } });
+	release();
+	const parent = path.join(dir, 'plugins', fs.readdirSync(path.join(dir, 'plugins'))[0]);
+	await vi.waitFor(() => expect(fs.readdirSync(parent)).toEqual([]));
+	expect(attempts).toBe(1);
+});

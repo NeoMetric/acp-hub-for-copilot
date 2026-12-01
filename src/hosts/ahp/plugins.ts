@@ -112,14 +112,22 @@ export class PluginLoader {
 			}
 			for (const [root, type] of Object.entries(roots)) { await walk(root, 0, type); }
 			await fs.mkdir(path.join(temp, '.claude-plugin'), { recursive: true });
+			check();
 			await fs.writeFile(path.join(temp, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: typeof manifest.name === 'string' ? manifest.name : plugin.name, ...(typeof manifest.description === 'string' ? { description: manifest.description } : {}), ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}) }));
 			await fs.writeFile(path.join(temp, '.ahp-cache.json'), JSON.stringify(cached));
 			for (let attempt = 0; ; attempt++) {
 				check();
+				// A rename already submitted to the OS cannot be cancelled; the copy is complete at this point.
 				try { await this.rename(temp, folder); break; } catch (error) {
+					check();
 					try { return JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; } catch { /* No completed copy yet. */ }
 					if (attempt >= 9 || !['EPERM', 'EBUSY', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) { throw error; }
-					await new Promise(resolve => setTimeout(resolve, Math.min(50 * (attempt + 1), 300)));
+					check();
+					await new Promise<void>((resolve, reject) => {
+						const abort = (): void => { clearTimeout(timer); reject(new Error('Plugin load deadline exceeded.')); };
+						const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, Math.min(50 * (attempt + 1), 300));
+						signal.addEventListener('abort', abort, { once: true });
+					});
 				}
 			}
 			return cached;
