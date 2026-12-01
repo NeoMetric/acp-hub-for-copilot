@@ -110,9 +110,13 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 				break;
 			case 'request': {
 				const { request } = event;
-				// The agent reads the files its next step needs, so the edits before this request land first.
+				// The agent reads the files its next step needs, so the edits before this request land first:
+				// a tool call waits to run, and a permission answer waits to be sent.
 				const applied = ports.edits.idle();
-				replies.push(ports.answerer.answer(request, () => signal.aborted)
+				const answer = request.kind === 'client_tool_call'
+					? applied.then(() => ports.answerer.answer(request, () => signal.aborted))
+					: ports.answerer.answer(request, () => signal.aborted);
+				replies.push(answer
 					.then(async reply => {
 						await applied;
 						await ports.client.reply(runId, reply);

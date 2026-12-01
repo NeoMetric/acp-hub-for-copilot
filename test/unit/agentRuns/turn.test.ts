@@ -63,7 +63,7 @@ function editPorts(): { applied: string[]; gate: { wait: Promise<void> }; ports:
 
 const EDIT: RunEventWire = { type: 'edit', edit: { toolCallId: 'e1', path: '/w/a.txt', before: 'a', after: 'b' } };
 
-function setup(confirm: RequestPorts['confirm'] = () => Promise.resolve(true)) {
+function setup(confirm: RequestPorts['confirm'] = () => Promise.resolve(true), invokeTool: RequestPorts['invokeTool'] = () => Promise.resolve({ content: [] })) {
 	const client = new FakeClient();
 	const edited = editPorts();
 	const state = new Map<string, unknown>();
@@ -73,7 +73,7 @@ function setup(confirm: RequestPorts['confirm'] = () => Promise.resolve(true)) {
 	});
 	const shown: string[] = [];
 	const renderer = new RunRenderer({ markdown: text => shown.push(text), thinking: () => undefined, toolCard: () => undefined, plan: () => undefined });
-	const answerer = new RequestAnswerer({ confirm, invokeTool: () => Promise.resolve({ content: [] }) }, () => ({ approveAll: false, editRules: {} }), new Set());
+	const answerer = new RequestAnswerer({ confirm, invokeTool }, () => ({ approveAll: false, editRules: {} }), new Set());
 	return { client, items, shown, edited, ports: { client, items, answerer, renderer, edits: new EditApplier(edited.ports, () => undefined) } };
 }
 
@@ -207,6 +207,28 @@ describe('runTurn', () => {
 		expect(repliesWhileHeld).toEqual([0, 0]);
 		expect(edited.applied).toEqual(['/w/a.txt']);
 		expect(client.replies).toEqual([{ id: 'q1', permission: { optionId: 'yes' } }]);
+	});
+
+	it('a client tool call does not run until the edits queued before it are applied', async () => {
+		const order: string[] = [];
+		const { client, items, ports, edited } = setup(undefined, () => { order.push('tool'); return Promise.resolve({ content: [] }); });
+		await openChat(items);
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>(resolve => { release = resolve; });
+		edited.gate.wait = gate.then(() => { order.push('edit applied'); });
+		client.scripts.push(async (_id, _input, emit) => {
+			emit(EDIT);
+			emit({ type: 'request', request: { kind: 'client_tool_call', id: 'c1', name: 'run_in_terminal', input: {} } });
+			await new Promise(resolve => setTimeout(resolve, 30));
+			order.push('waited');
+			release();
+			await new Promise(resolve => setTimeout(resolve, 30));
+			emit(END);
+		});
+
+		await runTurn(ports, input(), NEVER);
+
+		expect(order).toEqual(['waited', 'edit applied', 'tool']);
 	});
 
 	it('a cancelled turn still finishes its queued edits', async () => {
