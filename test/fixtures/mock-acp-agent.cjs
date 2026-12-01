@@ -23,7 +23,7 @@
 //   count        replies with the number of session/new requests received
 //   permission   asks the client for permission first, then replies with the outcome
 //   toolcard     sends a tool call and its completion as updates, then replies with "done"
-//   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead, and {"permission":<toolCall>} asks for permission and ends the steps; then replies with "done"
+//   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead, {"call":{"name","arguments"}} shows a call of the MCP tool mcp__hub__<name>, makes it and shows its result, and {"permission":<toolCall>} asks for permission and ends the steps; then replies with "done"
 //   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
 //   think        thinks first, then replies with "hello"
 //   tools        replies with the name and description of every MCP tool it was offered, as JSON
@@ -47,6 +47,7 @@ let sessions = 0;
 let newRequests = 0;
 let permissionRequests = 0;
 let toolRequests = 0;
+let hubCalls = 0;
 const awaitingPermission = new Map();
 const knownSessions = new Set();
 const slowPrompts = new Map();
@@ -116,6 +117,25 @@ async function callTool(sessionId, answer = 42) {
 	return { text: content.map(item => item.text || '').join(''), isError: result.isError === true };
 }
 
+/** Calls an MCP tool of the session by name with the arguments given, and waits for its result. */
+async function callMcp(sessionId, name, args) {
+	const endpoint = (sessionMcpServers.get(sessionId) || [])[0];
+	if (!endpoint) {
+		throw new Error('The session was offered no MCP server');
+	}
+	const headers = { 'content-type': 'application/json' };
+	for (const header of endpoint.headers || []) {
+		headers[header.name.toLowerCase()] = header.value;
+	}
+	const response = await fetch(endpoint.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++toolRequests, method: 'tools/call', params: { name, arguments: args } }) });
+	const body = await response.json();
+	if (body.error) {
+		return { text: body.error.message, isError: true };
+	}
+	const result = body.result || {};
+	const content = Array.isArray(result.content) ? result.content : [];
+	return { text: content.map(item => item.text || '').join(''), isError: result.isError === true };
+}
 /** The name and description of each MCP tool the host listed for the session. */
 async function listTools(sessionId) {
 	const endpoint = (sessionMcpServers.get(sessionId) || [])[0];
@@ -142,6 +162,51 @@ const configOptions = [
 	},
 ];
 
+/** Plays the steps of an `emit:` prompt in order, then replies with "done". */
+async function runSteps(message, sessionId, steps) {
+	for (const step of steps) {
+		if (step.write) {
+			fs.writeFileSync(step.write.path, step.write.text);
+		} else if (step.call) {
+			// The agent calls a hub tool: the tool call is shown first, then the MCP call is made, then it completes.
+			const toolCallId = `hub-${++hubCalls}`;
+			const { name, arguments: args } = step.call;
+			send({
+				jsonrpc: '2.0',
+				method: 'session/update',
+				params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId, name: `mcp__hub__${name}`, title: `Run ${name}`, kind: 'other', status: 'in_progress', rawInput: args } },
+			});
+			const result = await callMcp(sessionId, name, args);
+			send({
+				jsonrpc: '2.0',
+				method: 'session/update',
+				params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId, status: result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: result.text } }] } },
+			});
+		} else if (step.permission) {
+			// Ends the steps: the turn goes on as a `permission` prompt does, once the client answers.
+			const requestId = `perm-${++permissionRequests}`;
+			awaitingPermission.set(requestId, { promptId: message.id, sessionId });
+			send({
+				jsonrpc: '2.0',
+				id: requestId,
+				method: 'session/request_permission',
+				params: {
+					sessionId,
+					toolCall: step.permission,
+					options: [
+						{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
+						{ optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
+					],
+				},
+			});
+			return;
+		} else {
+			send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: step } });
+		}
+	}
+	text(sessionId, 'done');
+	reply(message.id, { stopReason: 'end_turn' });
+}
 function handlePrompt(message) {
 	const sessionId = message.params.sessionId;
 	const prompt = message.params.prompt[0].text;
@@ -228,33 +293,7 @@ function handlePrompt(message) {
 		return;
 	}
 	if (prompt.startsWith('emit:')) {
-		for (const step of JSON.parse(prompt.slice('emit:'.length))) {
-			if (step.write) {
-				fs.writeFileSync(step.write.path, step.write.text);
-			} else if (step.permission) {
-				// Ends the steps: the turn goes on as a `permission` prompt does, once the client answers.
-				const requestId = `perm-${++permissionRequests}`;
-				awaitingPermission.set(requestId, { promptId: message.id, sessionId });
-				send({
-					jsonrpc: '2.0',
-					id: requestId,
-					method: 'session/request_permission',
-					params: {
-						sessionId,
-						toolCall: step.permission,
-						options: [
-							{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' },
-							{ optionId: 'reject_once', name: 'Reject', kind: 'reject_once' },
-						],
-					},
-				});
-				return;
-			} else {
-				send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: step } });
-			}
-		}
-		text(sessionId, 'done');
-		reply(message.id, { stopReason: 'end_turn' });
+		void runSteps(message, sessionId, JSON.parse(prompt.slice('emit:'.length)));
 		return;
 	}
 	if (prompt === 'think') {

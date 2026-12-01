@@ -214,9 +214,13 @@ export interface RunEditWire {
  * One event of a turn's stream. `update` carries an ACP session update as the agent sent it;
  * `clientTool` is set when the tool call is the agent calling one of the client's tools, by the
  * name the client listed it under. An `edit` precedes the update that completes its tool call.
+ * `parentToolCallId` names the tool call of a subagent the update belongs to, and `subagent` is set
+ * when the tool call starts one. A `child` carries an event of a subagent's own run, which the
+ * client answers on that run (`agentId`); `toolCallId` is the parent's tool call that started it.
  */
 export type RunEventWire =
-	| { type: 'update'; update: Record<string, unknown>; clientTool?: string }
+	| { type: 'update'; update: Record<string, unknown>; clientTool?: string; parentToolCallId?: string; subagent?: { name?: string; model?: string } }
+	| { type: 'child'; agentId: string; toolCallId?: string; event: RunEventWire }
 	| { type: 'edit'; edit: RunEditWire }
 	| { type: 'request'; request: RunRequestWire }
 	| { type: 'end'; stopReason: string }

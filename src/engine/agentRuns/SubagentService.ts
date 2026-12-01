@@ -34,12 +34,20 @@ export interface SubagentRuns {
 	prompt(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal): Promise<void>;
 	cancel(runId: string): boolean;
 	close(runId: string): Promise<boolean>;
+	/** Sends an event of a child on the parent's running turn. */
+	relay(parentId: string, event: RunEventWire): void;
 }
 
 export interface SubagentDeps {
 	readonly runs: SubagentRuns;
 	readonly now: () => number;
 	readonly log: Log;
+}
+
+/** What a subagent tool call knows of its place in the agent's turn. */
+export interface SubagentCallContext {
+	/** The tool call id of the agent's own 	ask call, when it was found. */
+	readonly toolCallId?: string;
 }
 
 interface ChildTurn {
@@ -54,6 +62,8 @@ export interface Child {
 	readonly name: string;
 	readonly model: string;
 	readonly startedAt: number;
+	/** The tool call of the parent that started the child, which its events are tagged with. */
+	readonly toolCallId: string | undefined;
 	readonly turns: ChildTurn[];
 	status: ChildStatus;
 }
@@ -81,7 +91,7 @@ export class SubagentService {
 		return this.byParent.get(parentId) ?? [];
 	}
 
-	async call(parentRunId: string, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
+	async call(parentRunId: string, name: string, input: unknown, signal: AbortSignal, context: SubagentCallContext = {}): Promise<ToolResult> {
 		if (!isSubagentTool(name)) {
 			return textResult(`${name} is not a subagent tool.`, true);
 		}
@@ -89,7 +99,7 @@ export class SubagentService {
 		try {
 			switch (name) {
 				case 'task':
-					return await this.task(parentRunId, args, signal);
+					return await this.task(parentRunId, args, signal, context);
 				default:
 					return textResult(`${name} is not available yet.`, true);
 			}
@@ -98,17 +108,17 @@ export class SubagentService {
 		}
 	}
 
-	private async task(parentId: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ToolResult> {
+	private async task(parentId: string, args: Record<string, unknown>, signal: AbortSignal, context: SubagentCallContext): Promise<ToolResult> {
 		const name = stringOf(args.name);
 		const prompt = stringOf(args.prompt);
 		if (!name || !stringOf(args.description) || !prompt) {
 			return textResult('task needs a name, a description and a prompt.', true);
 		}
-		const child = await this.open(parentId, name, stringOf(args.model), stringOf(args.reasoning_effort));
+		const child = await this.open(parentId, name, stringOf(args.model), stringOf(args.reasoning_effort), context.toolCallId);
 		return this.runSync(child, prompt, signal);
 	}
 
-	private async open(parentId: string, name: string, model: string | undefined, effort: string | undefined): Promise<Child> {
+	private async open(parentId: string, name: string, model: string | undefined, effort: string | undefined, toolCallId: string | undefined): Promise<Child> {
 		const parent = this.deps.runs.profileOf(parentId);
 		if (!parent) {
 			throw new Error('Unknown run.');
@@ -124,7 +134,7 @@ export class SubagentService {
 			clientTools: parent.clientTools,
 			instructions: parent.instructions,
 		}, { parentId, depth: parent.depth + 1, reasoningEffort: effort });
-		const child: Child = { id: created.runId, parentId, name, model: created.model, startedAt: this.deps.now(), turns: [], status: 'idle' };
+		const child: Child = { id: created.runId, parentId, name, model: created.model, startedAt: this.deps.now(), toolCallId, turns: [], status: 'idle' };
 		const children = this.byParent.get(parentId) ?? [];
 		children.push(child);
 		this.byParent.set(parentId, children);
@@ -143,6 +153,7 @@ export class SubagentService {
 		signal.addEventListener('abort', onAbort, { once: true });
 		try {
 			await this.deps.runs.prompt(child.id, { prompt: [{ type: 'text', text: prompt }] }, event => {
+				this.deps.runs.relay(child.parentId, { type: 'child', agentId: child.id, ...(child.toolCallId === undefined ? {} : { toolCallId: child.toolCallId }), event });
 				const update = event.type === 'update' ? event.update as { sessionUpdate?: string; content?: { text?: string } } : undefined;
 				if (update?.sessionUpdate === 'agent_message_chunk' && typeof update.content?.text === 'string') {
 					reply += update.content.text;

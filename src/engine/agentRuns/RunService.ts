@@ -19,7 +19,7 @@ import type { AgentApi, BridgeEndpoint, ToolBridge } from '../chat/types';
 import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
-import { agentToolNameOf, clientToolOf, isCatalogCall } from './clientToolCalls';
+import { agentToolNameOf, clientToolOf, isCatalogCall, isHubCall } from './clientToolCalls';
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
 import { MAX_SUBAGENT_DEPTH, SubagentService, type ParentProfile } from './SubagentService';
@@ -110,6 +110,7 @@ class TurnCancellation implements CancellationToken {
 
 interface Turn {
 	readonly number: number;
+	readonly runId: string;
 	readonly emit: (event: RunEventWire) => void;
 	readonly pending: Map<string, PendingRequest>;
 	readonly cancellation: TurnCancellation;
@@ -118,6 +119,12 @@ interface Turn {
 	readonly edits: EditTracker;
 	/** What the turn's tool calls have shown so far, by tool call id: the latest non-empty `kind`, `locations`, `rawInput` and `content`. */
 	readonly calls: Map<string, Record<string, unknown>>;
+	/** The name of the tool each tool call of the turn is for, by tool call id. */
+	readonly toolNames: Map<string, string>;
+	/** The tool calls a hub tool call of the turn was matched to. */
+	readonly matched: Set<string>;
+	/** What each tool call that starts a subagent is known to be, by tool call id. */
+	readonly subagents: Map<string, { name?: string; model?: string }>;
 }
 
 interface Run {
@@ -280,7 +287,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map() };
+		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), subagents: new Map() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -417,7 +424,7 @@ export class RunService {
 	/** Sends a session update, labelled with the client tool its tool call is for, after the edits its completion reveals. */
 	private pushUpdate(run: Run, turn: Turn, update: Record<string, unknown>): void {
 		const clientTool = this.clientToolOfCall(run, turn, update);
-		this.noteCall(turn, update);
+		this.noteCall(run, turn, update);
 		try {
 			for (const edit of turn.edits.observe(update)) {
 				this.push(run, turn, { type: 'edit', edit });
@@ -425,7 +432,8 @@ export class RunService {
 		} catch (error) {
 			this.deps.log(`Could not read the edits of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		}
-		this.push(run, turn, clientTool === undefined ? { type: 'update', update } : { type: 'update', update, clientTool });
+		const subagent = typeof update.toolCallId === 'string' ? turn.subagents.get(update.toolCallId) : undefined;
+		this.push(run, turn, { type: 'update', update, ...(clientTool === undefined ? {} : { clientTool }), ...(subagent === undefined ? {} : { subagent }) });
 	}
 
 	/** The tool call a permission request names, with each field it lacks taken from what the turn showed of it. */
@@ -443,10 +451,14 @@ export class RunService {
 		return merged;
 	}
 
-	private noteCall(turn: Turn, update: Record<string, unknown>): void {
+	private noteCall(run: Run, turn: Turn, update: Record<string, unknown>): void {
 		const id = update.toolCallId;
 		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
 			return;
+		}
+		const toolName = agentToolNameOf(run.target.service.adapter, update);
+		if (toolName !== undefined && !turn.toolNames.has(id)) {
+			turn.toolNames.set(id, toolName);
 		}
 		const seen = turn.calls.get(id) ?? {};
 		for (const field of SEEN_FIELDS) {
@@ -594,10 +606,48 @@ export class RunService {
 
 	/** The executor of the run's subagent tools on the bridge. */
 	private async callSubagentTool(run: Run, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
-		if (!run.turn) {
+		const turn = run.turn;
+		if (!turn) {
 			return errorResult('No turn is running.');
 		}
-		return this.subagents.call(run.id, name, input, signal);
+		let toolCallId: string | undefined;
+		if (name === 'task') {
+			toolCallId = await this.matchHubCall(run, turn, name, input);
+			const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+			if (toolCallId !== undefined) {
+				turn.subagents.set(toolCallId, {
+					name: typeof args.name === 'string' ? args.name : undefined,
+					model: typeof args.model === 'string' && args.model !== '' ? args.model : run.model,
+				});
+			}
+		}
+		return this.subagents.call(run.id, name, input, signal, { toolCallId });
+	}
+
+	/**
+	 * The tool call of the agent that a call on the bridge is, found by the name the agent gives the
+	 * hub tool and an equal input, among the calls of this turn not matched yet, earliest first. The
+	 * bridge hands over no tool call id.
+	 */
+	private async matchHubCall(run: Run, turn: Turn, name: string, input: unknown): Promise<string | undefined> {
+		for (let attempt = 0; attempt < 4; attempt++) {
+			const found = [...turn.calls].find(([id, seen]) => !turn.matched.has(id) && isHubCall(turn.toolNames.get(id), run.toolTemplate, name, seen.rawInput, input));
+			if (found) {
+				turn.matched.add(found[0]);
+				return found[0];
+			}
+			// The call's input may still be on its way from the agent.
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+		return undefined;
+	}
+
+	/** Sends an event of a child run on the parent's turn, if the parent has one. */
+	relay(parentId: string, event: RunEventWire): void {
+		const run = this.runs.get(parentId);
+		if (run?.turn) {
+			this.push(run, run.turn, event);
+		}
 	}
 
 	private async switchModel(run: Run, model: string): Promise<void> {

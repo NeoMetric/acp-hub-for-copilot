@@ -303,4 +303,26 @@ describe('the runs routes', () => {
 		expect((await call(`${url}/v1/runs/options`, 'POST', {})).headers.get('allow')).toBe('GET');
 		expect((await call(`${url}/v1/runs/${UUID}/prompt`, 'GET')).headers.get('allow')).toBe('POST');
 	});
+
+	it('answer a child\'s request on the child\'s replies route', async () => {
+		const url = await boot();
+		const run = await create(url);
+		const child = `emit:${JSON.stringify([{ permission: { toolCallId: 'c1', title: 'Write a.txt', kind: 'edit' } }])}`;
+		const parent = `emit:${JSON.stringify([{ call: { name: 'task', arguments: { name: 'worker', description: 'Asks', prompt: child } } }])}`;
+
+		const events: RunEventWire[] = [];
+		let answered: number | undefined;
+		for await (const event of eventsOf(await prompt(url, run.runId, parent))) {
+			events.push(event);
+			if (event.type === 'child' && event.event.type === 'request' && event.event.request.kind === 'permission') {
+				const reply = await call(`${url}/v1/runs/${event.agentId}/replies`, 'POST', { id: event.event.request.id, permission: { optionId: 'allow_once' } });
+				answered = reply.status;
+			}
+		}
+
+		expect(answered).toBe(204);
+		const wrapped = events.flatMap(event => event.type === 'child' ? [event.event] : []);
+		expect(textOf(wrapped)).toContain('allow_once');
+		expect(events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
 });

@@ -36,6 +36,57 @@ async function open(adapter: AgentAdapter = mockAdapter(), clientTools: RunClien
 
 const NEVER = new AbortController().signal;
 
+/** A mock agent whose name gives its tools the rendered names of a real agent, so a hub call can be matched to its tool call. */
+function named(): AgentAdapter {
+	return mockAdapter({ id: 'claude' });
+}
+
+/** The prompt that has the mock agent call a hub tool, as a real agent does. */
+function calling(name: string, args: Record<string, unknown>): string {
+	return `emit:${JSON.stringify([{ call: { name, arguments: args } }])}`;
+}
+
+const ASK: Record<string, unknown> = { toolCallId: 'c1', title: 'Write a.txt', kind: 'edit' };
+
+interface Streamed {
+	readonly events: RunEventWire[];
+	readonly done: Promise<void>;
+}
+
+function streamOf(runs: RunService, runId: string, prompt: string): Streamed {
+	const events: RunEventWire[] = [];
+	return { events, done: runs.prompt(runId, { prompt: text(prompt) }, event => events.push(event), new AbortController().signal) };
+}
+
+async function until<T>(read: () => T | undefined, what: string): Promise<T> {
+	const deadline = Date.now() + 10_000;
+	for (;;) {
+		const value = read();
+		if (value !== undefined) {
+			return value;
+		}
+		if (Date.now() > deadline) {
+			throw new Error(`Timed out waiting for ${what}.`);
+		}
+		await new Promise(resolve => setTimeout(resolve, 10));
+	}
+}
+
+type ChildEvent = Extract<RunEventWire, { type: 'child' }>;
+
+function childEvents(events: readonly RunEventWire[]): ChildEvent[] {
+	return events.filter((event): event is ChildEvent => event.type === 'child');
+}
+
+function childRequest(events: readonly RunEventWire[]): { agentId: string; id: string } | undefined {
+	for (const event of childEvents(events)) {
+		if (event.event.type === 'request' && event.event.request.kind === 'permission') {
+			return { agentId: event.agentId, id: event.event.request.id };
+		}
+	}
+	return undefined;
+}
+
 describe('the task tool', () => {
 	it('a sync task opens a child run on the parent\'s agent and returns its answer', async () => {
 		const { server, runId } = await open();
@@ -82,5 +133,52 @@ describe('the task tool', () => {
 
 		expect(missing.isError).toBe(true);
 		expect(tooDeep.isError).toBe(true);
+	});
+});
+
+describe('a child in the parent\'s stream', () => {
+	it('a child\'s updates arrive wrapped with the task call\'s id', async () => {
+		const { server, runId } = await open(named());
+
+		const turn = streamOf(server.runs, runId, calling('task', { name: 'worker', description: 'Says hello', prompt: 'hello' }));
+		await turn.done;
+
+		const call = turn.events.flatMap(event => event.type === 'update' && event.update.sessionUpdate === 'tool_call' ? [String(event.update.toolCallId)] : [])[0];
+		const [child] = server.runs.subagents.childrenOf(runId);
+		const wrapped = childEvents(turn.events);
+		expect(wrapped.length).toBeGreaterThan(0);
+		expect(wrapped.every(event => event.agentId === child.id && event.toolCallId === call)).toBe(true);
+		expect(messageOf(wrapped.map(event => event.event))).toBe('hello');
+		expect(wrapped.at(-1)?.event).toEqual({ type: 'end', stopReason: 'end_turn' });
+		const completion = turn.events.find(event => event.type === 'update' && event.update.toolCallId === call && event.update.status === 'completed');
+		expect(completion).toMatchObject({ subagent: { name: 'worker', model: 'claude/mock-1' } });
+	});
+
+	it('a child\'s permission request reaches the parent stream, and a reply on the child\'s run answers it', async () => {
+		const { server, runId } = await open(named());
+
+		const turn = streamOf(server.runs, runId, calling('task', { name: 'worker', description: 'Asks', prompt: `emit:${JSON.stringify([{ permission: ASK }])}` }));
+		const request = await until(() => childRequest(turn.events), 'the child\'s permission request');
+		expect(request.id.startsWith(`${request.agentId}:`)).toBe(true);
+		expect(server.runs.reply(runId, { id: request.id, permission: { optionId: 'allow_once' } })).toBe(false);
+		expect(server.runs.reply(request.agentId, { id: request.id, permission: { optionId: 'allow_once' } })).toBe(true);
+		await turn.done;
+
+		const [child] = server.runs.subagents.childrenOf(runId);
+		expect(child.id).toBe(request.agentId);
+		expect(child.turns[0].reply).toContain('allow_once');
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('a child\'s events are kept in the parent\'s log', async () => {
+		const { server, runId } = await open(named());
+
+		await streamOf(server.runs, runId, calling('task', { name: 'worker', description: 'Says hello', prompt: 'hello' })).done;
+
+		const kept = (server.runs.read(runId)?.entries ?? []).filter(entry => entry.type === 'child');
+		const [child] = server.runs.subagents.childrenOf(runId);
+		expect(kept.length).toBeGreaterThan(0);
+		expect(kept.every(entry => entry.type === 'child' && entry.agentId === child.id && entry.turn === 1)).toBe(true);
+		expect(kept.some(entry => entry.type === 'child' && entry.event.type === 'end')).toBe(true);
 	});
 });

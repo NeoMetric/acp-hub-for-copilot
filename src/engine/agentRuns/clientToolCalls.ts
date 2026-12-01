@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentAdapter } from '../../core/adapter';
 import { TOOL_SERVER_NAME } from '../../core/toolServer';
 import { CATALOG_CALL_TARGET, CATALOG_CALL_TOOL } from '../mcp/toolCatalog';
@@ -42,4 +43,26 @@ export function agentToolNameOf(adapter: Pick<AgentAdapter, 'toolNameOf'>, updat
 		return update.name;
 	}
 	return typeof update.title === 'string' ? update.title : undefined;
+}
+
+/**
+ * Whether a tool call of the agent is a call of the hub tool `name` with `input`: the agent names it
+ * as it renders the tool, or reaches it through the catalog's call tool, with an equal input.
+ */
+export function isHubCall(toolName: string | undefined, template: string | undefined, name: string, rawInput: unknown, input: unknown): boolean {
+	if (toolName === undefined) {
+		return false;
+	}
+	if (isCatalogCall(toolName, template)) {
+		const raw = rawInput as Record<string, unknown> | null | undefined;
+		if (raw?.[CATALOG_CALL_TARGET] !== name || typeof raw.argumentsJson !== 'string') {
+			return false;
+		}
+		try {
+			return isDeepStrictEqual(JSON.parse(raw.argumentsJson), input);
+		} catch {
+			return false;
+		}
+	}
+	return toolName === nameOf(template, name) && isDeepStrictEqual(rawInput, input);
 }
