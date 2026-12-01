@@ -216,6 +216,25 @@ describe('the runs routes', () => {
 		expect(log.entries.at(-1)).toMatchObject({ turn: 1, type: 'end', stopReason: 'end_turn' });
 	});
 
+	it('keep the requestId a prompt carries in the stored log', async () => {
+		const url = await boot();
+		const run = await create(url);
+		await allEvents(await call(`${url}/v1/runs/${run.runId}/prompt`, 'POST', { prompt: [{ type: 'text', text: 'hello' }], requestId: 'req-1' }));
+
+		const log = await (await call(`${url}/v1/runs/${run.runId}`, 'GET')).json() as RunLogWire;
+
+		expect(log.entries[0]).toMatchObject({ turn: 1, type: 'prompt', requestId: 'req-1' });
+	});
+
+	it('refuse a requestId that is not a string', async () => {
+		const url = await boot();
+		const run = await create(url);
+
+		const response = await call(`${url}/v1/runs/${run.runId}/prompt`, 'POST', { prompt: [{ type: 'text', text: 'hello' }], requestId: 7 });
+
+		expect(response.status).toBe(400);
+	});
+
 	it('close a run on DELETE, keep its log, and refuse a prompt with the run_closed code', async () => {
 		const url = await boot();
 		const run = await create(url);

@@ -207,7 +207,10 @@ function promptOf(value: Record<string, unknown>): RunPromptWire {
 	if (value.model !== undefined && typeof value.model !== 'string') {
 		throw invalid('"model" is a string.');
 	}
-	return { prompt: blocks, model: value.model, instructions: sectionsOf(value.instructions) };
+	if (value.requestId !== undefined && typeof value.requestId !== 'string') {
+		throw invalid('"requestId" is a string.');
+	}
+	return { prompt: blocks, model: value.model, instructions: sectionsOf(value.instructions), ...(value.requestId === undefined ? {} : { requestId: value.requestId }) };
 }
 
 function blockOf(entry: unknown): RunContentBlockWire | undefined {
