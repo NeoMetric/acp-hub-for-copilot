@@ -1,0 +1,284 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { randomUUID } from 'node:crypto';
+import type { RunEditWire, RunEventWire, RunPermissionOptionWire, RunReplyWire, RunRequestWire } from '../http/wire';
+import type { StateAction } from './protocol';
+
+/** A piece of a tool call's result content, as the protocol shapes it. */
+export type ResultContent = Record<string, unknown>;
+
+/** Where a translator writes: the chat and turn it belongs to. */
+export interface TurnContext {
+	readonly chat: string;
+	readonly turnId: string;
+	/** Applies an action to the chat; the turn id is the caller's to set. */
+	apply(action: StateAction): void;
+}
+
+/**
+ * What the translator hands on. `reply` answers a request of a run; the others are the points where
+ * subagent chats, edits and terminals plug in, and each is skipped while it is absent.
+ */
+export interface TranslatorHooks {
+	reply(runId: string, reply: RunReplyWire): void;
+	/** Takes a `child` event, or an update that belongs to a subagent (`parentToolCallId`, `subagent`); true when it has handled the event. */
+	childChat?(event: RunEventWire, context: TurnContext): boolean;
+	edits?: {
+		/** An `edit` event, which precedes the update that completes its tool call. */
+		record(edit: RunEditWire, context: TurnContext): void;
+		/** What the completion of a tool call adds to its result. */
+		contentFor(toolCallId: string, context: TurnContext): ResultContent[];
+	};
+	terminals?: {
+		/** A tool call of kind `execute` has started; the content it returns is shown on the call. */
+		start(toolCallId: string, update: Record<string, unknown>, context: TurnContext): ResultContent[] | undefined;
+		/** The call has finished; the content it returns is part of its result. */
+		finish(toolCallId: string, update: Record<string, unknown>, context: TurnContext): ResultContent[] | undefined;
+	};
+}
+
+type ToolStatus = 'streaming' | 'running' | 'pending' | 'cancelled' | 'done';
+
+interface Tool {
+	status: ToolStatus;
+	title: string;
+}
+
+interface Waiting {
+	requestId: string;
+	options: RunPermissionOptionWire[];
+}
+
+// ConfirmationOption.group only tells a client where to put dividers.
+const GROUP_APPROVE = 0;
+const GROUP_APPROVE_ALWAYS = 1;
+const GROUP_DENY = 2;
+
+const stringOf = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined;
+
+/** The text of an update's `content` items, joined. */
+function contentText(content: unknown): string {
+	if (!Array.isArray(content)) {
+		return '';
+	}
+	return content.map(item => {
+		const inner = (item as { content?: { type?: unknown; text?: unknown } } | undefined)?.content;
+		return inner?.type === 'text' && typeof inner.text === 'string' ? inner.text : '';
+	}).join('');
+}
+
+/** Turns the events of one engine turn into the actions of a chat's turn. */
+export class TurnTranslator {
+	/** The run the events come from; the hooks use it to reply. */
+	runId: string | undefined;
+	private readonly startedAt = Date.now();
+	private readonly tools = new Map<string, Tool>();
+	private readonly waiting = new Map<string, Waiting>();
+	private part: { kind: 'markdown' | 'reasoning'; id: string } | undefined;
+	private cancelled = false;
+	private finished = false;
+	private readonly context: TurnContext;
+
+	constructor(
+		readonly chat: string,
+		readonly turnId: string,
+		private readonly applyAction: (action: StateAction) => void,
+		private readonly hooks: TranslatorHooks
+	) {
+		this.context = { chat, turnId, apply: action => this.applyAction(action) };
+	}
+
+	/** Whether the tool call waits for a confirmation. */
+	isPending(toolCallId: string): boolean {
+		return this.waiting.has(toolCallId);
+	}
+
+	event(event: RunEventWire): void {
+		if (this.cancelled || this.finished) {
+			return;
+		}
+		switch (event.type) {
+			case 'update':
+				if ((event.parentToolCallId !== undefined || event.subagent !== undefined) && this.hooks.childChat?.(event, this.context)) {
+					return;
+				}
+				this.update(event.update);
+				break;
+			case 'child':
+				this.hooks.childChat?.(event, this.context);
+				break;
+			case 'edit':
+				this.hooks.edits?.record(event.edit, this.context);
+				break;
+			case 'request':
+				this.request(event.request);
+				break;
+			case 'end':
+				this.end();
+				break;
+			case 'error':
+				this.fail(event.message);
+				break;
+		}
+	}
+
+	/** Answers a confirmation: the reply for the request that waits on it, or `undefined` when none does. */
+	confirm(toolCallId: string, optionId: string | undefined, approved: boolean): RunReplyWire | undefined {
+		const waiting = this.waiting.get(toolCallId);
+		if (!waiting) {
+			return undefined;
+		}
+		this.waiting.delete(toolCallId);
+		const tool = this.tools.get(toolCallId);
+		if (tool) {
+			tool.status = approved ? 'running' : 'cancelled';
+		}
+		const kinds = approved ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
+		const matching = waiting.options.filter(option => kinds.includes(option.kind));
+		const chosen = matching.find(option => option.optionId === optionId)
+			?? kinds.map(kind => matching.find(option => option.kind === kind)).find(option => option !== undefined);
+		return { id: waiting.requestId, permission: chosen ? { optionId: chosen.optionId } : { cancelled: true } };
+	}
+
+	/** Stops saying anything; the turn was cancelled and the chat has already ended it. */
+	cancel(): void {
+		this.cancelled = true;
+	}
+
+	/** Ends the turn as complete, unless it was cancelled or has already ended. */
+	end(): void {
+		if (this.cancelled || this.finished) {
+			return;
+		}
+		this.finished = true;
+		this.emit({ type: 'chat/turnComplete', duration: this.duration() } as unknown as StateAction);
+	}
+
+	private duration(): number {
+		return Date.now() - this.startedAt;
+	}
+
+	private emit(action: StateAction): void {
+		this.applyAction({ ...action, turnId: this.turnId } as StateAction);
+	}
+
+	private fail(message: string): void {
+		this.finished = true;
+		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
+	}
+
+	private update(update: Record<string, unknown>): void {
+		switch (update.sessionUpdate) {
+			case 'agent_message_chunk':
+				this.chunk('markdown', update.content);
+				break;
+			case 'agent_thought_chunk':
+				this.chunk('reasoning', update.content);
+				break;
+			case 'tool_call':
+				this.toolCall(update);
+				break;
+			case 'tool_call_update':
+				this.toolCallUpdate(update);
+				break;
+		}
+	}
+
+	private chunk(kind: 'markdown' | 'reasoning', content: unknown): void {
+		const { type, text } = (content ?? {}) as { type?: unknown; text?: unknown };
+		if (type !== 'text' || typeof text !== 'string') {
+			return;
+		}
+		if (this.part?.kind !== kind) {
+			this.part = { kind, id: randomUUID() };
+			this.emit({ type: 'chat/responsePart', part: { kind, id: this.part.id, content: '' } } as unknown as StateAction);
+		}
+		this.emit({ type: kind === 'markdown' ? 'chat/delta' : 'chat/reasoning', partId: this.part.id, content: text } as unknown as StateAction);
+	}
+
+	private start(toolCallId: string, title: string | undefined, kind: string | undefined): Tool {
+		const name = title ?? kind ?? toolCallId;
+		const tool: Tool = { status: 'streaming', title: title ?? name };
+		this.tools.set(toolCallId, tool);
+		this.part = undefined;
+		this.emit({ type: 'chat/toolCallStart', toolCallId, toolName: name, displayName: tool.title } as unknown as StateAction);
+		return tool;
+	}
+
+	private ready(toolCallId: string, tool: Tool, rawInput: unknown): void {
+		tool.status = 'running';
+		this.emit({
+			type: 'chat/toolCallReady', toolCallId, invocationMessage: tool.title,
+			toolInput: JSON.stringify(rawInput ?? {}), confirmed: 'not-needed',
+		} as unknown as StateAction);
+	}
+
+	private toolCall(update: Record<string, unknown>): void {
+		const toolCallId = stringOf(update.toolCallId);
+		if (toolCallId === undefined || this.tools.has(toolCallId)) {
+			return;
+		}
+		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
+		this.ready(toolCallId, tool, update.rawInput);
+		this.changeContent(toolCallId, update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) : undefined);
+	}
+
+	private toolCallUpdate(update: Record<string, unknown>): void {
+		const toolCallId = stringOf(update.toolCallId);
+		if (toolCallId === undefined) {
+			return;
+		}
+		let tool = this.tools.get(toolCallId);
+		if (!tool) {
+			tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
+			this.ready(toolCallId, tool, update.rawInput);
+		}
+		if (tool.status === 'cancelled' || tool.status === 'done') {
+			return;
+		}
+		if (update.status === 'completed' || update.status === 'failed') {
+			tool.status = 'done';
+			const text = contentText(update.content);
+			const content: ResultContent[] = [
+				...(text === '' ? [] : [{ type: 'text', text }]),
+				...(this.hooks.edits?.contentFor(toolCallId, this.context) ?? []),
+				...(this.hooks.terminals?.finish(toolCallId, update, this.context) ?? []),
+			];
+			this.emit({
+				type: 'chat/toolCallComplete', toolCallId,
+				result: { success: update.status === 'completed', pastTenseMessage: tool.title, content },
+			} as unknown as StateAction);
+		} else if (tool.status === 'running') {
+			const text = contentText(update.content);
+			this.changeContent(toolCallId, text === '' ? undefined : [{ type: 'text', text }]);
+		}
+	}
+
+	private changeContent(toolCallId: string, content: ResultContent[] | undefined): void {
+		if (content && content.length > 0) {
+			this.emit({ type: 'chat/toolCallContentChanged', toolCallId, content } as unknown as StateAction);
+		}
+	}
+
+	private request(request: RunRequestWire): void {
+		if (request.kind !== 'permission') {
+			return;
+		}
+		const toolCallId = request.toolCallId ?? `permission-${request.id}`;
+		const tool = this.tools.get(toolCallId) ?? this.start(toolCallId, request.title, undefined);
+		tool.status = 'pending';
+		this.waiting.set(toolCallId, { requestId: request.id, options: request.options });
+		this.emit({
+			type: 'chat/toolCallReady', toolCallId, invocationMessage: request.title, confirmationTitle: request.title,
+			...(request.detail === undefined ? {} : { toolInput: request.detail }),
+			options: request.options.map(option => ({
+				id: option.optionId, label: option.name,
+				kind: option.kind.startsWith('allow') ? 'approve' : 'deny',
+				group: option.kind === 'allow_once' ? GROUP_APPROVE : option.kind === 'allow_always' ? GROUP_APPROVE_ALWAYS : GROUP_DENY,
+			})),
+		} as unknown as StateAction);
+	}
+}

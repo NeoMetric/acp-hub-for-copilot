@@ -110,13 +110,17 @@ export type ClientActionHook = (event: ClientActionEvent) => void | Promise<void
  * and the same client's next action is still applied meanwhile. A hook that throws or rejects is logged only.
  */
 export interface SessionHooks {
+	/** Called before the reducer sees a client's action; a reason refuses the action, which is then not applied. */
+	check?(event: Omit<ClientActionEvent, 'envelope'>): string | undefined;
+	/** Called when a session is disposed, before its runs are closed. */
+	onSessionDisposed?(session: string, chats: readonly string[]): void;
 	onTurnStarted?: ClientActionHook;
 	onTurnCancelled?: ClientActionHook;
 	onConfirmed?: ClientActionHook;
 	onClientToolComplete?: ClientActionHook;
 }
 
-const HOOK_OF: Record<string, keyof SessionHooks> = {
+const HOOK_OF: Record<string, 'onTurnStarted' | 'onTurnCancelled' | 'onConfirmed' | 'onClientToolComplete'> = {
 	'chat/turnStarted': 'onTurnStarted',
 	'chat/turnCancelled': 'onTurnCancelled',
 	'chat/toolCallConfirmed': 'onConfirmed',
@@ -464,6 +468,7 @@ export class Sessions {
 		if (typeof resource !== 'string' || !entry) {
 			return null;
 		}
+		this.hooks.onSessionDisposed?.(resource, entry.chats);
 		await Promise.all(Object.values(entry.runs).map(run => this.deps.runs.close(run.runId).catch((error: unknown) => {
 			this.deps.log(`Could not close the run ${run.runId}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		})));
@@ -504,6 +509,14 @@ export class Sessions {
 			channels.reject(channel, action, origin, invalid);
 			return null;
 		}
+		const owner = this.sessionOfChat.get(channel);
+		if (owner !== undefined && HOOK_OF[action.type]) {
+			const refusal = this.refusalOf({ connection, session: owner, chat: channel, action });
+			if (refusal !== undefined) {
+				channels.reject(channel, action, origin, refusal);
+				return null;
+			}
+		}
 		let envelope: ActionEnvelope;
 		try {
 			envelope = channels.apply(channel, action, origin);
@@ -523,6 +536,15 @@ export class Sessions {
 			}
 		}
 		return null;
+	}
+
+	private refusalOf(event: Omit<ClientActionEvent, 'envelope'>): string | undefined {
+		try {
+			return this.hooks.check?.(event);
+		} catch (error) {
+			this.deps.log(`The check hook failed: ${error instanceof Error ? error.message : String(error)}`, 'debug');
+			return 'The action could not be checked.';
+		}
 	}
 
 	private notify(method: string, params: object): void {

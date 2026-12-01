@@ -16,6 +16,7 @@ import {
 import { loadReducers, negotiateVersion, ROOT, SUPPORTED_VERSIONS, type ActionEnvelope, type Reducers, type RootState } from './protocol';
 import { initialRootState, rootAgentsOf } from './rootState';
 import { Sessions } from './sessions';
+import { TurnFlow } from './turnFlow';
 
 declare const __ACP_HUB_VERSION__: string | undefined;
 const VERSION = typeof __ACP_HUB_VERSION__ === 'undefined' ? 'dev' : __ACP_HUB_VERSION__;
@@ -53,6 +54,7 @@ export class Host implements AhpHost {
 	readonly channels: ChannelStore;
 	readonly handlers = new Map<string, AhpHandler>();
 	readonly sessions: Sessions;
+	private readonly turns: TurnFlow;
 	private readonly live = new Set<AhpConnection>();
 	private readonly ready: Promise<void>;
 	private readonly timer: NodeJS.Timeout;
@@ -76,6 +78,8 @@ export class Host implements AhpHost {
 		this.channels.onEnvelope(envelope => this.broadcast(envelope));
 		this.sessions = new Sessions(this, deps);
 		this.sessions.register();
+		this.turns = new TurnFlow(this.sessions, this.channels, deps.runs, deps.log);
+		this.turns.install();
 		// Stored sessions come back as soon as the reducers are there, so no frame sees a half-restored host.
 		this.ready = loadReducers().then(reducers => {
 			this.loaded = reducers;
@@ -100,6 +104,7 @@ export class Host implements AhpHost {
 
 	dispose(): Promise<void> {
 		clearInterval(this.timer);
+		this.turns.dispose();
 		for (const connection of [...this.live]) {
 			connection.close();
 		}
