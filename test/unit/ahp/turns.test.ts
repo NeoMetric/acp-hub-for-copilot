@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { RunEventWire, RunPermissionOptionWire } from '../../../src/hosts/http/wire';
 import { ChannelStore } from '../../../src/hosts/ahp/channels';
 import { EditRecorder } from '../../../src/hosts/ahp/edits';
-import { loadReducers, type Message } from '../../../src/hosts/ahp/protocol';
+import { loadReducers, type ChatState, type Message } from '../../../src/hosts/ahp/protocol';
 import { promptOf } from '../../../src/hosts/ahp/promptOf';
 import { TerminalRecorder } from '../../../src/hosts/ahp/terminals';
 import { TurnTranslator } from '../../../src/hosts/ahp/turns';
@@ -323,16 +323,16 @@ describe('AHP client tool calls', () => {
 		expect(turn.isClientPending('hub-1')).toBe(true);
 	});
 
-	it('answers a request for a call that is already done with an error result', () => {
+	it('answers a second request for a call that already waits for its client with an error result', () => {
 		const replies: unknown[] = [];
 		const turn = new TurnTranslator('ahp-chat:/c', 't1', () => undefined, { reply: (_run, reply) => { replies.push(reply); }, clientOf: () => 'c1' });
 		turn.runId = 'run-1';
-		turn.event({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Done', kind: 'other' } });
-		turn.event({ type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'hub-1', status: 'completed' } });
+		turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
 		turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+		turn.event({ type: 'request', request: { ...CLIENT_CALL, id: 'r2', toolCallId: 'hub-1' } });
 
-		expect(replies).toEqual([{ id: 'r1', toolResult: { content: [], isError: true } }]);
-		expect(turn.isClientPending('hub-1')).toBe(false);
+		expect(replies).toEqual([{ id: 'r2', toolResult: { content: [], isError: true } }]);
+		expect(turn.isClientPending('hub-1')).toBe(true);
 	});
 
 	it('starts a call of its own when the agent showed none', () => {
@@ -356,6 +356,97 @@ describe('AHP client tool calls', () => {
 		expect(turn.clientResult('hub-1', result as never)).toEqual({ id: 'r1', toolResult: { content: [{ type: 'text', text: '42' }], isError: false } });
 		expect(turn.isClientPending('hub-1')).toBe(false);
 		expect(turn.clientResult('hub-1', result as never)).toBeUndefined();
+	});
+
+	describe('through the chat reducer', () => {
+		const RESULT = { success: true, pastTenseMessage: 'Read', content: [{ type: 'text', text: '42' }] };
+		const REPLY = { id: 'r1', toolResult: { content: [{ type: 'text', text: '42' }], isError: false } };
+
+		async function reduced() {
+			const { chat: reduce } = await loadReducers();
+			let state = { resource: 'ahp-chat:/c', title: 'c', status: 1, turns: [] } as unknown as ChatState;
+			const replies: unknown[] = [];
+			const send = (action: Record<string, unknown>): void => { state = reduce(state, action as never); };
+			send({ type: 'chat/turnStarted', turnId: 't1', startedAt: 1, message: { text: 'hi' } });
+			const turn = new TurnTranslator('ahp-chat:/c', 't1', action => send(action as unknown as Record<string, unknown>), {
+				reply: (_run, reply) => { replies.push(reply); }, clientOf: () => 'c1',
+			});
+			turn.runId = 'run-1';
+			const calls = (): Array<Record<string, any>> => (state as any).activeTurn.responseParts.filter((part: any) => part.kind === 'toolCall').map((part: any) => part.toolCall);
+			const complete = (toolCallId: string): void => {
+				expect(turn.isClientPending(toolCallId)).toBe(true);
+				send({ type: 'chat/toolCallComplete', turnId: 't1', toolCallId, result: RESULT });
+				const reply = turn.clientResult(toolCallId, RESULT as never);
+				if (reply) {
+					replies.push(reply);
+				}
+			};
+			return { turn, send, replies, calls, complete };
+		}
+
+		const permissionFor = (toolCallId: string): RunEventWire =>
+			({ type: 'request', request: { kind: 'permission', id: 'p1', title: 'Run it', permissionKind: 'other', toolCallId, options: OPTIONS } });
+		const unlabelled = (toolCallId: string): RunEventWire =>
+			update({ sessionUpdate: 'tool_call', toolCallId, title: 'Run read_thing', kind: 'other', rawInput: {} });
+
+		it('gives the client its own call when a permission request opened the agent call first', async () => {
+			const { turn, replies, calls, complete } = await reduced();
+			turn.event(permissionFor('hub-1'));
+			expect(calls()[0].contributor).toBeUndefined();
+			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+
+			const own = calls().find(call => call.toolCallId === 'client-r1');
+			expect(own).toMatchObject({ status: 'running', contributor: { kind: 'client', clientId: 'c1' } });
+			complete('client-r1');
+			expect(replies).toEqual([REPLY]);
+
+			expect(calls().find(call => call.toolCallId === 'hub-1')).toMatchObject({ status: 'pending-confirmation' });
+		});
+
+		it('gives the client its own call when an unlabelled update opened the agent call first', async () => {
+			const { turn, replies, calls, complete } = await reduced();
+			turn.event(unlabelled('hub-1'));
+			expect(calls()[0]).toMatchObject({ toolCallId: 'hub-1', status: 'running' });
+			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+
+			const own = calls().find(call => call.toolCallId === 'client-r1');
+			expect(own).toMatchObject({ status: 'running', contributor: { kind: 'client', clientId: 'c1' } });
+			complete('client-r1');
+			expect(replies).toEqual([REPLY]);
+
+			turn.event(update({ sessionUpdate: 'tool_call_update', toolCallId: 'hub-1', status: 'completed' }));
+			expect(calls().find(call => call.toolCallId === 'hub-1')?.status).toBe('completed');
+		});
+
+		it('replies at once with a result the client sent after approval, before the request', async () => {
+			const { turn, send, replies, calls, complete } = await reduced();
+			turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
+			turn.event(permissionFor('hub-1'));
+			expect(calls()[0]).toMatchObject({ status: 'pending-confirmation', contributor: { kind: 'client', clientId: 'c1' } });
+			turn.confirm('hub-1', 'allow', true);
+			send({ type: 'chat/toolCallConfirmed', turnId: 't1', toolCallId: 'hub-1', approved: true });
+			expect(calls()[0].status).toBe('running');
+
+			complete('hub-1');
+			expect(replies).toEqual([]);
+			expect(turn.isClientPending('hub-1')).toBe(false);
+			const before = calls();
+			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+			expect(replies).toEqual([REPLY]);
+			expect(calls()).toEqual(before);
+		});
+
+		it('drops a held result when the turn ends before the request', async () => {
+			const { turn, send, replies, complete } = await reduced();
+			turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
+			turn.event(permissionFor('hub-1'));
+			turn.confirm('hub-1', 'allow', true);
+			send({ type: 'chat/toolCallConfirmed', turnId: 't1', toolCallId: 'hub-1', approved: true });
+			complete('hub-1');
+			turn.end();
+			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+			expect(replies).toEqual([]);
+		});
 	});
 });
 

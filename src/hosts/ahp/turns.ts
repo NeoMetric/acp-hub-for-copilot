@@ -89,6 +89,10 @@ export class TurnTranslator {
 	private readonly clientCalls = new Map<string, string>();
 	/** Client tool calls started from the agent's update, readied when the engine's request for them arrives. */
 	private readonly deferred = new Set<string>();
+	/** The results of deferred client calls that the client completed (after an early approval) before the engine's request came. */
+	private readonly held = new Map<string, Parameters<typeof toolResultOf>[0]>();
+	/** The calls that were started with the client as their owner; the reducer fixes an owner at the start. */
+	private readonly owned = new Set<string>();
 	private part: { kind: 'markdown' | 'reasoning'; id: string } | undefined;
 	private cancelled = false;
 	private finished = false;
@@ -110,13 +114,21 @@ export class TurnTranslator {
 
 	/** Whether the tool call waits for its client to run it. */
 	isClientPending(toolCallId: string): boolean {
-		return this.clientCalls.has(toolCallId);
+		// A deferred call that was approved early is already running, though the engine's request has not come yet.
+		return this.clientCalls.has(toolCallId) || (this.deferred.has(toolCallId) && this.tools.get(toolCallId)?.status === 'running');
 	}
 
 	/** The reply for the request of a client tool call the client has completed, or `undefined` when none waits. */
 	clientResult(toolCallId: string, result: Parameters<typeof toolResultOf>[0]): RunReplyWire | undefined {
 		const requestId = this.clientCalls.get(toolCallId);
 		if (requestId === undefined) {
+			if (this.isClientPending(toolCallId)) {
+				this.held.set(toolCallId, result);
+				const tool = this.tools.get(toolCallId);
+				if (tool) {
+					tool.status = 'done';
+				}
+			}
 			return undefined;
 		}
 		this.clientCalls.delete(toolCallId);
@@ -180,6 +192,7 @@ export class TurnTranslator {
 		this.waiting.clear();
 		this.clientCalls.clear();
 		this.deferred.clear();
+		this.held.clear();
 	}
 
 	/** Ends the turn as complete, unless it was cancelled or has already ended. */
@@ -190,6 +203,7 @@ export class TurnTranslator {
 		this.finished = true;
 		// A client call that never got its request is cancelled by the chat when the turn ends.
 		this.deferred.clear();
+		this.held.clear();
 		this.emit({ type: 'chat/turnComplete', duration: this.duration() } as unknown as StateAction);
 	}
 
@@ -206,6 +220,7 @@ export class TurnTranslator {
 		this.waiting.clear();
 		this.clientCalls.clear();
 		this.deferred.clear();
+		this.held.clear();
 		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
 	}
 
@@ -242,6 +257,9 @@ export class TurnTranslator {
 		const name = title ?? kind ?? toolCallId;
 		const tool: Tool = { status: 'streaming', title: title ?? name };
 		this.tools.set(toolCallId, tool);
+		if (contributor) {
+			this.owned.add(toolCallId);
+		}
 		this.part = undefined;
 		this.emit({ type: 'chat/toolCallStart', toolCallId, toolName: name, displayName: tool.title, ...(contributor ? { contributor } : {}) } as unknown as StateAction);
 		return tool;
@@ -327,7 +345,20 @@ export class TurnTranslator {
 	}
 
 	private clientRequest(request: Extract<RunRequestWire, { kind: 'client_tool_call' }>): void {
-		const toolCallId = request.toolCallId ?? `client-${request.id}`;
+		const named = request.toolCallId ?? `client-${request.id}`;
+		const held = this.held.get(named);
+		if (held !== undefined) {
+			// The client has already run this call, so the engine gets the result now.
+			this.held.delete(named);
+			this.deferred.delete(named);
+			if (this.runId !== undefined) {
+				this.hooks.reply(this.runId, { id: request.id, toolResult: toolResultOf(held) });
+			}
+			return;
+		}
+		const matched = this.deferred.has(named) || this.owned.has(named);
+		// The reducer fixes a call's owner at its start, so an agent call opened without one cannot be handed to the client.
+		const toolCallId = this.tools.has(named) && !matched ? `client-${request.id}` : named;
 		const known = this.tools.get(toolCallId);
 		const contributor = this.contributorOf(request.name);
 		const tool = known ?? this.start(toolCallId, request.name, undefined, contributor);
@@ -340,7 +371,9 @@ export class TurnTranslator {
 		}
 		this.deferred.delete(toolCallId);
 		this.clientCalls.set(toolCallId, request.id);
-		this.ready(toolCallId, tool, request.input, known === undefined ? contributor : undefined);
+		if (tool.status === 'streaming') {
+			this.ready(toolCallId, tool, request.input, known === undefined ? contributor : undefined);
+		}
 	}
 
 	private permissionRequest(request: Extract<RunRequestWire, { kind: 'permission' }>): void {
