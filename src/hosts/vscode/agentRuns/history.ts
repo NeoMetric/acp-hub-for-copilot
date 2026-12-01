@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import type { RunLogWire } from '../../http/wire';
 import type { RunItem } from './itemStore';
-import { childCardId, RunRenderer, unwrapChild, type RunSurface, type ToolCard } from './render';
+import { childCardId, metaOf, RunRenderer, unwrapChild, type RunSurface, type ToolCard } from './render';
 import { promptTextOf } from './transcript';
 
 export interface HistoryTurn {
@@ -75,11 +75,7 @@ export function historyOf(logs: ReadonlyArray<RunLogWire | undefined>, edits: Ru
 			} else {
 				const { event, child } = unwrapChild(entry);
 				if (event.type === 'update') {
-					renderer.update(event.update, event.clientTool, {
-						...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-						...(event.subagent === undefined ? {} : { subagent: event.subagent }),
-						...(child === undefined ? {} : { child }),
-					});
+					renderer.update(event.update, event.clientTool, metaOf(event, child));
 				} else if (event.type === 'edit') {
 					const toolCallId = child ? childCardId(child.agentId, event.edit.toolCallId) : event.edit.toolCallId;
 					const files = edited.get(toolCallId) ?? [];

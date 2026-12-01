@@ -23,6 +23,8 @@ export interface ToolCard {
 
 /** What the stream says of an update besides the update itself. */
 export interface UpdateMeta {
+	/** The hub tool the update's call is for. */
+	readonly hubTool?: string;
 	/** The call of a native subagent this update's call belongs to. */
 	readonly parentToolCallId?: string;
 	readonly subagent?: { name?: string; model?: string };
@@ -33,6 +35,16 @@ export interface UpdateMeta {
 /** The id a card of a subagent's run is kept under, apart from the call ids of the parent's run. */
 export function childCardId(agentId: string, toolCallId: string): string {
 	return `${agentId}:${toolCallId}`;
+}
+
+/** What an `update` event says of its call besides the update itself. */
+export function metaOf(event: Extract<RunEventWire, { type: 'update' }>, child: UpdateMeta['child']): UpdateMeta {
+	return {
+		...(event.hubTool === undefined ? {} : { hubTool: event.hubTool }),
+		...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+		...(event.subagent === undefined ? {} : { subagent: event.subagent }),
+		...(child === undefined ? {} : { child }),
+	};
 }
 
 /**
@@ -63,8 +75,8 @@ const STATUSES: readonly ToolCard['status'][] = ['pending', 'in_progress', 'comp
 /** The kinds of tool call whose card gives way to the editor's own entry when the call edited a file. */
 const EDIT_KINDS: ReadonlySet<string> = new Set(['edit', 'delete', 'move']);
 
-/** The subagent tools other than `task`, which the agent may name with its own prefix. */
-const AGENT_TOOL = /(?<![A-Za-z0-9])(read_agent|write_agent|list_agents|stop_agent)(?![A-Za-z0-9])/;
+/** The hub tools, other than `task`, that act on a subagent by its id. */
+const AGENT_TOOLS: readonly string[] = ['read_agent', 'write_agent', 'list_agents', 'stop_agent'];
 
 const BACKGROUND_STARTED = /^Agent started in background with agent_id: (\S+?)\.?$/m;
 
@@ -166,10 +178,9 @@ export class RunRenderer {
 		}
 		if (typeof update.title === 'string' && update.title.length > 0) {
 			card.title = update.title;
-			const tool = AGENT_TOOL.exec(card.title)?.[1];
-			if (tool !== undefined && !this.agentTools.has(id)) {
-				this.agentTools.set(id, tool);
-			}
+		}
+		if (meta.hubTool !== undefined && AGENT_TOOLS.includes(meta.hubTool) && !this.agentTools.has(id)) {
+			this.agentTools.set(id, meta.hubTool);
 		}
 		if (meta.subagent) {
 			card.subagent = { ...card.subagent, ...meta.subagent };

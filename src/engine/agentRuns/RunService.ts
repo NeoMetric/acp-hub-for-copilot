@@ -116,6 +116,8 @@ interface Turn {
 	readonly cancellation: TurnCancellation;
 	/** The client tool each tool call of the turn is for, by tool call id; `undefined` for the agent's own. */
 	readonly clientTools: Map<string, string | undefined>;
+	/** The hub tool each tool call of the turn is for, by tool call id; `undefined` for any other. */
+	readonly hubTools: Map<string, string | undefined>;
 	readonly edits: EditTracker;
 	/** What the turn's tool calls have shown so far, by tool call id: the latest non-empty `kind`, `locations`, `rawInput` and `content`. */
 	readonly calls: Map<string, Record<string, unknown>>;
@@ -300,7 +302,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map() };
+		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), hubTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -459,6 +461,7 @@ export class RunService {
 	/** Sends a session update, labelled with the client tool its tool call is for, after the edits its completion reveals. */
 	private pushUpdate(run: Run, turn: Turn, update: Record<string, unknown>): void {
 		const clientTool = this.clientToolOfCall(run, turn, update);
+		const hubTool = this.hubToolOfCall(run, turn, update);
 		this.noteCall(run, turn, update);
 		try {
 			for (const edit of turn.edits.observe(update)) {
@@ -468,7 +471,7 @@ export class RunService {
 			this.deps.log(`Could not read the edits of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		}
 		const { parentToolCallId, subagent } = this.nativeSubagentOfCall(run, turn, update);
-		this.push(run, turn, { type: 'update', update, ...(clientTool === undefined ? {} : { clientTool }), ...(parentToolCallId === undefined ? {} : { parentToolCallId }), ...(subagent === undefined ? {} : { subagent }) });
+		this.push(run, turn, { type: 'update', update, ...(clientTool === undefined ? {} : { clientTool }), ...(hubTool === undefined ? {} : { hubTool }), ...(parentToolCallId === undefined ? {} : { parentToolCallId }), ...(subagent === undefined ? {} : { subagent }) });
 	}
 
 	/**
@@ -543,6 +546,24 @@ export class RunService {
 			return clientTool;
 		}
 		return turn.clientTools.get(id);
+	}
+
+	/** The first update of a tool call decides which of the hub's own tools it is for; later ones reuse the answer. */
+	private hubToolOfCall(run: Run, turn: Turn, update: Record<string, unknown>): string | undefined {
+		const id = update.toolCallId;
+		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
+			return undefined;
+		}
+		if (!turn.hubTools.has(id)) {
+			const toolName = agentToolNameOf(run.target.service.adapter, update);
+			const hubTool = clientToolOf(toolName, run.toolTemplate, run.hubToolNames, update.rawInput);
+			// A catalog call names its tool in its input, which may arrive after the call: wait for it.
+			if (hubTool !== undefined || update.rawInput !== undefined || !isCatalogCall(toolName, run.toolTemplate)) {
+				turn.hubTools.set(id, hubTool);
+			}
+			return hubTool;
+		}
+		return turn.hubTools.get(id);
 	}
 
 	/** Sends one event to the client and stores it. */

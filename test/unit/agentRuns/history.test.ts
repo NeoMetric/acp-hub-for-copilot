@@ -156,7 +156,7 @@ describe('historyOf', () => {
 	it('the children of earlier runs are known by name to a read_agent of a later one', () => {
 		const { turns } = historyOf([
 			log('r1', [prompt(1, 'go'), { at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'T', title: 'task', kind: 'other', status: 'pending' }, subagent: { name: 'worker' } }, { at: 1, turn: 1, type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read', kind: 'read', status: 'pending' } } }]),
-			log('r2', [prompt(1, 'again'), { at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'A' } } }]),
+			log('r2', [prompt(1, 'again'), { at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'A' } }, hubTool: 'read_agent' }]),
 		]);
 
 		expect(turns[1].parts[0]).toMatchObject({ kind: 'tool', card: { title: 'Read agent `worker`' } });

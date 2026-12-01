@@ -6,7 +6,7 @@
 import type { AcpPromptSection, RunClientToolWire, RunContentBlockWire, RunEventWire, RunLogWire } from '../../http/wire';
 import type { EditApplier } from './edits';
 import type { RunItemStore } from './itemStore';
-import { childCardId, unwrapChild, type RunRenderer } from './render';
+import { childCardId, metaOf, unwrapChild, type RunRenderer } from './render';
 import type { RequestAnswerer } from './requests';
 import { RunClosedError, type RunsClient } from './runsClient';
 import { transcriptOf } from './transcript';
@@ -106,11 +106,7 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 		const { event, child } = unwrapChild(wire);
 		switch (event.type) {
 			case 'update':
-				ports.renderer.update(event.update, event.clientTool, {
-					...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-					...(event.subagent === undefined ? {} : { subagent: event.subagent }),
-					...(child === undefined ? {} : { child }),
-				});
+				ports.renderer.update(event.update, event.clientTool, metaOf(event, child));
 				break;
 			case 'edit': {
 				const edit = child ? { ...event.edit, toolCallId: childCardId(child.agentId, event.edit.toolCallId) } : event.edit;

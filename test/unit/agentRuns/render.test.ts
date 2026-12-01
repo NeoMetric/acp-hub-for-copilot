@@ -234,7 +234,7 @@ describe('RunRenderer', () => {
 			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read', kind: 'read', status: 'pending' }, undefined, { child: { agentId: 'A', toolCallId: 'T' } });
 
 			const call = (id: string, name: string, rawInput: unknown): ToolCard => {
-				renderer.update({ sessionUpdate: 'tool_call', toolCallId: id, title: `mcp__hub__${name}`, kind: 'other', status: 'pending', rawInput });
+				renderer.update({ sessionUpdate: 'tool_call', toolCallId: id, title: `mcp__hub__${name}`, kind: 'other', status: 'pending', rawInput }, undefined, { hubTool: name });
 				return calls.at(-1)![1] as ToolCard;
 			};
 
@@ -251,9 +251,29 @@ describe('RunRenderer', () => {
 			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'T', title: 'mcp__hub__task', kind: 'other', status: 'pending' }, undefined, { subagent: { name: 'bg' } });
 			renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'T', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Agent started in background with agent_id: run-7.' } }] }, undefined, { subagent: { name: 'bg' } });
 
-			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'run-7' } });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'run-7' } }, undefined, { hubTool: 'read_agent' });
 
 			expect((calls.at(-1)![1] as ToolCard).title).toBe('Read agent `bg`');
+		});
+
+		it('a card whose title mentions read_agent keeps its title', () => {
+			const { calls, surface: s } = surface();
+			const renderer = new RunRenderer(s);
+
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'Read src/engine/agentRuns/read_agent.ts', kind: 'read', status: 'pending' });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'b', title: 'rg "stop_agent" src', kind: 'execute', status: 'pending', rawInput: { agent_id: 'x' } });
+
+			expect(calls.map(call => (call[1] as ToolCard).title)).toEqual(['Read src/engine/agentRuns/read_agent.ts', 'rg "stop_agent" src']);
+		});
+
+		it('a family card is titled from hubTool, even when a later update names no title', () => {
+			const { calls, surface: s } = surface();
+			const renderer = new RunRenderer(s);
+
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'whatever the agent calls it', kind: 'other', status: 'pending' }, undefined, { hubTool: 'stop_agent' });
+			renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'r', rawInput: { agent_id: 'run-9' } }, undefined, { hubTool: 'stop_agent' });
+
+			expect((calls.at(-1)![1] as ToolCard).title).toBe('Stop `run-9`');
 		});
 
 		it('children seen in one renderer are known to another that shares the names', () => {
@@ -264,7 +284,7 @@ describe('RunRenderer', () => {
 			earlier.update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read', kind: 'read', status: 'pending' }, undefined, { child: { agentId: 'A', toolCallId: 'T' } });
 			const second = surface();
 
-			new RunRenderer(second.surface, { live: true, agentNames: names }).update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'A' } });
+			new RunRenderer(second.surface, { live: true, agentNames: names }).update({ sessionUpdate: 'tool_call', toolCallId: 'r', title: 'mcp__hub__read_agent', kind: 'other', status: 'pending', rawInput: { agent_id: 'A' } }, undefined, { hubTool: 'read_agent' });
 
 			expect((second.calls[0][1] as ToolCard).title).toBe('Read agent `worker`');
 		});

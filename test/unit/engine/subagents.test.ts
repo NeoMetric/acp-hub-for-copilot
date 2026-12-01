@@ -173,6 +173,19 @@ describe('a child in the parent\'s stream', () => {
 		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
 	});
 
+	it('updates of a read_agent call carry hubTool, and those of other calls do not', async () => {
+		const { server, runId } = await open(named());
+
+		const turn = streamOf(server.runs, runId, calling('read_agent', { agent_id: 'nobody' }));
+		await turn.done;
+
+		const updates = turn.events.flatMap(event => event.type === 'update' && typeof event.update.toolCallId === 'string' ? [event] : []);
+		expect(updates.length).toBeGreaterThan(1);
+		expect(updates.every(event => event.type === 'update' && event.hubTool === 'read_agent')).toBe(true);
+		const text = turn.events.filter(event => event.type === 'update' && event.update.sessionUpdate === 'agent_message_chunk');
+		expect(text.every(event => event.type === 'update' && event.hubTool === undefined)).toBe(true);
+	});
+
 	it('a child\'s events are kept in the parent\'s log', async () => {
 		const { server, runId } = await open(named());
 
