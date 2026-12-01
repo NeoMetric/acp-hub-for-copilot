@@ -185,15 +185,25 @@ it('removes a partial copy after publication retries are exhausted', async () =>
 
 
 it('clears an outstanding publication backoff when the load times out', async () => {
-	const timers = vi.spyOn(globalThis, 'setTimeout');
+	const deadlineMs = 60_000;
+	const realSetTimeout = globalThis.setTimeout;
+	let fireDeadline: (() => void) | undefined;
+	let backoff: ReturnType<typeof setTimeout> | undefined;
+	// The deadline is captured and fired only once the 100 ms backoff timer has been scheduled.
+	const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, delay?: number, ...args: unknown[]) => {
+		const timer = realSetTimeout(handler, delay, ...args) as unknown as ReturnType<typeof setTimeout>;
+		if (delay === deadlineMs) { fireDeadline = handler; clearTimeout(timer); }
+		else if (delay === 100 && !backoff) { backoff = timer; queueMicrotask(() => fireDeadline?.()); }
+		return timer;
+	}) as typeof setTimeout);
 	const clears = vi.spyOn(globalThis, 'clearTimeout');
 	const rename: typeof fs.promises.rename = async () => { throw Object.assign(new Error('busy'), { code: 'EPERM' }); };
 	const conn = { request: async (method: string) => method === 'resourceRead' ? { data: '{}', encoding: 'utf-8' } : { entries: [] } } as unknown as AhpConnection;
-	const result = await new PluginLoader(dir, 120, rename).load(conn, [plugin('p:/backoff')]);
+	const result = await new PluginLoader(dir, deadlineMs, rename).load(conn, [plugin('p:/backoff')]);
+	expect(timers).toHaveBeenCalled();
 	expect(result.report[0]).toMatchObject({ load: { kind: 'error' } });
-	const backoffIndex = timers.mock.calls.findIndex(([, delay]) => delay === 100);
-	expect(backoffIndex).toBeGreaterThanOrEqual(0);
-	expect(clears).toHaveBeenCalledWith(timers.mock.results[backoffIndex].value);
+	expect(backoff).toBeDefined();
+	expect(clears).toHaveBeenCalledWith(backoff);
 });
 
 it('does not retry publication after a blocked rename fails after the deadline', async () => {
