@@ -115,6 +115,16 @@ describe('the AHP endpoint', () => {
 		expect(stale.snapshots[0].state.activeSessions).toBe(2099);
 	});
 
+	it('lets the server close while an AHP client is still connected', async () => {
+		const server = await started();
+		const client = await open(server.ahpUrl, 't');
+		await initialize(client);
+
+		const closed = new Promise<void>(resolve => server.server.close(() => resolve()));
+		server.server.closeAllConnections();
+		await expect(Promise.race([closed, new Promise<string>(resolve => setTimeout(() => resolve('hung'), 3000))])).resolves.toBeUndefined();
+	});
+
 	it('delivers actions on a subscribed channel and sends server requests with string ids', async () => {
 		const server = await started();
 		const client = await open(server.ahpUrl, 't');

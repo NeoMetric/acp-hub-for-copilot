@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'node:fs';
+import type * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -161,6 +162,8 @@ export interface RunningServer {
 	readonly ahp: AhpHost;
 	/** The WebSocket address of the Agent Host Protocol endpoint. */
 	readonly ahpUrl: string;
+	/** The HTTP server itself, for a test that closes it. */
+	readonly server: http.Server;
 	/** The chat service of each agent, by id. */
 	readonly services: ReadonlyMap<string, ChatService>;
 	/** Records a context window as the engine does when a turn reports one. */
@@ -238,7 +241,6 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 	await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
 	const address = server.address() as AddressInfo;
 	cleanups.push(async () => {
-		await ahp?.dispose();
 		const closed = new Promise<void>(resolve => server.close(() => resolve()));
 		server.closeAllConnections();
 		await closed;
@@ -259,6 +261,7 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		clientFolders,
 		ahp: ahp as AhpHost,
 		ahpUrl: `ws://127.0.0.1:${address.port}/ahp`,
+		server,
 		services,
 		reportWindow: (agentId, model, size) => { windowsOf(agentId).set(model, size); },
 	};

@@ -33,11 +33,22 @@ export function attachAhp(server: http.Server, deps: AhpDeps): AhpHost {
 	const dispose = (): Promise<void> => {
 		disposed ??= (async () => {
 			server.off('upgrade', onUpgrade);
-			await host.dispose();
+			const hosted = host.dispose();
+			// A peer that never answers the close handshake must not keep the server from closing.
+			for (const client of sockets.clients) {
+				client.terminate();
+			}
+			await hosted;
 			await new Promise<void>(resolve => sockets.close(() => resolve()));
 		})();
 		return disposed;
 	};
+	// Node's 'close' waits for upgraded sockets, which it no longer tracks, so closing must release them first.
+	const closeServer = server.close.bind(server);
+	server.close = ((callback?: (error?: Error) => void) => {
+		void dispose();
+		return closeServer(callback);
+	}) as typeof server.close;
 	server.on('close', () => { void dispose(); });
 	return {
 		channels: host.channels,
