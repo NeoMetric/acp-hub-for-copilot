@@ -140,6 +140,7 @@ async function drive(ports: TurnPorts, runId: string, prompt: RunContentBlockWir
 		reading.abort();
 		// Every file ends at the agent's version, even when the turn was stopped or failed.
 		await ports.edits.idle();
+		ports.renderer.finish();
 	}
 	if (failure !== undefined) {
 		throw new Error(failure);

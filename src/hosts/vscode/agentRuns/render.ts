@@ -43,6 +43,19 @@ export class RunRenderer {
 		this.editedCalls.add(toolCallId);
 	}
 
+	/** Draws each held edit card that is still waiting, in its last state; call it when the turn's stream has ended. */
+	finish(): void {
+		if (!this.options.live) {
+			return;
+		}
+		for (const card of this.cards.values()) {
+			if (EDIT_KINDS.has(card.kind) && !this.editedCalls.has(card.id) && !this.drawn.has(card.id)) {
+				this.drawn.add(card.id);
+				this.surface.toolCard(card, true);
+			}
+		}
+	}
+
 	/** Applies one `update` event; other event types are ignored here. `clientTool` is set when the call is for one of the client's tools. */
 	update(update: Record<string, unknown>, clientTool?: string): void {
 		switch (update.sessionUpdate) {

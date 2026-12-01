@@ -104,6 +104,27 @@ describe('RunRenderer', () => {
 		expect(calls).toEqual([['toolCard', expect.objectContaining({ id: 'e1', title: 'Edit a', status: 'failed' }), true]]);
 	});
 
+	it('live: finish draws a held edit card once, in its last state, and skips an edited one', () => {
+		const { calls, surface: s } = surface();
+		const renderer = new RunRenderer(s, { live: true });
+
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Edit a', kind: 'edit', status: 'pending' });
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'in_progress' });
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'e2', title: 'Edit b', kind: 'edit', status: 'pending' });
+		renderer.edited('e2');
+		renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'e3', title: 'Edit c', kind: 'edit', status: 'pending' });
+		renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e3', status: 'failed' });
+		expect(calls).toHaveLength(1);
+
+		renderer.finish();
+		renderer.finish();
+
+		expect(calls.map(call => [call[0], (call[1] as ToolCard).id, (call[1] as ToolCard).status, call[2]])).toEqual([
+			['toolCard', 'e3', 'failed', true],
+			['toolCard', 'e1', 'in_progress', true],
+		]);
+	});
+
 	it('live: other cards are drawn as they come', () => {
 		const { calls, surface: s } = surface();
 

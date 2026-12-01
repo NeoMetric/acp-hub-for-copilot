@@ -72,9 +72,10 @@ function setup(confirm: RequestPorts['confirm'] = () => Promise.resolve(true), i
 		update: (key, value) => { state.set(key, JSON.parse(JSON.stringify(value))); return Promise.resolve(); },
 	});
 	const shown: string[] = [];
-	const renderer = new RunRenderer({ markdown: text => shown.push(text), thinking: () => undefined, toolCard: () => undefined, plan: () => undefined });
+	const drawn: string[] = [];
+	const renderer = new RunRenderer({ markdown: text => shown.push(text), thinking: () => undefined, toolCard: card => { drawn.push(card.id); }, plan: () => undefined }, { live: true });
 	const answerer = new RequestAnswerer({ confirm, invokeTool }, () => ({ approveAll: false, editRules: {} }), new Set());
-	return { client, items, shown, edited, ports: { client, items, answerer, renderer, edits: new EditApplier(edited.ports, () => undefined) } };
+	return { client, items, shown, drawn, edited, ports: { client, items, answerer, renderer, edits: new EditApplier(edited.ports, () => undefined) } };
 }
 
 function input(overrides: Partial<TurnInput> = {}): TurnInput {
@@ -229,6 +230,19 @@ describe('runTurn', () => {
 		await runTurn(ports, input(), NEVER);
 
 		expect(order).toEqual(['waited', 'edit applied', 'tool']);
+	});
+
+	it('draws an edit card whose call was still pending when the stream ended', async () => {
+		const { client, items, ports, drawn } = setup();
+		await openChat(items);
+		client.scripts.push(async (_id, _input, emit) => {
+			emit({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'e9', title: 'Edit z', kind: 'edit', status: 'pending' } });
+			emit(END);
+		});
+
+		await runTurn(ports, input(), NEVER);
+
+		expect(drawn).toEqual(['e9']);
 	});
 
 	it('a cancelled turn still finishes its queued edits', async () => {
