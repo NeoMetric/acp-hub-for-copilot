@@ -10,9 +10,9 @@ import { registryAgentOf } from '../../core/registry';
 import { RUN_CLOSED_CODE, type RunClientToolWire, type RunContentBlockWire, type RunCreatedWire, type RunCreateWire, type RunEventWire, type RunLogWire, type RunOptionsWire, type RunPermissionOptionWire, type RunPromptWire, type RunReplyWire } from '../../hosts/http/wire';
 import { AdapterNotInstalledError, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
 import type { CancellationToken } from '../acp/emitter';
-import type { AcpContentBlock, AgentSession } from '../acp/protocol';
+import type { AcpConfigOption, AcpContentBlock, AgentSession } from '../acp/protocol';
 import type { ChatService } from '../chat/ChatService';
-import { findModelOption } from '../chat/modelOptions';
+import { findEffortOption, findModelOption } from '../chat/modelOptions';
 import { openingPromptOf } from '../chat/promptSections';
 import { bridgeServer } from '../chat/warmSession';
 import type { AgentApi, BridgeEndpoint, ToolBridge } from '../chat/types';
@@ -22,6 +22,8 @@ import { permissionDetailOf, permissionKindOf } from './permissionKind';
 import { agentToolNameOf, clientToolOf, isCatalogCall } from './clientToolCalls';
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
+import { MAX_SUBAGENT_DEPTH, SubagentService, type ParentProfile } from './SubagentService';
+import { subagentToolsOf, type SubagentModel } from './subagentTools';
 
 /** The agent a run is for, as the model id and account name it. */
 export interface RunTarget {
@@ -42,6 +44,15 @@ export interface RunServiceDeps {
 	now?(): number;
 	/** How long a run may go without a turn before it is closed; RUN_IDLE_MS when absent. */
 	readonly idleMs?: number;
+	/** The models a subagent may run on, for the description of the `task` tool. */
+	models?(): ReadonlyArray<SubagentModel>;
+}
+
+/** How a run is opened beyond what a client sends: the run it is a child of, and what the child is told. */
+export interface RunOpenOptions {
+	readonly parentId?: string;
+	readonly depth?: number;
+	readonly reasoningEffort?: string;
 }
 
 /** A run with no turn for this long is closed. */
@@ -118,8 +129,17 @@ interface Run {
 	readonly session: AgentSession;
 	readonly endpoint: BridgeEndpoint;
 	readonly changes: { dispose(): void };
+	/** What the run was opened with, which a child it starts inherits. */
+	readonly preset: string;
+	readonly clientTools: RunClientToolWire[];
+	readonly instructions: RunCreateWire['instructions'];
+	readonly depth: number;
+	/** The run this one is a child of. */
+	readonly parentId: string | undefined;
 	/** The names of the client tools the run offers. */
 	readonly clientToolNames: readonly string[];
+	/** The names of the subagent tools the run offers; empty at the depth limit. */
+	readonly hubToolNames: readonly string[];
 	/** How the agent names a tool of an MCP server, with `{server}` and `{tool}`. */
 	readonly toolTemplate: string | undefined;
 	/** The model id the client named, which a later prompt may change. */
@@ -146,13 +166,16 @@ export class RunService {
 
 	private readonly runs = new Map<string, Run>();
 	private readonly sweeper: NodeJS.Timeout;
+	/** The subagent tools of every run, served for the runs they belong to. */
+	readonly subagents: SubagentService;
 
 	constructor(private readonly deps: RunServiceDeps) {
+		this.subagents = new SubagentService({ runs: this, now: () => this.now(), log: deps.log });
 		this.sweeper = setInterval(() => { void this.sweep(); }, SWEEP_MS);
 		this.sweeper.unref();
 	}
 
-	async create(input: RunCreateWire): Promise<RunCreatedWire> {
+	async create(input: RunCreateWire, options: RunOpenOptions = {}): Promise<RunCreatedWire> {
 		const target = this.deps.resolve(input.model, input.account);
 		if ('error' in target) {
 			throw new RunError(target.error, 404);
@@ -166,7 +189,14 @@ export class RunService {
 		if (!enabled) {
 			throw new RunError(`The agent does not offer the preset "${input.preset}"; it offers ${presetsOf(adapter).join(', ')}.`, 400);
 		}
-		const tools = clientToolsFor(enabled, input.clientTools).map(toolDefOf);
+		const depth = options.depth ?? 0;
+		const models = this.deps.models?.() ?? [];
+		const hubTools = depth < MAX_SUBAGENT_DEPTH
+			? subagentToolsOf(models, adapter.nativeSubagents ? models.filter(model => model.agent === target.key).map(model => model.id) : [])
+			: [];
+		// A hub tool wins over a client tool of the same name.
+		const clientDefs = clientToolsFor(enabled, input.clientTools).map(toolDefOf).filter(tool => !hubTools.some(hub => hub.name === tool.name));
+		const tools = [...hubTools, ...clientDefs];
 
 		let agent: AgentApi;
 		try {
@@ -176,7 +206,7 @@ export class RunService {
 		}
 		const id = randomUUID();
 		let run: Run | undefined;
-		const endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => this.callClientTool(run, name, toolInput, signal), {
+		const endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => run && run.hubToolNames.includes(name) ? this.callSubagentTool(run, name, toolInput, signal) : this.callClientTool(run, name, toolInput, signal), {
 			maxResultChars: adapter.maxToolResultChars,
 			toolPresentation: adapter.toolPresentation?.(service.adapterSettings ?? {}),
 		});
@@ -191,10 +221,15 @@ export class RunService {
 				systemPromptAppend: openingPromptOf(input.instructions),
 			});
 			await this.applyModel(agent, session, target.agentModel);
+			if (options.reasoningEffort !== undefined) {
+				await this.applyEffort(agent, session, adapter, options.reasoningEffort);
+			}
 			const created: Run = {
 				id, target, account: input.account, cwd: input.cwd, agent, session, endpoint,
 				changes: { dispose: () => changes?.dispose() },
-				clientToolNames: tools.map(tool => tool.name),
+				preset: input.preset, clientTools: input.clientTools, instructions: input.instructions, depth, parentId: options.parentId,
+				clientToolNames: clientDefs.map(tool => tool.name),
+				hubToolNames: hubTools.map(tool => tool.name),
 				toolTemplate: registryAgentOf(target.key)?.mcpToolName,
 				model: input.model, agentModel: target.agentModel,
 				turns: 0, requests: 0, turn: undefined, changed: false, closed: false, lastActive: this.now(),
@@ -535,6 +570,36 @@ export class RunService {
 		}
 	}
 
+	/** Sets the effort a child was asked for through the agent's effort option, as a chat does; a value the option does not offer is ignored. */
+	private async applyEffort(agent: AgentApi, session: AgentSession, adapter: AgentAdapter, effort: string): Promise<void> {
+		const option = findEffortOption(adapter.modelPolicy, session.configOptions);
+		if (!option || String(option.currentValue) === effort || !choiceValuesOf(option).includes(effort)) {
+			return;
+		}
+		try {
+			const configOptions = await agent.setConfigOption(session.sessionId, option.id, effort);
+			if (configOptions) {
+				session.configOptions = configOptions;
+			}
+		} catch (error) {
+			this.deps.log(`Could not set the effort "${effort}" on a run (${error instanceof Error ? error.message : String(error)}); the session keeps its own.`, 'warn');
+		}
+	}
+
+	/** The facts of a run a child it starts is opened from. */
+	profileOf(runId: string): ParentProfile | undefined {
+		const run = this.runs.get(runId);
+		return run && !run.closed ? { model: run.model, account: run.account, cwd: run.cwd, preset: run.preset, clientTools: run.clientTools, instructions: run.instructions, depth: run.depth } : undefined;
+	}
+
+	/** The executor of the run's subagent tools on the bridge. */
+	private async callSubagentTool(run: Run, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
+		if (!run.turn) {
+			return errorResult('No turn is running.');
+		}
+		return this.subagents.call(run.id, name, input, signal);
+	}
+
 	private async switchModel(run: Run, model: string): Promise<void> {
 		const target = this.deps.resolve(model, run.account);
 		if ('error' in target) {
@@ -548,6 +613,11 @@ export class RunService {
 
 /** The fields of a tool call a permission request may leave out. */
 const SEEN_FIELDS = ['kind', 'locations', 'rawInput', 'content'] as const;
+
+/** The values a select option offers, groups flattened. */
+function choiceValuesOf(option: AcpConfigOption): string[] {
+	return (option.options ?? []).flatMap(entry => 'group' in entry ? entry.options.map(choice => choice.value) : [entry.value]);
+}
 
 function isEmpty(value: unknown): boolean {
 	return value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);

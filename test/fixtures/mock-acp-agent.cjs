@@ -26,6 +26,7 @@
 //   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead, and {"permission":<toolCall>} asks for permission and ends the steps; then replies with "done"
 //   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
 //   think        thinks first, then replies with "hello"
+//   tools        replies with the name and description of every MCP tool it was offered, as JSON
 //   tool         calls the MCP tool "do_a_thing", then replies with what it returned
 //   tool2        calls it twice in a row, then replies with what the second call returned
 //   forget       fails as if the session no longer existed
@@ -115,6 +116,21 @@ async function callTool(sessionId, answer = 42) {
 	return { text: content.map(item => item.text || '').join(''), isError: result.isError === true };
 }
 
+/** The name and description of each MCP tool the host listed for the session. */
+async function listTools(sessionId) {
+	const endpoint = (sessionMcpServers.get(sessionId) || [])[0];
+	if (!endpoint) {
+		throw new Error('The session was offered no MCP server');
+	}
+	const headers = { 'content-type': 'application/json' };
+	for (const header of endpoint.headers || []) {
+		headers[header.name.toLowerCase()] = header.value;
+	}
+	const response = await fetch(endpoint.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++toolRequests, method: 'tools/list' }) });
+	const body = await response.json();
+	return ((body.result || {}).tools || []).map(tool => ({ name: tool.name, description: tool.description }));
+}
+
 const configOptions = [
 	{
 		id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'mock-1',
@@ -186,6 +202,16 @@ function handlePrompt(message) {
 			reply(message.id, { stopReason: 'end_turn', _meta: { quota: { token_count: { inputTokens: 3, outputTokens: 2 } } } });
 		}, error => {
 			text(sessionId, `tool failed: ${error.message}`);
+			reply(message.id, { stopReason: 'end_turn' });
+		});
+		return;
+	}
+	if (prompt === 'tools') {
+		listTools(sessionId).then(tools => {
+			text(sessionId, JSON.stringify(tools));
+			reply(message.id, { stopReason: 'end_turn' });
+		}, error => {
+			text(sessionId, `tools failed: ${error.message}`);
 			reply(message.id, { stopReason: 'end_turn' });
 		});
 		return;
