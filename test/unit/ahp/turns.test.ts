@@ -654,6 +654,7 @@ describe('AHP subagent chats through the reducers', () => {
 		parent.event(fromChild(text('hi')));
 		const chat = summaries()[1].resource;
 		const turnId = chats.translatorFor(chat)?.turnId as string;
+		parent.event({ type: 'update', hubTool: 'write_agent', update: { sessionUpdate: 'tool_call', toolCallId: 'old', title: 'Run write_agent', kind: 'other', rawInput: { agent_id: 'a1', message: 'before cancel' } } });
 		chats.cancelled(chat);
 		channels.apply(chat, { type: 'chat/turnCancelled', turnId, duration: 0 } as never);
 

@@ -125,12 +125,15 @@ export class TurnFlow {
 		const action = event.action as unknown as TurnAction;
 		switch (event.action.type) {
 			case 'chat/turnStarted':
-				if (this.children.owns(event.chat)) {
+				if (this.channels.state<ChatState>(event.chat)?.interactivity === 'read-only') {
 					return CHILD_READ_ONLY;
 				}
 				return this.channels.state<ChatState>(event.chat)?.activeTurn ? TURN_RUNNING : undefined;
 			case 'chat/turnCancelled':
-				return this.children.isNative(event.chat) ? CHILD_UNSTOPPABLE : undefined;
+				if (this.children.isNative(event.chat)) {
+					return CHILD_UNSTOPPABLE;
+				}
+			return this.channels.state<ChatState>(event.chat)?.interactivity === 'read-only' && !this.children.owns(event.chat) ? CHILD_READ_ONLY : undefined;
 			case 'chat/toolCallConfirmed': {
 				const active = this.active(event.chat);
 				return active && active.translator.turnId === action.turnId && active.translator.isPending(action.toolCallId) ? undefined : NO_CONFIRMATION;

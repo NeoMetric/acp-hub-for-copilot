@@ -137,6 +137,30 @@ describe('AHP sessions', () => {
 		await expect(again.call('fetchTurns', { channel: chatUri, cursor: 'x' })).rejects.toMatchObject({ code: -32602 });
 	});
 
+	it('rejects turns and cancels in a restored read-only child chat', async () => {
+		const server = await started();
+		const child = 'ahp-chat:/child';
+		const at = '2026-01-01T00:00:00.000Z';
+		await restart(server, storeDir => {
+			const summary = { resource: child, title: 'child', status: 1, modifiedAt: at, interactivity: 'read-only', origin: { kind: 'tool', chat: 'ahp-chat:/parent', toolCallId: 'task' } };
+			const record: StoredSession = {
+				resource: 'ahp-session:/restored', createdAt: at,
+				session: { provider: 'mock', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [summary], defaultChat: child } as unknown as SessionState,
+				chats: [{ ...summary, turns: [] } as unknown as ChatState], terminals: {}, runs: {}, contents: {},
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+		const client = await open(server);
+		await snapshotOf<ChatState>(client, child);
+		client.dispatch(child, { type: 'chat/turnStarted', turnId: 't1', startedAt: at, message: { text: 'hello' } } as never);
+		await client.waitFor(actions => actions.some(e => e.action.type === 'chat/turnStarted'));
+		expect(client.actions().find(e => e.action.type === 'chat/turnStarted')?.rejectionReason).toBe('A subagent chat is read-only.');
+		client.dispatch(child, { type: 'chat/turnCancelled', turnId: 't1', duration: 0 } as never);
+		await client.waitFor(actions => actions.some(e => e.action.type === 'chat/turnCancelled'));
+		expect(client.actions().find(e => e.action.type === 'chat/turnCancelled')?.rejectionReason).toBe('A subagent chat is read-only.');
+		expect(server.ahp.channels.state<ChatState>(child)?.activeTurn).toBeUndefined();
+	});
+
 	it('keeps the other status flags when an interrupted turn ends as an error', async () => {
 		const server = await started();
 		const at = '2026-01-01T00:00:00.000Z';

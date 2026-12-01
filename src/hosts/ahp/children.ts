@@ -156,6 +156,9 @@ export class ChildChats {
 		const child = this.byChat.get(chat);
 		if (child) {
 			child.stopped = true;
+			if (child.agentId !== undefined) {
+				this.followUps.delete(child.agentId);
+			}
 			this.close(child, translator => translator.cancel());
 		}
 	}

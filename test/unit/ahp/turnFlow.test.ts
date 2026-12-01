@@ -9,6 +9,8 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ROOT, type ChatState, type SessionState, type StateAction } from '../../../src/hosts/ahp/protocol';
 import { AhpSessionStore } from '../../../src/hosts/ahp/sessionStore';
+import { TurnFlow } from '../../../src/hosts/ahp/turnFlow';
+import { TurnTranslator } from '../../../src/hosts/ahp/turns';
 import { closeServers, mockAdapter, start, type RunningServer } from '../engine/serverHarness';
 import { connect, type AhpClient } from './ahpClient';
 
@@ -228,6 +230,26 @@ describe('AHP turns through the engine', () => {
 		const call = chatState(server, chat).turns[0].responseParts.find(part => part.kind === 'toolCall') as unknown as { toolCall: { status: string; content: Array<{ text: string }> } };
 		expect(call.toolCall).toMatchObject({ status: 'completed', content: [{ text: '42' }] });
 		expect(client.actions().filter(({ action, rejectionReason }) => action.type === 'chat/toolCallComplete' && rejectionReason === undefined)).toHaveLength(1);
+	});
+
+	it('rejects a client cancel in a native child chat with its reason', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const flow = new TurnFlow(server.ahp.sessions, server.ahp.channels, server.runs, () => undefined);
+		flow.install();
+		server.ahp.channels.apply(chat, { type: 'chat/turnStarted', turnId: 'parent', startedAt: new Date().toISOString(), message: { text: 'hello' } } as never);
+		const parent = new TurnTranslator(chat, 'parent', action => { server.ahp.channels.apply(chat, action); }, flow.translatorHooks);
+		parent.event({ type: 'update', subagent: { name: 'worker' }, update: { sessionUpdate: 'tool_call', toolCallId: 'native', title: 'Agent', kind: 'other' } });
+		parent.event({ type: 'update', parentToolCallId: 'native', update: { sessionUpdate: 'tool_call', toolCallId: 'inner', title: 'Work', kind: 'other' } });
+		const child = server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats[1].resource as string;
+		const childTurn = chatState(server, child).activeTurn?.id as string;
+		await client.call('subscribe', { channel: child });
+		cancel(client, child, childTurn);
+		await client.waitFor(actions => actions.some(e => e.action.type === 'chat/turnCancelled'));
+		expect(client.actions().find(e => e.action.type === 'chat/turnCancelled')?.rejectionReason).toBe('A subagent that the agent runs itself cannot be stopped from here.');
+		expect(chatState(server, child).activeTurn?.id).toBe(childTurn);
+		flow.dispose();
 	});
 
 	it('runs a hub subagent in a child chat', async () => {
