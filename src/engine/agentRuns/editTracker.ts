@@ -30,6 +30,11 @@ export function beforeOf(snapshot: string | null | undefined, diff: EditDiff | u
 	if (after === diff.newText) {
 		return typeof diff.oldText === 'string' ? diff.oldText : null;
 	}
+	// Antigravity ends the whole-file texts of a diff with one newline more than the file has.
+	if (after !== null && diff.newText === `${after}\n`) {
+		const old = diff.oldText;
+		return typeof old === 'string' ? (old.endsWith('\n') ? old.slice(0, -1) : old) : null;
+	}
 	if (typeof diff.oldText === 'string' && after !== null && diff.newText.length > 0) {
 		const at = after.indexOf(diff.newText);
 		if (at >= 0 && after.indexOf(diff.newText, at + 1) < 0) {

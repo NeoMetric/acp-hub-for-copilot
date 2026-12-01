@@ -42,6 +42,11 @@ describe('beforeOf', () => {
 		expect(beforeOf('y\n', { oldText: 'x\n', newText: 'y\n' }, 'y\n')).toBe('x\n');
 	});
 
+	it('accepts a whole-file diff that carries one more trailing newline than the file', () => {
+		expect(beforeOf('PROBE_VALUE=18\n', { oldText: 'PROBE_VALUE=17\n\n', newText: 'PROBE_VALUE=18\n\n' }, 'PROBE_VALUE=18\n')).toBe('PROBE_VALUE=17\n');
+		expect(beforeOf(undefined, { oldText: null, newText: 'hi\n\n' }, 'hi\n')).toBeNull();
+	});
+
 	it('puts the old text back in place of a new text that occurs once', () => {
 		expect(beforeOf(undefined, { oldText: 'b', newText: 'B' }, 'a\nB\nc\n')).toBe('a\nb\nc\n');
 	});
@@ -73,6 +78,15 @@ describe('EditTracker', () => {
 		const edits = tracker.observe({ sessionUpdate: 'tool_call', toolCallId: 't1', status: 'completed', content: [{ type: 'diff', path: '/C:/w/f.txt', oldText: 'x\n', newText: 'y\n' }] });
 
 		expect(edits).toEqual([{ toolCallId: 't1', path: 'C:\\w\\f.txt', before: 'x\n', after: 'y\n' }]);
+	});
+
+	it.skipIf(process.platform !== 'win32')('an Antigravity whole-file diff with an extra trailing newline is reversed', () => {
+		const fake = disk({ 'C:\\w\\f.env': 'PROBE_VALUE=18\n' });
+		const tracker = new EditTracker(CWD, fake.read);
+
+		const edits = tracker.observe({ sessionUpdate: 'tool_call', toolCallId: 't1', status: 'completed', content: [{ type: 'diff', path: '/C:/w/f.env', oldText: 'PROBE_VALUE=17\n\n', newText: 'PROBE_VALUE=18\n\n' }] });
+
+		expect(edits).toEqual([{ toolCallId: 't1', path: 'C:\\w\\f.env', before: 'PROBE_VALUE=17\n', after: 'PROBE_VALUE=18\n' }]);
 	});
 
 	it('a new file has before null', () => {
