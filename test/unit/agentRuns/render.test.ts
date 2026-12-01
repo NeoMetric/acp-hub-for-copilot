@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { RunRenderer, unwrapChild, type RunSurface, type ToolCard } from '../../../src/hosts/vscode/agentRuns/render';
+import { toolPartOf } from '../../../src/hosts/vscode/agentRuns/parts';
 import type { RunEventWire } from '../../../src/hosts/http/wire';
 
 function surface(): { calls: Array<[string, unknown, ...unknown[]]>; surface: RunSurface } {
@@ -168,6 +169,21 @@ describe('RunRenderer', () => {
 			const card = calls.at(-1)![1] as ToolCard;
 			expect(card).toMatchObject({ id: 'T', status: 'completed', output: '12 files', subagent: { name: 'worker', model: 'claude/sonnet' } });
 			expect(card.parentToolCallId).toBeUndefined();
+		});
+
+		it('a task card marked as a subagent on a later update becomes a subagent card and keeps its nested children', () => {
+			const { calls, surface: s } = surface();
+			const renderer = new RunRenderer(s, { live: true });
+
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'T', title: 'mcp__hub__task', kind: 'other', status: 'pending' });
+			renderer.update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read a', kind: 'read', status: 'pending' }, undefined, { child: { agentId: 'A', toolCallId: 'T', taskCardId: 'T' } });
+			renderer.update({ sessionUpdate: 'tool_call_update', toolCallId: 'T', rawInput: taskInput }, undefined, { subagent: { name: 'worker', model: 'claude/sonnet' } });
+
+			const parts = calls.map(call => toolPartOf(call[1] as ToolCard));
+			const last = parts.at(-1)!;
+			expect(last.toolCallId).toBe('T');
+			expect(last.toolSpecificData).toMatchObject({ agentName: 'worker', description: 'Count files', modelName: 'claude/sonnet' });
+			expect(parts[1]).toMatchObject({ toolCallId: 'A:x', subAgentInvocationId: last.toolCallId });
 		});
 
 		it('a child\'s tool call nests under its task card, in its own id space, and its text is not drawn', () => {

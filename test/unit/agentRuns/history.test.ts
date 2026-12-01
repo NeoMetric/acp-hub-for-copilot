@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { describe, expect, it } from 'vitest';
 import { historyOf } from '../../../src/hosts/vscode/agentRuns/history';
+import { toolPartOf } from '../../../src/hosts/vscode/agentRuns/parts';
+import type { ToolCard } from '../../../src/hosts/vscode/agentRuns/render';
 import type { RunEventWire, RunLogEntryWire, RunLogWire } from '../../../src/hosts/http/wire';
 
 function text(turn: number, value: string): RunLogEntryWire {
@@ -141,6 +143,19 @@ describe('historyOf', () => {
 			{ kind: 'edit', card: expect.objectContaining({ id: 'A:e1', parentToolCallId: 'T' }), files: [{ path: '/w/a.txt', editId: 'id1' }] },
 			{ kind: 'markdown', text: 'All done.' },
 		]);
+	});
+
+	it('a task card marked as a subagent on a later update becomes a subagent card and keeps its nested children', () => {
+		const { turns } = historyOf([log('r1', [
+			prompt(1, 'delegate'),
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'T', title: 'mcp__hub__task', kind: 'other', status: 'pending' } },
+			{ at: 1, turn: 1, type: 'child', agentId: 'A', toolCallId: 'T', event: { type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Read a', kind: 'read', status: 'completed' } } },
+			{ at: 1, turn: 1, type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'T', status: 'completed', rawInput: { name: 'worker', description: 'Count', prompt: 'p' }, content: [{ type: 'content', content: { type: 'text', text: 'done' } }] }, subagent: { name: 'worker', model: 'claude/sonnet' } },
+		])]);
+
+		const parts = turns[0].parts.map(part => toolPartOf((part as { card: ToolCard }).card, { history: true }));
+		expect(parts[0].toolSpecificData).toMatchObject({ agentName: 'worker', description: 'Count', result: 'done', modelName: 'claude/sonnet' });
+		expect(parts[1]).toMatchObject({ toolCallId: 'A:x', subAgentInvocationId: parts[0].toolCallId });
 	});
 
 	it('a native child in history nests under its Agent call', () => {
