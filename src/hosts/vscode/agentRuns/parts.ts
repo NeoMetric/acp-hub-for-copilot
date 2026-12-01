@@ -17,7 +17,12 @@ export function terminalOf(card: ToolCard): { command: string; output?: string }
 	if (typeof command !== 'string' || command.length === 0) {
 		return undefined;
 	}
-	return card.output === undefined ? { command } : { command, output: card.output.replace(/\r?\n/g, '\r\n') };
+	return card.output === undefined ? { command } : { command, output: unfenced(card.output).replace(/\r?\n/g, '\r\n') };
+}
+
+/** The text inside one code fence that wraps the whole of it, or the text as it is. */
+function unfenced(text: string): string {
+	return /^```[^\n]*\n([\s\S]*?)\n?```\s*$/.exec(text)?.[1] ?? text;
 }
 
 /**

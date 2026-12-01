@@ -24,6 +24,10 @@ describe('terminalOf', () => {
 		expect(terminalOf(card({ kind: 'execute', input: { command: 'ls' } }))).toEqual({ command: 'ls' });
 	});
 
+	it('shows output the agent wrapped in one code fence without the fence', () => {
+		expect(terminalOf(card({ kind: 'execute', input: { command: 'echo hi' }, output: '```console\nhi\n```' }))).toEqual({ command: 'echo hi', output: 'hi' });
+	});
+
 	it('is undefined for another card, or a command that is not text', () => {
 		expect(terminalOf(card({ kind: 'read', input: { command: 'ls' } }))).toBeUndefined();
 		expect(terminalOf(card({ clientTool: 'run_in_terminal', input: { command: '' } }))).toBeUndefined();
