@@ -443,3 +443,31 @@ describe('limits, other agents and closing', () => {
 		expect(edit?.event).toEqual({ type: 'edit', edit: { toolCallId: 'e1', path: file, before: 'a\nb\nc\n', after: 'a\nB\nc\n' } });
 	});
 });
+describe('notices of stopped children', () => {
+	it('a child stopped by stop_agent sends no notice', async () => {
+		const { server, runId } = await open();
+		const child = await background(server, runId, 'worker');
+		await until(() => server.runs.read(child.id)?.entries.some(entry => entry.type === 'request') ? true : undefined, 'the child to ask');
+
+		await callOf(server, runId, 'stop_agent', { agent_id: child.id });
+
+		expect(child.status).toBe('cancelled');
+		expect(await server.runs.subagents.nextNotice(runId, new AbortController().signal)).toBeUndefined();
+	});
+
+	it('a child stopped by a cancelled turn sends no notice in the next turn', async () => {
+		const { server, runId } = await open(named());
+		const first = streamOf(server.runs, runId, calling('task', { name: 'worker', description: 'Works', prompt: HOLD, mode: 'background' }));
+		await until(() => childRequest(first.events), 'the child\'s permission request');
+		await until(() => messageOf(first.events) === 'done' ? true : undefined, 'the parent\'s prompt to end');
+		server.runs.cancel(runId);
+		await first.done;
+
+		const second = streamOf(server.runs, runId, 'hello');
+		await second.done;
+
+		expect(messageOf(second.events)).toBe('hello');
+		const prompts = server.runs.read(runId)!.entries.filter(entry => entry.type === 'prompt');
+		expect(JSON.stringify(prompts)).not.toContain('has finished');
+	});
+});

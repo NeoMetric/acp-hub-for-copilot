@@ -340,12 +340,14 @@ export class SubagentService {
 		const cancelled = child.stopped || stopReason === 'cancelled' || (signal.aborted && failure === undefined);
 		turn.reply = cancelled ? reply : failure !== undefined ? `Failed: ${failure}` : reply;
 		child.status = cancelled ? 'cancelled' : failure !== undefined ? 'failed' : 'idle';
-		child.pendingNotice = child.notify;
+		// A child that was stopped is not announced: whoever stopped it knows.
+		child.pendingNotice = child.notify && !child.stopped;
 	}
 
 	private stop(child: Child): void {
 		if (child.status === 'running') {
 			child.stopped = true;
+			child.notify = false;
 			child.abort?.abort();
 		}
 	}
