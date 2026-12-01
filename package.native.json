@@ -6,7 +6,8 @@
 		"chatSessionsProvider",
 		"chatParticipantAdditions",
 		"chatParticipantPrivate",
-		"chatProvider"
+		"chatProvider",
+		"remoteAgentHost"
 	],
 	"contributes": {
 		"chatSessions": [

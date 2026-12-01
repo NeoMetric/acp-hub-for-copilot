@@ -5,6 +5,7 @@
 
 import * as vscode from 'vscode';
 import { activate as activateBase, hostServices } from './extension';
+import { registerAhpHost } from './hosts/vscode/ahpHost';
 import { registerAgentRuns, VENDOR as RUNS_VENDOR } from './hosts/vscode/agentRuns/register';
 
 export { deactivate } from './extension';
@@ -33,6 +34,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			void vscode.window.showInformationMessage(ARGV_NOTICE);
 		} else {
 			services.log(`Could not register the ACP Hub session type: ${message}`, 'error');
+		}
+	}
+	try {
+		context.subscriptions.push(registerAhpHost({ services, api: vscode.chat.registerRemoteAgentHost }));
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (message.includes(PROPOSAL_REFUSED)) {
+			services.log(`The ACP Hub agent host is off: ${message}`, 'warn');
+		} else {
+			services.log(`Could not register the ACP Hub agent host: ${message}`, 'error');
 		}
 	}
 }

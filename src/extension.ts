@@ -45,6 +45,8 @@ let link: ServerLink | undefined;
 export interface HostServices {
 	/** The server's endpoint, starting the server when this window may. */
 	endpoint(): Promise<ServerEndpoint>;
+	/** Calls `listener` with the endpoint whenever the server becomes ready, and with `undefined` when it goes away; returns the unsubscribe. */
+	onDidChangeEndpoint(listener: (endpoint: ServerEndpoint | undefined) => void): () => void;
 	readonly promptFiles: PromptFiles;
 	readonly log: Log;
 }
@@ -153,6 +155,7 @@ export async function activate(context: vscode.ExtensionContext, options: Activa
 			}
 			return state.endpoint;
 		},
+		onDidChangeEndpoint: listener => binding.onDidChange(state => listener(state.kind === 'ready' ? state.endpoint : undefined)),
 		promptFiles,
 		log,
 	};

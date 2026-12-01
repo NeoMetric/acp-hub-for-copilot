@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 	/** Whether the mocked base activation has run; the window's services exist only after it. */
 	activated: false,
 	/** What the base activation hands the entry once it has run. */
-	services: { endpoint: async () => ({ baseUrl: 'http://127.0.0.1:1' }), promptFiles: {}, log: (_message: string, _level?: string): void => undefined } as Record<string, unknown>,
+	services: { endpoint: () => new Promise<never>(() => undefined), onDidChangeEndpoint: () => () => undefined, promptFiles: {}, log: (_message: string, _level?: string): void => undefined } as Record<string, unknown>,
 	registered: [] as Array<Record<string, unknown>>,
 	/** The options the base activation was given. */
 	baseOptions: [] as unknown[],
@@ -29,8 +29,12 @@ vi.mock('vscode', () => ({
 		createChatParticipant: () => ({ dispose() { mocks.disposed += 1; } }),
 		createChatSessionItemController: () => { throw new Error(mocks.failWith ?? 'unreachable'); },
 		registerChatSessionContentProvider: () => ({ dispose() { } }),
+		registerRemoteAgentHost: () => ({ dispose() { } }),
 	},
+	env: { sessionId: 's' },
+	workspace: { workspaceFolders: undefined, onDidChangeWorkspaceFolders: () => ({ dispose() { } }) },
 	window: {
+		onDidChangeWindowState: () => ({ dispose() { } }),
 		showInformationMessage: async (message: string) => { mocks.info.push(message); return undefined; },
 	},
 	Disposable: { from: (...items: Array<{ dispose(): void }>) => ({ dispose: () => items.forEach(item => item.dispose()) }) },

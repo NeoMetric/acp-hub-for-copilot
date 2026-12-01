@@ -105,7 +105,7 @@ describe('the native build', () => {
 		const merged = mergeNative(packageJson, nativeOverlay) as typeof packageJson & { enabledApiProposals: string[] };
 
 		expect(merged).toMatchObject({ name: packageJson.name, publisher: packageJson.publisher, version: packageJson.version, main: packageJson.main });
-		expect(merged.enabledApiProposals).toEqual(['chatSessionsProvider', 'chatParticipantAdditions', 'chatParticipantPrivate', 'chatProvider']);
+		expect(merged.enabledApiProposals).toEqual(['chatSessionsProvider', 'chatParticipantAdditions', 'chatParticipantPrivate', 'chatProvider', 'remoteAgentHost']);
 		expect(merged.engines.vscode).toBe('^1.148.0');
 		expect(merged.scripts['vscode:prepublish']).toBe('npm run compile:native');
 		const vendors = merged.contributes.languageModelChatProviders.map(provider => provider.vendor);

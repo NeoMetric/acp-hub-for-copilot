@@ -3,8 +3,8 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { ModelWire } from '../http/wire';
-import { MODELS_REFRESH_ROUTE } from '../http/wire';
+import type { ClientFoldersWire, ModelWire } from '../http/wire';
+import { CLIENT_FOLDERS_ROUTE, MODELS_REFRESH_ROUTE } from '../http/wire';
 import type { ServerEndpoint } from './serverLink';
 
 /**
@@ -59,6 +59,16 @@ export async function refreshModels(endpoint: ServerEndpoint, signal?: AbortSign
 	const response = await sendToServer(endpoint, MODELS_REFRESH_ROUTE, { method: 'POST', signal }, 'the model refresh');
 	const value = parseJson(await response.text()) as { refreshed?: unknown } | undefined;
 	return Array.isArray(value?.refreshed) ? value.refreshed.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/** Tells the server which folders this window has open; an empty list makes it forget the window. */
+export async function putClientFolders(endpoint: ServerEndpoint, body: ClientFoldersWire, signal?: AbortSignal): Promise<void> {
+	await sendToServer(endpoint, CLIENT_FOLDERS_ROUTE, {
+		method: 'PUT',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(body),
+		signal,
+	}, 'the folder report');
 }
 
 /**
