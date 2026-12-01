@@ -23,6 +23,11 @@ function launchContext(settings: AgentSettings = {}): LaunchContext {
 const sessionInput: SessionParamsInput = { disableBuiltInTools: true, replaceSystemPrompt: false, reportEachModelCall: false, isNewSession: true };
 
 describe('claudeAdapter', () => {
+	it('names the tool of a tool call from its _meta', () => {
+		expect(claudeAdapter.toolNameOf?.({ _meta: { claudeCode: { toolName: 'mcp__hub__run_in_terminal' } } })).toBe('mcp__hub__run_in_terminal');
+		expect(claudeAdapter.toolNameOf?.({ title: 'Terminal' })).toBeUndefined();
+	});
+
 	it('is described by the registry and installs the pinned npm package', () => {
 		expect(claudeAdapter.id).toBe('claude');
 		expect(claudeAdapter.vendor).toBe('Claude Agent');

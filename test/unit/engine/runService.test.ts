@@ -330,6 +330,24 @@ describe('RunService', () => {
 		expect(seen).toEqual([['read', 'shell'], ['read']]);
 	});
 
+	it('update events of a client tool call carry clientTool', async () => {
+		const adapter: AgentAdapter = { ...mockAdapter({ id: 'claude' }), toolNameOf: update => typeof update.fakeName === 'string' ? update.fakeName : undefined };
+		const terminal: RunClientToolWire = { ...TOOL, name: 'run_in_terminal', category: 'execute', liveExecute: true };
+		const { server, runId } = await open(adapter, 'client-tools', [terminal]);
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Terminal', kind: 'execute', status: 'pending', fakeName: 'mcp__hub__run_in_terminal' },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' },
+			{ sessionUpdate: 'tool_call', toolCallId: 't2', title: 'Bash', kind: 'execute', status: 'pending', fakeName: 'Bash' },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		await turn.done;
+
+		const labelled = turn.events.flatMap(event => event.type === 'update' && typeof event.update.toolCallId === 'string' ? [[event.update.toolCallId, event.clientTool]] : []);
+		expect(labelled).toEqual([['t1', 'run_in_terminal'], ['t1', 'run_in_terminal'], ['t2', undefined]]);
+		expect(turn.events.filter(event => event.type === 'update' && 'clientTool' in event && event.update.toolCallId === 't2')).toEqual([]);
+	});
+
 	it('lists the presets, and the ones each agent offers', async () => {
 		const grouped: AgentAdapter = { ...mockAdapter({ id: 'grouped' }), toolGroups: [{ id: 'read', label: 'Read', category: 'read' }] };
 		const server = await start([{ adapter: mockAdapter() }, { adapter: grouped }]);

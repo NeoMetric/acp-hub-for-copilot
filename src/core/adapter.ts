@@ -255,6 +255,8 @@ export interface AgentAdapter {
 	mergeConfig?(settings: AgentSettings, env: Record<string, string>): Record<string, string>;
 	/** Extra fields for `session/new` and `session/resume` (for example `_meta`), given the options the client knows. */
 	sessionParams?(options: SessionParamsInput): Record<string, unknown>;
+	/** The name of the agent's own tool that a `tool_call` update is for, when the agent carries it apart from the title. */
+	toolNameOf?(update: Readonly<Record<string, unknown>>): string | undefined;
 	/** Value the session's `mode` config option is set to after a session is opened. */
 	defaultSessionMode?: string;
 	/** Merged into `clientCapabilities` of `initialize`. */

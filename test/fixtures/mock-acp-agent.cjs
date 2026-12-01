@@ -23,6 +23,7 @@
 //   count        replies with the number of session/new requests received
 //   permission   asks the client for permission first, then replies with the outcome
 //   toolcard     sends a tool call and its completion as updates, then replies with "done"
+//   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead; then replies with "done"
 //   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
 //   think        thinks first, then replies with "hello"
 //   tool         calls the MCP tool "do_a_thing", then replies with what it returned
@@ -195,6 +196,18 @@ function handlePrompt(message) {
 			{ sessionUpdate: 'tool_call_update', toolCallId: 'tc1', status: 'completed' },
 		]) {
 			send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
+		}
+		text(sessionId, 'done');
+		reply(message.id, { stopReason: 'end_turn' });
+		return;
+	}
+	if (prompt.startsWith('emit:')) {
+		for (const step of JSON.parse(prompt.slice('emit:'.length))) {
+			if (step.write) {
+				fs.writeFileSync(step.write.path, step.write.text);
+			} else {
+				send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: step } });
+			}
 		}
 		text(sessionId, 'done');
 		reply(message.id, { stopReason: 'end_turn' });

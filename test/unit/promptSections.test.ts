@@ -7,6 +7,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { registryAgentOf } from '../../src/core/registry';
 import type { AcpPromptSection } from '../../src/hosts/http/wire';
 import type { CustomFile } from '../../src/hosts/vscode/customizations';
 import { systemGuidanceOf } from '../../src/hosts/vscode/identity';
@@ -17,7 +18,6 @@ import {
 	instructionFilesSection,
 	notesSection,
 	promptSectionsOf,
-	registryAgentOf,
 	replaceSystemPromptOf,
 	toolArgumentsSection,
 } from '../../src/hosts/vscode/promptSections';

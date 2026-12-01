@@ -3,10 +3,9 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { REGISTRY } from '../../core/registry';
+import { registryAgentOf } from '../../core/registry';
 import { settingKey, type ConfigReader } from '../../core/settings';
 import { TOOL_SERVER_NAME } from '../../core/toolServer';
-import type { RegistryAgent } from '../../core/vendors';
 import type { AcpPromptSection } from '../http/wire';
 import type { CustomFile, CustomKind } from './customizations';
 
@@ -92,11 +91,6 @@ export function copilotSections(guidance: string | undefined): AcpPromptSection[
 	}
 	sections.push({ id: 'chat', kind: 'chat', text: tidy(chat.join('\n\n')) });
 	return sections.filter(section => section.text.length > 0);
-}
-
-/** The registry entry of an agent or of an account of it, whose id is the agent's followed by the account's name. */
-export function registryAgentOf(agentId: string): RegistryAgent | undefined {
-	return REGISTRY.agents.find(agent => agent.id === agentId || agentId.startsWith(`${agent.id}-`));
 }
 
 /** Whether the user chose to replace the agent's own system prompt; only the boolean `true` counts. */

@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentAdapter } from '../../core/adapter';
 import { BUILT_IN_PRESETS, clientToolsFor, enabledGroupsOf, presetsOf } from '../../core/presets';
+import { registryAgentOf } from '../../core/registry';
 import { RUN_CLOSED_CODE, type RunClientToolWire, type RunContentBlockWire, type RunCreatedWire, type RunCreateWire, type RunEventWire, type RunLogWire, type RunOptionsWire, type RunPermissionOptionWire, type RunPromptWire, type RunReplyWire } from '../../hosts/http/wire';
 import { AdapterNotInstalledError, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
 import type { CancellationToken } from '../acp/emitter';
@@ -18,6 +19,7 @@ import type { AgentApi, BridgeEndpoint, ToolBridge } from '../chat/types';
 import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
+import { agentToolNameOf, clientToolOf } from './clientToolCalls';
 import type { RunLogStore } from './runLog';
 
 /** The agent a run is for, as the model id and account name it. */
@@ -99,6 +101,8 @@ interface Turn {
 	readonly emit: (event: RunEventWire) => void;
 	readonly pending: Map<string, PendingRequest>;
 	readonly cancellation: TurnCancellation;
+	/** The client tool each tool call of the turn is for, by tool call id; `undefined` for the agent's own. */
+	readonly clientTools: Map<string, string | undefined>;
 }
 
 interface Run {
@@ -109,6 +113,10 @@ interface Run {
 	readonly session: AgentSession;
 	readonly endpoint: BridgeEndpoint;
 	readonly changes: { dispose(): void };
+	/** The names of the client tools the run offers. */
+	readonly clientToolNames: readonly string[];
+	/** How the agent names a tool of an MCP server, with `{server}` and `{tool}`. */
+	readonly toolTemplate: string | undefined;
 	/** The model id the client named, which a later prompt may change. */
 	model: string;
 	agentModel: string;
@@ -181,6 +189,8 @@ export class RunService {
 			const created: Run = {
 				id, target, account: input.account, agent, session, endpoint,
 				changes: { dispose: () => changes?.dispose() },
+				clientToolNames: tools.map(tool => tool.name),
+				toolTemplate: registryAgentOf(target.key)?.mcpToolName,
 				model: input.model, agentModel: target.agentModel,
 				turns: 0, requests: 0, turn: undefined, changed: false, closed: false, lastActive: this.now(),
 			};
@@ -230,7 +240,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation() };
+		const turn: Turn = { number: ++run.turns, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -333,7 +343,7 @@ export class RunService {
 			}
 			const result = await run.agent.prompt(run.session.sessionId, input.prompt.map(blockOf), {
 				onText: () => undefined,
-				onUpdate: update => this.push(run, turn, { type: 'update', update: update as unknown as Record<string, unknown> }),
+				onUpdate: update => this.pushUpdate(run, turn, update as unknown as Record<string, unknown>),
 				onPermission: ask => this.askPermission(run, turn, ask),
 				token: turn.cancellation,
 			});
@@ -362,6 +372,24 @@ export class RunService {
 		for (const pending of [...turn.pending.values()]) {
 			pending.settle({ abandoned: reason });
 		}
+	}
+
+	/** Sends a session update, labelled with the client tool its tool call is for. */
+	private pushUpdate(run: Run, turn: Turn, update: Record<string, unknown>): void {
+		const clientTool = this.clientToolOfCall(run, turn, update);
+		this.push(run, turn, clientTool === undefined ? { type: 'update', update } : { type: 'update', update, clientTool });
+	}
+
+	/** The first update of a tool call decides which client tool it is for; later ones reuse the answer. */
+	private clientToolOfCall(run: Run, turn: Turn, update: Record<string, unknown>): string | undefined {
+		const id = update.toolCallId;
+		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
+			return undefined;
+		}
+		if (!turn.clientTools.has(id)) {
+			turn.clientTools.set(id, clientToolOf(agentToolNameOf(run.target.service.adapter, update), run.toolTemplate, run.clientToolNames));
+		}
+		return turn.clientTools.get(id);
 	}
 
 	/** Sends one event to the client and stores it. */

@@ -110,6 +110,12 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	return { _meta: meta };
 }
 
+/** The tool a `tool_call` is for, as the agent names it in the call's `_meta`. */
+function toolNameOf(update: Readonly<Record<string, unknown>>): string | undefined {
+	const toolName = ((update._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode)?.toolName;
+	return typeof toolName === 'string' ? toolName : undefined;
+}
+
 /**
  * Reads the token usage of one model call, from the raw `assistant` message the
  * agent sends when a session asks for its messages. `undefined` for anything
@@ -220,6 +226,7 @@ export const claudeAdapter: AgentAdapter = {
 	nativeSubagents: true,
 	mergeConfig,
 	sessionParams,
+	toolNameOf,
 	clientCapabilities: {
 		// Advertised so the agent lists its terminal sign-in methods; terminal methods themselves stay disabled.
 		auth: { terminal: true },
