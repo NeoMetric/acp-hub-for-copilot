@@ -38,22 +38,32 @@ export function presetsOf(adapter: Pick<AgentAdapter, 'toolGroups'>): string[] {
 
 /**
  * The tool groups a preset enables, or undefined when the agent does not offer that preset.
- * Agent tools leaves out the `execute` groups, which the client's own terminal serves, and the
- * `subagent` groups of an agent without native sub-agents.
+ * Agent tools leaves out the `execute` groups only when a client tool is `liveExecute`, which
+ * the client's own terminal then serves, and the `subagent` groups of an agent without native
+ * sub-agents.
  */
-export function enabledGroupsOf(presetId: string, adapter: Pick<AgentAdapter, 'toolGroups' | 'nativeSubagents'>): ToolGroupSpec[] | undefined {
+export function enabledGroupsOf(
+	presetId: string,
+	adapter: Pick<AgentAdapter, 'toolGroups' | 'nativeSubagents'>,
+	clientTools: ReadonlyArray<{ readonly category: ToolCategory; readonly liveExecute?: boolean }> = [],
+): ToolGroupSpec[] | undefined {
 	if (!presetsOf(adapter).includes(presetId)) {
 		return undefined;
 	}
 	if (presetId === CLIENT_TOOLS_PRESET) {
 		return [];
 	}
-	return (adapter.toolGroups ?? []).filter(group => group.category !== 'execute' && (group.category !== 'subagent' || adapter.nativeSubagents === true));
+	const liveTerminal = clientTools.some(tool => tool.liveExecute === true);
+	return (adapter.toolGroups ?? []).filter(group => (group.category !== 'execute' || !liveTerminal) && (group.category !== 'subagent' || adapter.nativeSubagents === true));
 }
 
 /** The ids of the groups {@link enabledGroupsOf} names, or undefined when the agent does not offer that preset. */
-export function enabledGroupsFor(presetId: string, adapter: Pick<AgentAdapter, 'toolGroups' | 'nativeSubagents'>): string[] | undefined {
-	return enabledGroupsOf(presetId, adapter)?.map(group => group.id);
+export function enabledGroupsFor(
+	presetId: string,
+	adapter: Pick<AgentAdapter, 'toolGroups' | 'nativeSubagents'>,
+	clientTools: ReadonlyArray<{ readonly category: ToolCategory; readonly liveExecute?: boolean }> = [],
+): string[] | undefined {
+	return enabledGroupsOf(presetId, adapter, clientTools)?.map(group => group.id);
 }
 
 /** The client tools to offer beside those groups: a tool whose category an enabled group covers is dropped. Every `execute` tool is kept, and so is every `other` tool: `other` is the catch-all, so no group covers it. */

@@ -315,6 +315,21 @@ describe('RunService', () => {
 		expect(messageOf(turn.events)).toContain('X1');
 	});
 
+	it('create passes the agent\'s shell group when the client offers no live tool', async () => {
+		const seen: Array<readonly string[] | undefined> = [];
+		const grouped: AgentAdapter = {
+			...mockAdapter(),
+			toolGroups: [{ id: 'read', label: 'Read', category: 'read' }, { id: 'shell', label: 'Shell', category: 'execute' }],
+			sessionParams: input => { seen.push(input.builtInTools); return {}; },
+		};
+		const server = await start([{ adapter: grouped }]);
+
+		await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [{ ...TOOL, category: 'execute' }] });
+		await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [{ ...TOOL, category: 'execute', liveExecute: true }] });
+
+		expect(seen).toEqual([['read', 'shell'], ['read']]);
+	});
+
 	it('lists the presets, and the ones each agent offers', async () => {
 		const grouped: AgentAdapter = { ...mockAdapter({ id: 'grouped' }), toolGroups: [{ id: 'read', label: 'Read', category: 'read' }] };
 		const server = await start([{ adapter: mockAdapter() }, { adapter: grouped }]);

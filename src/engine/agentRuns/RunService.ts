@@ -149,7 +149,7 @@ export class RunService {
 			throw new RunError(`The agent of model "${input.model}" is turned off or has no account; turn it on or add an account to use it.`, 404);
 		}
 		const adapter = service.adapter;
-		const enabled = enabledGroupsOf(input.preset, adapter);
+		const enabled = enabledGroupsOf(input.preset, adapter, input.clientTools);
 		if (!enabled) {
 			throw new RunError(`The agent does not offer the preset "${input.preset}"; it offers ${presetsOf(adapter).join(', ')}.`, 400);
 		}

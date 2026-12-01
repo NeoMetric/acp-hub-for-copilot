@@ -30,8 +30,22 @@ describe('tool presets', () => {
 	});
 
 	it('enables every group but execute, and but subagent unless the agent has native sub-agents', () => {
-		expect(enabledGroupsFor('agent-tools', { toolGroups: groups, nativeSubagents: true })).toEqual(['read', 'grep', 'edit', 'task', 'todo']);
-		expect(enabledGroupsFor('agent-tools', { toolGroups: groups })).toEqual(['read', 'grep', 'edit', 'todo']);
+		const live = [{ category: 'execute' as const, liveExecute: true }];
+
+		expect(enabledGroupsFor('agent-tools', { toolGroups: groups, nativeSubagents: true }, live)).toEqual(['read', 'grep', 'edit', 'task', 'todo']);
+		expect(enabledGroupsFor('agent-tools', { toolGroups: groups }, live)).toEqual(['read', 'grep', 'edit', 'todo']);
+	});
+
+	it('agent-tools keeps the execute groups when no client tool is liveExecute', () => {
+		const adapter = { toolGroups: [{ id: 'read', label: 'Read', category: 'read' as const }, { id: 'shell', label: 'Shell', category: 'execute' as const }] };
+
+		expect(enabledGroupsFor('agent-tools', adapter, [{ category: 'execute' }])).toEqual(['read', 'shell']);
+	});
+
+	it('agent-tools leaves out the execute groups when a client tool is liveExecute', () => {
+		const adapter = { toolGroups: [{ id: 'read', label: 'Read', category: 'read' as const }, { id: 'shell', label: 'Shell', category: 'execute' as const }] };
+
+		expect(enabledGroupsFor('agent-tools', adapter, [{ category: 'execute', liveExecute: true }])).toEqual(['read']);
 	});
 
 	it('enables no group for client-tools', () => {
