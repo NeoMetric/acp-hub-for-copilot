@@ -162,8 +162,17 @@ be in server code.
   the property key and the value for each level. *(My call: riding on the existing report needs no
   new route and no change to `server.ts`.)*
 - The VS Code extension (`src/hosts/vscode/ahpHost.ts`) fills it in with VS Code's names.
-- The server keeps the names the client last reported. Until a client reports any, it offers the two
-  properties under neutral keys of its own, such as `approval` and `agentMode`.
+- Inside the server, values live only under the neutral ideas. Key names are a thin alias at the
+  edge, applied when the schema is written and when a config change is read.
+- **Without any report the server is complete:** it offers the two properties under neutral keys of
+  its own (`approval`, `agentMode`) with neutral levels. A client that sends nothing, such as a
+  harness built on AHP later, gets both pickers and every behaviour behind them.
+- **The names are fixed per session when it is created**, from the latest report or else the
+  neutral ones, and stored with the session. A later report from another client never renames the
+  keys of an existing session, so its values are never lost. *(My call.)*
+- The schema describes itself (title, enum, labels, descriptions), so any client that draws session
+  config generically shows working pickers whatever the key names are; a client's own names only
+  buy it its own special picker UI.
 - A chat's value wins over its session's value: the client may change either
   (`chat/configChanged` or `session/configChanged`), and the protocol gives a chat no inheritance, so
   the hub reads the chat's value first, then the session's, then the default.
@@ -230,8 +239,8 @@ ACP agent has, so it works the same on all of them.
   tool bridge) include a `task_complete` tool with an optional `summary` string. Its description
   says: call it only when the whole task is done and verified, after a short text summary; not while
   steps remain, after an unresolved error, or with untested changes. Calling it returns a short
-  acknowledgement and marks the turn complete; in Interactive nothing else happens. The call is not
-  shown in the chat, as in Copilot.
+  acknowledgement and marks the turn complete; in Interactive nothing else happens. The server never
+  sends the call to the client, so no client has to know the tool exists.
 - **Why always offered.** Some agents read their tool list only when a session opens (the chat path
   reopens sessions to change tools for that reason), so a tool added when the user switches to
   Autopilot mid-chat might never be seen. Offering it always makes a mode switch take effect at once
@@ -270,6 +279,33 @@ ACP agent has, so it works the same on all of them.
 - **Where it lives.** In `src/engine/agentRuns` (the follow-up loop and hub tools are there),
   reading the chat's mode through what the AHP host passes with each turn. *(Builder's call: the
   exact shape of that per-turn field.)*
+
+### Any AHP client
+
+The user will later build a harness of their own on AHP, so nothing here may need VS Code. What a
+client has to do, all of it plain AHP:
+
+- **Nothing, to get every behaviour.** One agent with every model, the agent switch with its
+  handoff, both permission levels and Autopilot all run in the server. A client only sets two config
+  values, which it finds in the session's self-describing schema.
+- **Optional:** report its own key names for the two pickers (see Picker keys), only to get its own
+  special picker UI.
+- **Its own client tools:** a client that runs tools itself approves them itself, reading the same
+  approval value. That is inherent to AHP client tools, not to VS Code.
+
+What keeps it that way:
+
+- All VS Code knowledge stays in `src/hosts/vscode`: the picker names it reports, and nothing else
+  new.
+- **A neutrality test.** `test/unit/pathBoundary.test.ts` (or a sibling) also fails if a source file
+  on the AHP path (`src/hosts/ahp`, `src/engine/agentRuns`, `src/adapters/native`) contains a client
+  name (`vscode`, `copilot`, case-insensitive), apart from the protocol package's own import name.
+- **A client-free end-to-end test.** A test drives the AHP endpoint as a bare AHP client: creates a
+  session with no client report, sets Allow all and Autopilot under the neutral keys, and sees a
+  prompt auto-approved, a nudge and the turn ending at `task_complete`, with fake agents.
+- **Extending is data or one enum value.** A new agent is a registry entry. A new mode later (Plan)
+  is one more neutral level plus its registry mapping, with no client change beyond, optionally,
+  its name.
 
 ### Text the hub writes
 
