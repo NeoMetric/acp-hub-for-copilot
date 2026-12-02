@@ -38,6 +38,14 @@ describe('offFragment', () => {
 		});
 	});
 
+	it('fills the app id in string and array values too', () => {
+		const catalogue: ToolCatalogueSpec = {
+			groups: [],
+			apps: { label: 'Apps', off: { x: { '{id}': { enabled: false } }, list: ['{id}'], note: 'app {id}' } },
+		};
+		expect(offFragment(catalogue, [], ['a'])).toEqual({ x: { a: { enabled: false } }, list: ['a'], note: 'app a' });
+	});
+
 	it('skips required, read-only and unknown groups', () => {
 		const catalogue: ToolCatalogueSpec = {
 			groups: [
