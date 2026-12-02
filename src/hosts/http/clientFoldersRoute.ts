@@ -35,7 +35,9 @@ export async function handleClientFolders(folders: ClientFolders, route: string,
 	}
 	const wire = body as unknown as ClientFoldersWire;
 	folders.report(wire.clientId, wire.folders);
-	folders.setPickers(wire.clientId, pickers);
+	if (wire.folders.length > 0) {
+		folders.setPickers(wire.clientId, pickers);
+	}
 	response.writeHead(204);
 	response.end();
 	return true;

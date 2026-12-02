@@ -70,6 +70,12 @@ describe('PUT /v1/client/folders', () => {
 		expect((await refused.json()).error.message).toBe('The pickers field is not valid.');
 	});
 
+	it('does not keep pickers for a client that reports no folders', async () => {
+		const server = await start();
+		expect((await put(server.url, { clientId: 'c', folders: [], pickers: names })).status).toBe(204);
+		expect(server.clientFolders.latestPickers()).toBeUndefined();
+	});
+
 	async function put(url: string, body: unknown): Promise<Response> {
 		return fetch(`${url}/v1/client/folders`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 	}

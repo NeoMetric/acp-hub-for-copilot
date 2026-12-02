@@ -118,6 +118,23 @@ describe('AHP sessions', () => {
 		expect(server.ahp.sessions.modeOf(chatUri)).toBe('autopilot');
 	});
 
+	it('reads a session-level value changed under the creating client\'s names after another client reports others', async () => {
+		const server = await started();
+		const client = await open(server);
+		server.clientFolders.report('a', ['C:/a'], 1);
+		server.clientFolders.setPickers('a', vscodeNames);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('manual');
+
+		client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { autoApprove: 'autoApprove' } } as never);
+		await client.waitFor(actions => actions.some(e => e.action.type === 'session/configChanged'));
+		server.clientFolders.report('b', ['C:/b'], 2);
+		server.clientFolders.setPickers('b', { approval: { key: 'tools', manual: 'ask', allowAll: 'free' }, mode: { key: 'drive', interactive: 'with-me', autopilot: 'alone' } });
+
+		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('allowAll');
+	});
+
 	it('restores a stored session without picker names under the neutral ones', async () => {
 		const server = await started();
 		const at = '2026-01-01T00:00:00.000Z';
