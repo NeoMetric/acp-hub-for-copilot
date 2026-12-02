@@ -7,6 +7,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { claudeAdapter } from '../../../src/adapters/claude';
 import type { AgentAdapter, LaunchContext } from '../../../src/core/adapter';
 import { AdapterNotInstalledError, type AgentClientDeps } from '../../../src/engine/acp/agentClient';
 import type { AgentApi } from '../../../src/engine/agentRuns/agentApi';
@@ -67,6 +68,21 @@ describe('NativeAgents', () => {
 		expect(agents.agentOf('nope')).toBeUndefined();
 		expect(agents.agentOf('claude')).toBeDefined();
 		expect(agents.agentOf('claude')).toBe(agents.agentOf('claude'));
+	});
+
+	it('launches with the account\'s current tool config', () => {
+		let fragment: Record<string, unknown> = { disallowedTools: ['A'] };
+		const agents = new NativeAgents({
+			adapterOf: id => (id === 'claude' ? claudeAdapter : undefined),
+			isEnabled: () => true,
+			resolveLaunch: async () => undefined,
+			toolConfigOf: id => (id === 'claude' ? fragment : {}),
+			log: () => undefined,
+		});
+		const params = () => (agents.agentOf('claude')!.adapter.sessionParams?.({ settings: {} } as never) as { _meta: { claudeCode: { options: Record<string, unknown> } } })._meta.claudeCode.options.disallowedTools;
+		expect(params()).toEqual(['A']);
+		fragment = { disallowedTools: ['B'] };
+		expect(params()).toEqual(['B']);
 	});
 
 	it('rejects when the agent is not installed', async () => {

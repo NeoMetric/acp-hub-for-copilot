@@ -1,5 +1,6 @@
-import type { AgentAdapter, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
+import type { LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { googleAdapter, googleLaunchSpec } from '../google';
+import type { NativeHooks } from './hooks';
 
 /** Both settings forced so that no custom agent file is written or named: the CLI runs its own agent. */
 function launch(ctx: LaunchContext): LaunchSpec {
@@ -14,7 +15,7 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	return { _meta: { antigravity: { systemPrompt: { append: input.systemPromptAppend } } } };
 }
 
-export const googleNativeHooks: Pick<AgentAdapter, 'launch' | 'mergeConfig' | 'sessionParams'> = {
+export const googleNativeHooks: NativeHooks = {
 	launch,
 	mergeConfig: googleAdapter.mergeConfig,
 	sessionParams,

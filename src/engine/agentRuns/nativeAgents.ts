@@ -31,6 +31,8 @@ export interface NativeAgentsDeps {
 	adapterOf(id: string): AgentAdapter | undefined;
 	isEnabled(adapter: AgentAdapter): boolean;
 	resolveLaunch(adapter: AgentAdapter): Promise<LaunchContext | undefined>;
+	/** The switched-off fragment of an account, as it stands now; read on every launch and session. */
+	toolConfigOf?(id: string): Record<string, unknown>;
 	readonly log: Log;
 	readonly clientVersion?: string;
 	readonly idleMs?: number;
@@ -54,7 +56,7 @@ export class NativeAgents {
 		if (!base) {
 			return undefined;
 		}
-		const adapter = nativeAdapterOf(base);
+		const adapter = nativeAdapterOf(base, () => this.deps.toolConfigOf?.(id) ?? {});
 		const agent = new NativeAgent(adapter, this.deps);
 		this.agents.set(id, agent);
 		return agent;

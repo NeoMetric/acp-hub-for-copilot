@@ -1,7 +1,9 @@
 import * as path from 'node:path';
-import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
+import type { AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { TOOL_SERVER_NAME } from '../../core/toolServer';
 import { booleanSetting } from '../settingValues';
+import { mergeInto } from './merge';
+import type { NativeHooks } from './hooks';
 
 /** The agent signs in with the account only, so key variables of the shell never reach it. */
 const KEY_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
@@ -27,11 +29,11 @@ function mergeConfig(_settings: AgentSettings, env: Record<string, string>): Rec
 	return merged;
 }
 
-function sessionParams(input: SessionParamsInput): Record<string, unknown> {
-	const options: Record<string, unknown> = {
+function sessionParams(input: SessionParamsInput, tools: Record<string, unknown> = {}): Record<string, unknown> {
+	const options: Record<string, unknown> = mergeInto({
 		allowedTools: [`mcp__${TOOL_SERVER_NAME}__*`],
 		settingSources: ['user', 'project', 'local'],
-	};
+	}, tools);
 	if (input.model) {
 		options.model = input.model;
 	}
@@ -56,4 +58,4 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	return { _meta: meta };
 }
 
-export const claudeNativeHooks: Pick<AgentAdapter, 'launch' | 'mergeConfig' | 'sessionParams'> = { launch, mergeConfig, sessionParams };
+export const claudeNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams };

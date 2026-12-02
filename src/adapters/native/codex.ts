@@ -1,5 +1,7 @@
-import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
+import type { AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { ensureCodexHome } from '../codexHome';
+import type { NativeHooks } from './hooks';
+import { mergeInto } from './merge';
 
 /** The agent signs in with the ChatGPT account only, so key variables of the shell never reach it. */
 const KEY_VARIABLES = ['CODEX_API_KEY', 'OPENAI_API_KEY'];
@@ -30,7 +32,7 @@ function readUserConfig(existing: string | undefined): Record<string, unknown> {
 	return parsed as Record<string, unknown>;
 }
 
-function mergeConfig(_settings: AgentSettings, env: Record<string, string>): Record<string, string> {
+function mergeConfig(_settings: AgentSettings, env: Record<string, string>, tools: Record<string, unknown> = {}): Record<string, string> {
 	const merged = { ...env };
 	delete merged.ANTHROPIC_API_KEY;
 	delete merged.MCP_TOOL_TIMEOUT;
@@ -44,7 +46,8 @@ function mergeConfig(_settings: AgentSettings, env: Record<string, string>): Rec
 		delete merged[name];
 	}
 
-	const config = readUserConfig(merged.CODEX_CONFIG);
+	// An unknown feature flag or app is ignored by the agent, so a name a CLI update dropped does no harm.
+	const config = mergeInto(readUserConfig(merged.CODEX_CONFIG), tools);
 	// Every model defaults to no reasoning summary, so the chat would show no thinking.
 	config.model_reasoning_summary ??= 'concise';
 	merged.CODEX_CONFIG = JSON.stringify(config);
@@ -59,4 +62,4 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	return { systemPrompt: { mode: 'append', content: [{ type: 'text', text: input.systemPromptAppend }] } };
 }
 
-export const codexNativeHooks: Pick<AgentAdapter, 'launch' | 'mergeConfig' | 'sessionParams'> = { launch, mergeConfig, sessionParams };
+export const codexNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams };

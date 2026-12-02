@@ -1,10 +1,11 @@
-import type { AgentAdapter, LaunchContext, LaunchSpec } from '../../core/adapter';
+import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { accountEnvironment, typeIdOf } from '../../core/accounts';
 import { claudeNativeHooks } from './claude';
 import { codexNativeHooks } from './codex';
 import { googleNativeHooks } from './google';
+import type { NativeHooks } from './hooks';
 
-const HOOKS: Record<string, Pick<AgentAdapter, 'launch' | 'mergeConfig' | 'sessionParams'>> = {
+const HOOKS: Record<string, NativeHooks> = {
 	claude: claudeNativeHooks,
 	codex: codexNativeHooks,
 	google: googleNativeHooks,
@@ -12,9 +13,10 @@ const HOOKS: Record<string, Pick<AgentAdapter, 'launch' | 'mergeConfig' | 'sessi
 
 /**
  * A copy of the adapter that runs the agent with its own defaults. An agent with no profile keeps its own hooks.
- * An account of the agent keeps its own folder and sign-in.
+ * An account of the agent keeps its own folder and sign-in. `toolConfig` is read on every call, so a restart
+ * or a new session sees the latest switched-off fragment.
  */
-export function nativeAdapterOf(adapter: AgentAdapter): AgentAdapter {
+export function nativeAdapterOf(adapter: AgentAdapter, toolConfig: () => Record<string, unknown> = () => ({})): AgentAdapter {
 	const hooks = HOOKS[typeIdOf(adapter)] ?? adapter;
 	const launch = (ctx: LaunchContext): LaunchSpec => {
 		const spec = hooks.launch(ctx);
@@ -25,8 +27,8 @@ export function nativeAdapterOf(adapter: AgentAdapter): AgentAdapter {
 	return Object.defineProperties({}, {
 		...Object.getOwnPropertyDescriptors(adapter),
 		launch: { value: launch, enumerable: true },
-		mergeConfig: { value: hooks.mergeConfig, enumerable: true },
-		sessionParams: { value: hooks.sessionParams, enumerable: true },
+		mergeConfig: { value: hooks.mergeConfig && ((settings: AgentSettings, env: Record<string, string>) => hooks.mergeConfig!(settings, env, toolConfig())), enumerable: true },
+		sessionParams: { value: hooks.sessionParams && ((options: SessionParamsInput) => hooks.sessionParams!(options, toolConfig())), enumerable: true },
 		defaultSessionMode: { value: undefined, enumerable: true },
 		disableBuiltInTools: { value: () => false, enumerable: true },
 	}) as AgentAdapter;

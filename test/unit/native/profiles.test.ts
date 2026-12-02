@@ -125,6 +125,54 @@ describe('native Codex profile', () => {
 	});
 });
 
+describe('switched-off tools in the native profiles', () => {
+	const codexConfig = (merged: Record<string, string> | undefined): unknown => JSON.parse(merged!.CODEX_CONFIG);
+
+	it('Claude puts switched-off tools in the session options', () => {
+		const options = optionsOf(nativeAdapterOf(claudeAdapter, () => ({ disallowedTools: ['WebFetch'] })).sessionParams?.(input));
+		expect(options.disallowedTools).toEqual(['WebFetch']);
+		expect(options.allowedTools).toEqual(['mcp__hub__*']);
+	});
+
+	it('Codex merges switches into the user\'s CODEX_CONFIG', () => {
+		const adapter = nativeAdapterOf(codexAdapter, () => ({ features: { view_image: false }, apps: { c1: { enabled: false } } }));
+		const merged = adapter.mergeConfig?.({}, { CODEX_CONFIG: '{"features":{"apps":true},"profile":"x"}' });
+		expect(codexConfig(merged)).toEqual({
+			features: { apps: true, view_image: false },
+			apps: { c1: { enabled: false } },
+			profile: 'x',
+			model_reasoning_summary: 'concise',
+		});
+	});
+
+	it('an empty fragment leaves the params as before', () => {
+		const env = { CODEX_CONFIG: '{"a":1}' };
+		expect(nativeAdapterOf(claudeAdapter, () => ({})).sessionParams?.(input)).toEqual(native(claudeAdapter).sessionParams?.(input));
+		expect(nativeAdapterOf(codexAdapter, () => ({})).mergeConfig?.({}, env)).toEqual({ CODEX_CONFIG: '{"a":1,"model_reasoning_summary":"concise"}' });
+		expect(nativeAdapterOf(codexAdapter, () => ({})).sessionParams?.({ ...input, systemPromptAppend: 'S' })).toEqual(native(codexAdapter).sessionParams?.({ ...input, systemPromptAppend: 'S' }));
+	});
+
+	it('passes a name the agent does not have through without error', () => {
+		const options = optionsOf(nativeAdapterOf(claudeAdapter, () => ({ disallowedTools: ['NoSuchTool'] })).sessionParams?.(input));
+		expect(options.disallowedTools).toEqual(['NoSuchTool']);
+		const merged = nativeAdapterOf(codexAdapter, () => ({ features: { no_such_feature: false } })).mergeConfig?.({}, {});
+		expect(codexConfig(merged)).toEqual({ features: { no_such_feature: false }, model_reasoning_summary: 'concise' });
+	});
+
+	it('reads the fragment on every call', () => {
+		let fragment: Record<string, unknown> = {};
+		const adapter = nativeAdapterOf(claudeAdapter, () => fragment);
+		expect(optionsOf(adapter.sessionParams?.(input))).not.toHaveProperty('disallowedTools');
+		fragment = { disallowedTools: ['Bash'] };
+		expect(optionsOf(adapter.sessionParams?.(input)).disallowedTools).toEqual(['Bash']);
+	});
+
+	it('leaves Antigravity as it is', () => {
+		const adapter = nativeAdapterOf(googleAdapter, () => ({ disallowedTools: ['x'] }));
+		expect(adapter.sessionParams?.(input)).toEqual({});
+	});
+});
+
 describe('native profile of an account and of other agents', () => {
 	it('keeps the account folder, id and live name', () => {
 		let name = 'Work';
