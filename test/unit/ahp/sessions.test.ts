@@ -77,13 +77,13 @@ describe('AHP sessions', () => {
 		const server = await started();
 		const client = await open(server);
 		expect(Object.keys((await resolve(client)).schema.properties)).toEqual(['approval', 'agentMode']);
-		expect((await resolve(client)).values).toMatchObject({ approval: 'manual', agentMode: 'interactive' });
+		expect((await resolve(client)).values).toMatchObject(		{ approval: 'allowAll', agentMode: 'interactive' });
 
 		server.clientFolders.report('1', ['C:/a'], 1);
 		server.clientFolders.setPickers('1', vscodeNames);
 		const config = await resolve(client);
 		expect(Object.keys(config.schema.properties)).toEqual(['folder', 'autoApprove', 'mode']);
-		expect(config.values).toMatchObject({ autoApprove: 'default', mode: 'interactive' });
+		expect(config.values).toMatchObject({ autoApprove: 'autoApprove', mode: 'interactive' });
 	});
 
 	it('stores a chosen picker value and falls back to the default for an invalid one', async () => {
@@ -125,10 +125,13 @@ describe('AHP sessions', () => {
 		server.clientFolders.setPickers('a', vscodeNames);
 		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
 		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
-		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('manual');
+		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('allowAll');
 
-		client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { autoApprove: 'autoApprove' } } as never);
+		client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { autoApprove: 'default' } } as never);
 		await client.waitFor(actions => actions.some(e => e.action.type === 'session/configChanged'));
+		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('manual');
+		client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { autoApprove: 'autoApprove' } } as never);
+		await client.waitFor(actions => actions.filter(e => e.action.type === 'session/configChanged').length >= 2);
 		server.clientFolders.report('b', ['C:/b'], 2);
 		server.clientFolders.setPickers('b', { approval: { key: 'tools', manual: 'ask', allowAll: 'free' }, mode: { key: 'drive', interactive: 'with-me', autopilot: 'alone' } });
 

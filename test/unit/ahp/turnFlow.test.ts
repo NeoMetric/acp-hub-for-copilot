@@ -42,6 +42,12 @@ async function chatIn(server: RunningServer, client: AhpClient, resource = 'ahp-
 	return chat;
 }
 
+/** New sessions start in Allow all; this sets the session to Manual so a permission is asked. */
+async function setManual(client: AhpClient): Promise<void> {
+	client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { approval: 'manual' } } as unknown as StateAction);
+	await client.waitFor(actions => actions.some(({ action }) => action.type === 'session/configChanged'));
+}
+
 const chatState = (server: RunningServer, chat: string): ChatState => server.ahp.channels.state<ChatState>(chat) as ChatState;
 
 let turnCount = 0;
@@ -101,6 +107,7 @@ describe('AHP turns through the engine', () => {
 		const server = await started();
 		const client = await open(server);
 		const chat = await chatIn(server, client);
+		await setManual(client);
 		const turnId = ask(client, chat, 'permission');
 		await client.waitFor(has('chat/toolCallReady'));
 
@@ -113,12 +120,10 @@ describe('AHP turns through the engine', () => {
 		expect(textOf(chatState(server, chat).turns[0] as never)).toContain('allow_once');
 	});
 
-	it('answers a permission itself once the session is set to Allow all', async () => {
+	it('	answers a permission itself in a new session, which starts in Allow all', async () => {
 		const server = await started();
 		const client = await open(server);
 		const chat = await chatIn(server, client);
-		client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { approval: 'allowAll' } } as unknown as StateAction);
-		await client.waitFor(has('session/configChanged'));
 		const turnId = ask(client, chat, 'permission');
 		await client.waitFor(has('chat/turnComplete', turnId));
 
@@ -185,6 +190,7 @@ describe('AHP turns through the engine', () => {
 		const server = await started();
 		const one = await open(server, 'c1');
 		const chat = await chatIn(server, one);
+		await setManual(one);
 		const two = await open(server, 'c2');
 		await two.call('subscribe', { channel: 'ahp-session:/s1' });
 		await two.call('subscribe', { channel: chat });
@@ -209,6 +215,7 @@ describe('AHP turns through the engine', () => {
 		const server = await started();
 		const client = await open(server);
 		const chat = await chatIn(server, client);
+		await setManual(client);
 		const turnId = ask(client, chat, 'permission');
 		await client.waitFor(has('chat/toolCallReady'));
 		cancel(client, chat, turnId);
@@ -342,6 +349,7 @@ describe('AHP turns through the engine', () => {
 		const server = await started();
 		const client = await open(server);
 		const chat = await chatIn(server, client);
+		await setManual(client);
 		const turnId = ask(client, chat, 'permission');
 		await client.waitFor(has('chat/toolCallReady'));
 		client.dispatch(chat, { type: 'chat/toolCallComplete', turnId, toolCallId: 'call-1', result: { success: true, pastTenseMessage: 'x' } } as unknown as StateAction);

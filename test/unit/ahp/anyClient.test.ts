@@ -59,7 +59,7 @@ describe('a client that knows nothing of any other client', () => {
 		const config = await client.call<{ schema: SessionConfigSchema; values: Record<string, unknown> }>('resolveSessionConfig', { channel: ROOT, provider: 'hub' });
 
 		expect(Object.keys(config.schema.properties)).toEqual(['approval', 'agentMode']);
-		expect(config.values).toMatchObject({ approval: 'manual', agentMode: 'interactive' });
+		expect(config.values).toMatchObject({ approval: 'allowAll', agentMode: 'interactive' });
 	});
 
 	it('gets Allow all and Autopilot from the neutral keys', async () => {

@@ -40,7 +40,7 @@ knowledge in the server.
   helpers rather than share.
 - **Client neutrality.** No `vscode`, `copilot` or VS Code conventions in server code. VS Code's
   picker names appear only in `src/hosts/vscode`.
-- **Neutral levels.** Approval: `'manual' | 'allowAll'` (default `'manual'`). Mode:
+- **Neutral levels.** Approval: `'manual' | 'allowAll'` (default `'allowAll'`, user's choice, 2026-12-02). Mode:
   `'interactive' | 'autopilot'` (default `'interactive'`).
 - **Neutral keys.** Without a client report the session config keys are `approval` (values
   `manual`, `allowAll`) and `agentMode` (values `interactive`, `autopilot`).

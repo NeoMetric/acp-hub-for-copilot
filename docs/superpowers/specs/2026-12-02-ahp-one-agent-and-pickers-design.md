@@ -32,7 +32,7 @@ Two demands shape all of it:
 - **Switching agents mid-chat works.** Picking a model of another agent continues the same chat on
   that agent. The new agent gets the conversation so far as text on its first message, built by
   the existing "Restored chat detail" settings (see Handoff).
-- **Permissions picker** with Manual and Allow all, on every agent. Manual is the default.
+- **Permissions picker** with Manual and Allow all, on every agent. Allow all is the default (user's choice, 2026-12-02).
 - **Mode picker** with Interactive and Autopilot, on every agent. Interactive is the default.
   Autopilot follows Copilot's standard Autopilot loop, driven by the hub.
 - **Codex is fast.** Manual on Codex means its ask-first mode, not Auto review, which the hub never
@@ -179,7 +179,7 @@ be in server code.
 
 ### Permissions picker
 
-- **Approval**: Manual (default) and Allow all.
+- **Approval**: Manual and Allow all (default, user's choice, 2026-12-02). A stored value that is present but unknown reads as Manual.
 - **What each level does**, in order:
   1. If the agent's registry entry maps the level (see Mode map), the hub sets those config
      options on the agent's session.

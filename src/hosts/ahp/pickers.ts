@@ -25,7 +25,7 @@ export function pickerProperties(names: PickerNames): SessionConfigSchema['prope
 			enum: [approval.manual, approval.allowAll],
 			enumLabels: ['Manual', 'Allow all'],
 			enumDescriptions: ['Asks before tools run, when the agent asks', 'Runs every tool without asking'],
-			default: approval.manual,
+			default: approval.allowAll,
 			sessionMutable: true,
 			chatMutable: true,
 		},
@@ -42,13 +42,17 @@ export function pickerProperties(names: PickerNames): SessionConfigSchema['prope
 	};
 }
 
-/** The chat's value, else the session's; anything but the second choice reads as the first. */
+/** The chat's value, else the session's. Approval reads no value as Allow all and any unknown value as Manual; mode reads anything but Autopilot as Interactive. */
 function chosen(key: string, chat: Record<string, unknown> | undefined, session: Record<string, unknown> | undefined): unknown {
 	return chat && key in chat ? chat[key] : session?.[key];
 }
 
 export function approvalOf(names: PickerNames, chat: Record<string, unknown> | undefined, session: Record<string, unknown> | undefined): ApprovalLevel {
-	return chosen(names.approval.key, chat, session) === names.approval.allowAll ? 'allowAll' : 'manual';
+	const value = chosen(names.approval.key, chat, session);
+	if (value === undefined) {
+		return 'allowAll';
+	}
+	return value === names.approval.allowAll ? 'allowAll' : 'manual';
 }
 
 export function modeOf(names: PickerNames, chat: Record<string, unknown> | undefined, session: Record<string, unknown> | undefined): AgentMode {
