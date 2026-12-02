@@ -3,10 +3,10 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import type { AgentCardState, ProviderCardState } from './messages';
+import type { AgentCardState, AgentHostToolsView, ProviderCardState } from './messages';
 
 export interface AttentionItem {
-	kind: 'signIn' | 'addAccount' | 'keyRejected' | 'error';
+	kind: 'signIn' | 'addAccount' | 'keyRejected' | 'error' | 'newApps';
 	targetId: string;
 	name: string;
 	text: string;
@@ -34,10 +34,28 @@ function needsAccount(agent: AgentCardState, agents: readonly AgentCardState[]):
 		&& !agent.added && !agents.some(other => other.accountOf === agent.id && other.added);
 }
 
-/** The one thing that most needs the user: a sign-in, an agent with no account, a rejected key, then an error. */
+const MAX_NAMED_APPS = 3;
+
+/** The apps no one has looked at yet, named with the account that found them. */
+function newAppsItem(agentHost: AgentHostToolsView): AttentionItem | undefined {
+	const found = agentHost.panels.flatMap(panel => (panel.apps?.items ?? []).filter(app => app.isNew).map(app => ({ name: app.name, title: panel.title })));
+	if (found.length === 0) {
+		return undefined;
+	}
+	const shown = found.slice(0, MAX_NAMED_APPS).map(app => app.name).join(', ');
+	const more = found.length > MAX_NAMED_APPS ? ` and ${found.length - MAX_NAMED_APPS} more` : '';
+	const title = new Set(found.map(app => app.title)).size === 1 ? found[0].title : 'your agents';
+	const text = found.length === 1
+		? `${title} has a new app: ${shown}. It starts on.`
+		: `${title} has ${found.length} new apps: ${shown}${more}. They start on.`;
+	return { kind: 'newApps', targetId: '', name: shown, text };
+}
+
+/** The one thing that most needs the user: a sign-in, an agent with no account, a rejected key, an error, then new apps. */
 export function attentionOf(
 	agents: readonly AgentCardState[],
 	providers: readonly ProviderCardState[] = [],
+	agentHost?: AgentHostToolsView,
 ): AttentionItem | undefined {
 	const signedOut = agents.find((a) => isActive(a) && a.signedIn === 'no');
 	if (signedOut) {
@@ -71,7 +89,7 @@ export function attentionOf(
 			text: `${failedProvider.displayName}: ${failedProvider.error}`,
 		};
 	}
-	return undefined;
+	return agentHost ? newAppsItem(agentHost) : undefined;
 }
 
 export function readyCountOf(agents: readonly AgentCardState[]): ReadyCount {

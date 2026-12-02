@@ -382,6 +382,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		platform,
 		owners: prefixOwners,
 		reservedBases,
+		agentHostTools: () => agentHostTools,
 		writeConfig: async (key, value) => {
 			await host.writeSetting(key, value);
 			// A setting decides how the agents launch, so the launch read is forgotten.

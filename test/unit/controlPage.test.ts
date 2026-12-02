@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from '../../src/core/adapter';
 import type { InstallState } from '../../src/core/installers';
-import type { ControlSurface } from '../../src/engine/control/ControlService';
+import type { AgentHostToolsPort, ControlSurface } from '../../src/engine/control/ControlService';
 import type { UsageState } from '../../src/engine/chat/usage';
 import { accountAdapter as extraAdapter, namedAdapter } from '../../src/core/accounts';
 import { attentionOf } from '../../src/ui/attention';
 import { ControlPage } from '../../src/ui/controlPage';
-import type { ControlState, ModelsSurface, ServerSurface, ServerView, UsageHistorySurface, UsageHistoryView } from '../../src/ui/messages';
+import type { AgentHostToolsView, ControlAction, ControlState, ModelsSurface, ServerSurface, ServerView, UsageHistorySurface, UsageHistoryView } from '../../src/ui/messages';
 
 function fakeAdapter(id: string): AgentAdapter {
 	return {
@@ -164,6 +164,73 @@ describe('ControlPage server', () => {
 		const { page } = setup();
 		await expect(page.handle({ type: 'setServerPort', port: 9100 })).resolves.toBeUndefined();
 		await expect(page.handle({ type: 'restartServer' })).resolves.toBeUndefined();
+	});
+});
+
+describe('ControlPage agent host', () => {
+	const VIEW: AgentHostToolsView = {
+		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], offCount: 0 }],
+	};
+
+	function withTools() {
+		let change: () => void = () => { };
+		const tools: AgentHostToolsPort = {
+			view: vi.fn(() => VIEW),
+			onDidChange: vi.fn(listener => { change = listener; return () => { }; }),
+			setGroup: vi.fn(async () => { }),
+			setApp: vi.fn(async () => { }),
+			scan: vi.fn(async () => { }),
+			markSeen: vi.fn(async () => { }),
+			newApps: vi.fn(() => []),
+		};
+		const { page, states } = setup({ agentHostTools: () => tools });
+		return { page, tools, states, change: () => change() };
+	}
+
+	it('offers no agent host view when the host has no tools service', async () => {
+		expect((await setup().page.state()).agentHost).toBeUndefined();
+	});
+
+	it('carries the tools view in the snapshot', async () => {
+		expect((await withTools().page.state()).agentHost).toEqual(VIEW);
+	});
+
+	it('hands the switches to the service with the same arguments', async () => {
+		const { page, tools } = withTools();
+		await page.handle({ type: 'setToolGroup', accountId: 'codex', groupId: 'web', on: false });
+		await page.handle({ type: 'setToolApp', accountId: 'codex', appId: 'github', on: true });
+		await page.handle({ type: 'rescanApps', accountId: 'codex' });
+		expect(tools.setGroup).toHaveBeenCalledWith('codex', 'web', false);
+		expect(tools.setApp).toHaveBeenCalledWith('codex', 'github', true);
+		expect(tools.scan).toHaveBeenCalledWith('codex');
+	});
+
+	it('marks the apps seen when the view opens', async () => {
+		const { page, tools } = withTools();
+		await page.handle({ type: 'showAgentHost' });
+		expect(tools.markSeen).toHaveBeenCalledTimes(1);
+	});
+
+	it('rejects a malformed action', async () => {
+		const { page, tools } = withTools();
+		await page.handle({ type: 'setToolGroup', groupId: 'web', on: false } as unknown as ControlAction);
+		await page.handle({ type: 'setToolApp', accountId: 'codex', appId: 'github', on: 'no' } as unknown as ControlAction);
+		await page.handle({ type: 'rescanApps' } as unknown as ControlAction);
+		expect(tools.setGroup).not.toHaveBeenCalled();
+		expect(tools.setApp).not.toHaveBeenCalled();
+		expect(tools.scan).not.toHaveBeenCalled();
+	});
+
+	it('ignores the actions when the host has no tools service', async () => {
+		const { page } = setup();
+		await expect(page.handle({ type: 'setToolGroup', accountId: 'codex', groupId: 'web', on: false })).resolves.toBeUndefined();
+		await expect(page.handle({ type: 'showAgentHost' })).resolves.toBeUndefined();
+	});
+
+	it('draws again when the tools change', async () => {
+		const { states, change } = withTools();
+		change();
+		await vi.waitFor(() => expect(states.length).toBeGreaterThan(0));
 	});
 });
 

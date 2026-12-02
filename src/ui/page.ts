@@ -7,8 +7,8 @@
 
 import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
-import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { accountDisabled, accountRowsOf, agentNameCheck, agentRenameCheck, providerNameCheck, providerRenameCheck, renderAttention, renderNameError, renderNameIds, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import type { AgentCardState, AgentHostToolsView, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
+import { accountDisabled, accountRowsOf, agentNameCheck, agentRenameCheck, renderAgentHost, providerNameCheck, providerRenameCheck, renderAttention, renderNameError, renderNameIds, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
 import type { ControlTransport } from './transport';
 
 /**
@@ -23,6 +23,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	let models: ModelsView | undefined;
 	let usage: UsageHistoryView | undefined;
 	let server: ServerView | undefined;
+	let agentHost: AgentHostToolsView | undefined;
 	/** Why the host reaches no server, and whether it is starting one; the page is only this while it does not. */
 	let linkError: string | undefined;
 	let starting = false;
@@ -429,8 +430,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			root.innerHTML = `<div class="app">${renderServerDown(linkError, starting)}</div>`;
 			return;
 		}
-		const available = { models: models !== undefined, usage: usage !== undefined, server: server !== undefined };
-		if (!available.models && !available.usage && !available.server) {
+		const available = { models: models !== undefined, usage: usage !== undefined, server: server !== undefined, agentHost: agentHost !== undefined };
+		if (!available.models && !available.usage && !available.server && !available.agentHost) {
 			root.innerHTML = renderAgents();
 			restoreCodeDrafts();
 			restoreNameDrafts();
@@ -445,8 +446,10 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 					? renderDocsView()
 					: view === 'server' && server
 						? renderServerSettings(server, draftPort, portError)
-						: renderAgents();
-		const attention = attentionOf(agents, providers);
+						: view === 'agentHost' && agentHost
+							? renderAgentHost(agentHost)
+							: renderAgents();
+		const attention = attentionOf(agents, providers, agentHost);
 		const signingIn = attention?.kind === 'signIn' && Boolean(agents.find(agent => agent.id === attention.targetId)?.busy);
 		root.innerHTML = `<div class="app">${renderTopBar(view, available, server, false)}${renderAttention(attention, signingIn)}<main>${body}</main></div>`;
 		restoreCodeDrafts();
@@ -589,9 +592,24 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (target.dataset.provider !== undefined && providerClick(action, target.dataset.provider, Number(target.dataset.index), target.dataset.alias)) {
 			return;
 		}
-		if (action === 'showAgents' || action === 'showModels' || action === 'showUsage' || action === 'showDocs' || action === 'showServer') {
-			view = action === 'showModels' ? 'models' : action === 'showUsage' ? 'usage' : action === 'showDocs' ? 'docs' : action === 'showServer' ? 'server' : 'agents';
+		if (action === 'showAgents' || action === 'showModels' || action === 'showAgentHost' || action === 'showUsage' || action === 'showDocs' || action === 'showServer') {
+			const views: Record<string, PageView> = { showAgents: 'agents', showModels: 'models', showAgentHost: 'agentHost', showUsage: 'usage', showDocs: 'docs', showServer: 'server' };
+			view = views[action];
+			if (action === 'showAgentHost') {
+				transport.send({ type: 'showAgentHost' });
+			}
 			draw();
+			return;
+		}
+		if (action === 'setToolGroup' || action === 'setToolApp' || action === 'rescanApps') {
+			const { account = '', group = '', app = '', on } = target.dataset;
+			if (action === 'setToolGroup') {
+				transport.send({ type: 'setToolGroup', accountId: account, groupId: group, on: on === 'true' });
+			} else if (action === 'setToolApp') {
+				transport.send({ type: 'setToolApp', accountId: account, appId: app, on: on === 'true' });
+			} else {
+				transport.send({ type: 'rescanApps', accountId: account });
+			}
 			return;
 		}
 		if (action === 'showCard') {
@@ -933,6 +951,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		models = state.models;
 		usage = state.usage;
 		server = state.server;
+		agentHost = state.agentHost;
 		notice = state.notice;
 		refreshing = state.refreshing === true;
 		linkError = state.linkError;

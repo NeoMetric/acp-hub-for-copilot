@@ -4,11 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import type { AgentCardState, ControlAction, ControlState } from '../../src/ui/messages';
+import type { AgentCardState, AgentHostToolsView, ControlAction, ControlState, ToolPanelView } from '../../src/ui/messages';
+import { attentionOf } from '../../src/ui/attention';
 import { mountPage } from '../../src/ui/page';
 import type { ControlTransport } from '../../src/ui/transport';
 import { renderDocsView } from '../../src/ui/docs';
-import { renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderUsageView } from '../../src/ui/render';
+import { renderAgentHost, renderAttention, renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderUsageView } from '../../src/ui/render';
 import type { ServerView, UsageHistoryView } from '../../src/ui/messages';
 
 function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
@@ -54,14 +55,161 @@ describe('the page nav', () => {
 	});
 });
 
+describe('the tabs follow the paths', () => {
+	const labelsOf = (nav: string) => [...nav.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
+
+	it('lists Chat completions and Agent host between Agents and Usage', () => {
+		expect(labelsOf(renderNav('agents', { models: true, usage: true, server: true, agentHost: true })))
+			.toEqual(['Agents', 'Chat completions', 'Agent host', 'Usage', 'Docs', 'Server settings']);
+	});
+
+	it('has no Agent host tab when the host reports no tools', () => {
+		const nav = renderNav('agents', { models: true, usage: true, server: true });
+		expect(nav).not.toContain('Agent host');
+		expect(nav).not.toContain('showAgentHost');
+	});
+});
+
+describe('the Agent host view', () => {
+	const codex: ToolPanelView = {
+		accountId: 'codex',
+		title: 'Codex',
+		total: 41,
+		foundAt: new Date(2026, 11, 2, 17, 58).getTime(),
+		scans: true,
+		scanning: false,
+		groups: [
+			{ id: 'shell', label: 'Shell and files', names: ['exec_command', 'apply_patch'], state: 'required', on: true },
+			{ id: 'view_image', label: 'Image viewer', names: ['view_image'], state: 'switchable', on: true },
+			{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: false },
+		],
+		apps: { label: 'Apps from your ChatGPT account', items: [
+			{ id: 'github', name: 'GitHub', tools: 38, on: true, isNew: false },
+			{ id: 'pets', name: 'Pets', tools: 11, on: false, isNew: true },
+		] },
+		offCount: 12,
+	};
+	const google: ToolPanelView = {
+		accountId: 'google',
+		title: 'Antigravity',
+		scans: false,
+		scanning: false,
+		groups: [{ id: 'files', label: 'Files', names: ['read_file', 'edit_file'], state: 'readOnly', on: true }],
+		offCount: 0,
+	};
+	const switches = (html: string) => [...html.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(match => match[0]);
+
+	it('shows a panel with a switch per switchable group, and a required one that stays on', () => {
+		const html = renderAgentHost({ panels: [codex] });
+		const found = switches(html);
+		const of = (label: string) => found.find(item => item.includes(`aria-label="${label}"`))!;
+		expect(of('Image viewer')).toContain('aria-checked="true"');
+		expect(of('Image viewer')).toContain('data-action="setToolGroup"');
+		expect(of('Image viewer')).not.toContain('disabled');
+		expect(of('Sleep')).toContain('aria-checked="false"');
+		expect(of('Shell and files')).toContain('aria-checked="true"');
+		expect(of('Shell and files')).toContain('disabled');
+		expect(html).toContain('>Required<');
+		expect(of('GitHub')).toContain('data-action="setToolApp"');
+		expect(of('Pets')).toContain('aria-checked="false"');
+	});
+
+	it('names the tools in a mono element, the app group, the time found and the off count', () => {
+		const html = renderAgentHost({ panels: [codex] });
+		expect(html).toMatch(/<span class="mono ids">exec_command · apply_patch<\/span>/);
+		expect(html).toContain('Apps from your ChatGPT account');
+		expect(html).toContain('found 17:58');
+		expect(html).toContain('>New<');
+		expect(html).toContain('data-action="rescanApps"');
+		expect(html).toContain('12 tools off.');
+		expect(html).toContain('Tools your client sends are chosen in the client.');
+	});
+
+	it('says a read-only agent cannot be switched', () => {
+		const html = renderAgentHost({ panels: [google] });
+		expect(switches(html)).toEqual([]);
+		expect(html).toContain('can’t be switched off yet');
+		expect(html).not.toContain('rescanApps');
+	});
+
+	it('shows a scan error and a scan in progress in the app group', () => {
+		const failed = renderAgentHost({ panels: [{ ...codex, apps: undefined, scanError: 'The scan timed out.' }] });
+		expect(failed).toContain('The scan timed out.');
+		expect(failed).toContain('Image viewer');
+		const running = renderAgentHost({ panels: [{ ...codex, apps: undefined, scanning: true }] });
+		expect(running).toMatch(/Looking for apps/);
+		expect(running).toMatch(/data-action="rescanApps"[^>]*disabled/);
+	});
+
+	it('shows no app group for an account with no apps and no error', () => {
+		expect(renderAgentHost({ panels: [{ ...codex, apps: undefined }] })).not.toContain('Apps from your ChatGPT account');
+	});
+
+	it('names no client product in its copy', () => {
+		const html = renderAgentHost({ panels: [codex, google] }) + renderNav('agentHost', { models: true, usage: true, server: true, agentHost: true });
+		expect(html).not.toMatch(/VS Code|Copilot|editor/i);
+	});
+});
+
+describe('the new-apps attention line', () => {
+	const view: AgentHostToolsView = {
+		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], offCount: 0,
+			apps: { label: 'Apps', items: [{ id: 'm', name: 'Metricool', tools: 3, on: true, isNew: true }, { id: 'g', name: 'GitHub', tools: 9, on: true, isNew: false }] } }],
+	};
+
+	it('names the app and offers Review in the signal style', () => {
+		const html = renderAttention(attentionOf([card()], [], view));
+		expect(html).toContain('Metricool');
+		expect(html).toMatch(/<button class="btn signal" data-action="showAgentHost">Review<\/button>/);
+		expect(html).not.toContain('GitHub');
+	});
+
+	it('leaves the line unchanged when no app is new', () => {
+		expect(renderAttention(attentionOf([card()], [], { panels: [] }))).toBe(renderAttention(attentionOf([card()], [])));
+		expect(renderAttention(attentionOf([card()], [], undefined))).toContain('All agents ready');
+	});
+
+	it('lets a sign-in come first', () => {
+		expect(attentionOf([card({ signedIn: 'no' })], [], view)?.kind).toBe('signIn');
+	});
+});
+
+describe('the Agent host page', () => {
+	it('opens the view, marks the apps seen, and sends a switch', () => {
+		const sent: ControlAction[] = [];
+		let deliver: (state: ControlState) => void = () => undefined;
+		const transport = {
+			send: (action: ControlAction) => { sent.push(action); },
+			onState: (listener: (state: ControlState) => void) => { deliver = listener; return () => undefined; },
+		} as ControlTransport;
+		const listeners = new Map<string, (event: unknown) => void>();
+		const root = { innerHTML: '', addEventListener: (name: string, fn: (event: unknown) => void) => { listeners.set(name, fn); } };
+		mountPage(transport, root as unknown as HTMLElement);
+		deliver({ agents: [card()], agentHost: { panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, offCount: 0,
+			groups: [{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: true }] }] } });
+		const click = (dataset: Record<string, string>) => listeners.get('click')?.({ target: { closest: () => ({ disabled: false, dataset }) } });
+		expect(root.innerHTML).toContain('data-action="showAgentHost"');
+		sent.length = 0;
+		click({ action: 'showAgentHost' });
+		expect(sent).toEqual([{ type: 'showAgentHost' }]);
+		expect(root.innerHTML).toContain('<h1>Agent host</h1>');
+		click({ action: 'setToolGroup', account: 'codex', group: 'sleep', on: 'false' });
+		click({ action: 'rescanApps', account: 'codex' });
+		expect(sent.slice(1)).toEqual([
+			{ type: 'setToolGroup', accountId: 'codex', groupId: 'sleep', on: false },
+			{ type: 'rescanApps', accountId: 'codex' },
+		]);
+	});
+});
+
 describe('the docs view', () => {
 	const html = renderDocsView();
 	const summaries = [...html.matchAll(/<summary>([^<]+)<svg/g)].map(match => match[1]);
 
-	it('has three collapsible sections, all closed to begin with', () => {
-		expect(html.match(/<details/g)).toHaveLength(3);
+	it('has four collapsible sections, all closed to begin with', () => {
+		expect(html.match(/<details/g)).toHaveLength(4);
 		expect(html).not.toMatch(/<details[^>]*\bopen\b/);
-		expect(summaries).toEqual(['Server', 'VS Code Copilot client', 'Copilot CLI']);
+		expect(summaries).toEqual(['Server', 'Agent host', 'VS Code Copilot client', 'Copilot CLI']);
 	});
 
 	it('explains the server and every server-level setting', () => {

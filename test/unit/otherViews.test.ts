@@ -119,8 +119,8 @@ describe('the Docs view', () => {
 	const html = renderDocsView();
 
 	it('draws each section as a disclosure with a chevron', () => {
-		expect(html.match(/<details class="disclosure"/g)).toHaveLength(3);
-		expect(html.match(/<summary>[^<]+<svg/g)).toHaveLength(3);
+		expect(html.match(/<details class="disclosure"/g)).toHaveLength(4);
+		expect(html.match(/<summary>[^<]+<svg/g)).toHaveLength(4);
 	});
 
 	it('keeps code in pre', () => {

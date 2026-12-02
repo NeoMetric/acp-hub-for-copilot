@@ -10,7 +10,7 @@ import { escapeHtml } from './html';
 import { readyCountOf, type AttentionItem } from './attention';
 import { icon } from './icons';
 import { SERVER_COMMAND } from './serverCommand';
-import type { AgentCardState, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingView, UsageHistoryView, UsagePoint } from './messages';
+import type { AgentCardState, AgentHostToolsView, ToolPanelView, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingView, UsageHistoryView, UsagePoint } from './messages';
 import { renderAreaChart, renderChartLegend } from './chart';
 
 export { escapeHtml };
@@ -487,22 +487,24 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], setting
 }
 
 /** The views of the page; a tab is drawn only for the ones the host can fill. */
-export type PageView = 'agents' | 'models' | 'usage' | 'docs' | 'server';
+export type PageView = 'agents' | 'models' | 'agentHost' | 'usage' | 'docs' | 'server';
 
-/** Which views this page can show: renaming models needs a Models surface, the chart a usage history, the port a server that describes itself. */
+/** Which views this page can show: renaming models needs a Models surface, the chart a usage history, the port a server that describes itself, the tools an agent host. */
 export interface PageViews {
 	readonly models: boolean;
 	readonly usage: boolean;
 	readonly server?: boolean;
+	readonly agentHost?: boolean;
 }
 
 export function renderNav(view: PageView, available: PageViews = { models: true, usage: false }): string {
-	const actions: Record<PageView, string> = { agents: 'showAgents', models: 'showModels', usage: 'showUsage', docs: 'showDocs', server: 'showServer' };
+	const actions: Record<PageView, string> = { agents: 'showAgents', models: 'showModels', agentHost: 'showAgentHost', usage: 'showUsage', docs: 'showDocs', server: 'showServer' };
 	const tab = (target: PageView, label: string): string =>
 		`<button data-action="${actions[target]}"${view === target ? ' aria-current="page"' : ''}>${label}</button>`;
 	const tabs = [
 		tab('agents', 'Agents'),
-		...(available.models ? [tab('models', 'Models')] : []),
+		...(available.models ? [tab('models', 'Chat completions')] : []),
+		...(available.agentHost ? [tab('agentHost', 'Agent host')] : []),
 		...(available.usage ? [tab('usage', 'Usage')] : []),
 		tab('docs', 'Docs'),
 		...(available.server ? [tab('server', 'Server settings')] : []),
@@ -547,7 +549,9 @@ export function renderAttention(item: AttentionItem | undefined, busy = false): 
 		? `<button class="btn signal" data-action="signIn" data-agent="${id}"${busy ? ' disabled' : ''}>Sign in</button>`
 		: item.kind === 'addAccount'
 			? `<button class="btn signal" data-action="openAddAccount" data-agent="${id}">Add account</button>`
-			: `<button class="btn signal" data-action="showCard" data-target="${id}">Show</button>`;
+			: item.kind === 'newApps'
+				? `<button class="btn signal" data-action="showAgentHost">Review</button>`
+				: `<button class="btn signal" data-action="showCard" data-target="${id}">Show</button>`;
 	return `<div class="attention"><span class="dot signal"></span><span><b>${escapeHtml(item.text)}</b></span>${button}</div>`;
 }
 
@@ -590,6 +594,81 @@ export function renderServerSettings(server: ServerView, draftPort: string | und
 		+ '<p class="caption">Restarting stops the server and ends any existing sessions.</p></article>';
 	return `<div class="page-head"><div><h1>Server</h1><p class="subtitle">Local address and port</p></div></div>`
 		+ `<div class="grid-2">${address}${port}${restart}</div>`;
+}
+
+function plural(count: number, noun: string): string {
+	return `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** The time of day an account's apps were found, in the page's own clock. */
+function timeOfDay(epochMs: number): string {
+	const date = new Date(epochMs);
+	return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function renderToolRow(row: { label: string; names?: readonly string[]; count: string; tag?: string; isNew?: boolean; switchAttributes?: string; on?: boolean; disabled?: boolean }): string {
+	const names = row.names && row.names.length > 0 ? `<span class="mono ids">${row.names.map(escapeHtml).join(' · ')}</span>` : '';
+	const tag = row.isNew ? '<span class="tag new">New</span>' : row.tag ? `<span class="tag">${escapeHtml(row.tag)}</span>` : `<span class="tool-count">${escapeHtml(row.count)}</span>`;
+	const toggle = row.on === undefined
+		? ''
+		: `<button class="tool-switch" role="switch" aria-checked="${row.on}" aria-label="${escapeHtml(row.label)}"${row.disabled ? ' disabled' : ` ${row.switchAttributes}`}></button>`;
+	return `<div class="tool-row"><div class="tool-name"><span>${escapeHtml(row.label)}</span>${names}</div>${tag}${toggle}</div>`;
+}
+
+function renderToolGroupHead(label: string, on?: number, total?: number): string {
+	return `<div class="tool-ghead"><b>${escapeHtml(label)}</b>${on === undefined ? '' : `<span>${on} of ${total} on</span>`}</div>`;
+}
+
+function renderToolPanel(panel: ToolPanelView): string {
+	const account = escapeHtml(panel.accountId);
+	const meta = [panel.total === undefined ? undefined : plural(panel.total, 'tool'), panel.foundAt === undefined ? undefined : `found ${timeOfDay(panel.foundAt)}`]
+		.filter(Boolean).join(' · ');
+	const look = panel.scans
+		? `<button class="btn sm" data-action="rescanApps" data-account="${account}"${panel.scanning ? ' disabled' : ''}>${icon('refresh')}Look again</button>`
+		: '';
+	const switchable = panel.groups.filter(group => group.state !== 'readOnly');
+	const builtIn = renderToolGroupHead('Built in', switchable.length > 0 ? switchable.filter(group => group.on).length : undefined, switchable.length)
+		+ panel.groups.map(group => renderToolRow({
+			label: group.label,
+			names: group.names,
+			count: String(group.names.length),
+			...(group.state === 'required' ? { tag: 'Required' } : {}),
+			...(group.state === 'readOnly' ? {} : {
+				on: group.on,
+				disabled: group.state === 'required',
+				switchAttributes: `data-action="setToolGroup" data-account="${account}" data-group="${escapeHtml(group.id)}" data-on="${!group.on}"`,
+			}),
+		})).join('');
+	const items = panel.apps?.items ?? [];
+	const appsNote = panel.scanning
+		? '<p class="caption">Looking for apps…</p>'
+		: panel.scanError ? `<p class="caption">${escapeHtml(panel.scanError)}</p>` : '';
+	const apps = items.length > 0 || appsNote
+		? `<div class="tool-group">${renderToolGroupHead(panel.apps?.label ?? 'Apps from your account', items.length > 0 ? items.filter(item => item.on).length : undefined, items.length)}`
+			+ items.map(item => renderToolRow({
+				label: item.name,
+				count: String(item.tools),
+				isNew: item.isNew,
+				on: item.on,
+				switchAttributes: `data-action="setToolApp" data-account="${account}" data-app="${escapeHtml(item.id)}" data-on="${!item.on}"`,
+			})).join('')
+			+ appsNote + '</div>'
+		: '';
+	const readOnly = switchable.length === 0 && items.length === 0
+		? `<p class="caption">This agent’s tools can’t be switched off yet.</p>`
+		: '';
+	const off = readOnly ? '' : panel.offCount === 0 ? 'Nothing is off. ' : `${plural(panel.offCount, 'tool')} off. `;
+	return `<article class="panel tools-panel"><div class="panel-head"><h2>${escapeHtml(panel.title)}</h2>`
+		+ (meta ? `<span class="subtitle">${escapeHtml(meta)}</span>` : '') + look + `</div>`
+		+ `<div class="tool-group">${builtIn}</div>${apps}${readOnly}`
+		+ `<p class="caption tool-foot">${off}Tools your client sends are chosen in the client.</p></article>`;
+}
+
+/** The Agent host view: each account's agent tools, with a switch for every group the hub can switch off. */
+export function renderAgentHost(view: AgentHostToolsView): string {
+	return `<div class="page-head"><div><h1>Agent host</h1></div></div>`
+		+ `<p class="caption tools-lead">These tools apply to chats that run through the agent host. Account apps were found when the hub started. A change applies from each chat’s next message; an open chat reloads its session once, which starts its cache over.</p>`
+		+ `<div class="tools-grid">${view.panels.map(renderToolPanel).join('')}</div>`;
 }
 
 /** The range of the chart, and the agents and workspaces it leaves in; an empty set means every one. */

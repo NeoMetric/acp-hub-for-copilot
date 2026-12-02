@@ -132,6 +132,7 @@ export class ControlPage {
 			void this.publish();
 		});
 		this.usage?.onDidChange(() => { void this.publish(); });
+		control.agentHostTools?.()?.onDidChange(() => { void this.publish(); });
 		control.onSignInUrl?.((agentId, prompt) => this.showSignInUrl(agentId, prompt));
 	}
 
@@ -180,6 +181,11 @@ export class ControlPage {
 			if (this.providers && providerActionValid(action as unknown as Record<string, unknown>)) {
 				await this.handleProvider(action, this.providers);
 			}
+			return;
+		}
+
+		if (action.type === 'showAgentHost' || action.type === 'setToolGroup' || action.type === 'setToolApp' || action.type === 'rescanApps') {
+			await this.handleAgentHost(action);
 			return;
 		}
 
@@ -321,14 +327,45 @@ export class ControlPage {
 			...spec,
 			value: this.control.readGlobalSetting(spec.key) ?? fallback,
 		}));
+		const agentHost = this.control.agentHostTools?.()?.view();
 		return {
 			agents,
 			globalSettings,
+			...(agentHost ? { agentHost } : {}),
 			...(this.models ? { models: await this.models.view(), notice: this.notice, refreshing: this.refreshing } : {}),
 			...(this.usage ? { usage: await this.usage.view() } : {}),
 			...(this.server ? { server: this.server.view() } : {}),
 			...(this.providers ? { providers: await this.providerCards(this.providers), providerTypes: this.providerTypes(this.providers), providerNotice: this.providerNotice } : {}),
 		};
+	}
+
+	private async handleAgentHost(action: Extract<ControlAction, { type: 'showAgentHost' | 'setToolGroup' | 'setToolApp' | 'rescanApps' }>): Promise<void> {
+		const tools = this.control.agentHostTools?.();
+		if (!tools) {
+			return;
+		}
+		const raw = action as unknown as Record<string, unknown>;
+		const strings = (...names: string[]) => names.every(name => typeof raw[name] === 'string');
+		switch (action.type) {
+			case 'showAgentHost':
+				await tools.markSeen();
+				return;
+			case 'setToolGroup':
+				if (strings('accountId', 'groupId') && typeof raw.on === 'boolean') {
+					await tools.setGroup(action.accountId, action.groupId, action.on);
+				}
+				return;
+			case 'setToolApp':
+				if (strings('accountId', 'appId') && typeof raw.on === 'boolean') {
+					await tools.setApp(action.accountId, action.appId, action.on);
+				}
+				return;
+			case 'rescanApps':
+				if (strings('accountId')) {
+					await tools.scan(action.accountId);
+				}
+				return;
+		}
 	}
 
 	/** The types the page can add, each with the add that runs or failed for it. */

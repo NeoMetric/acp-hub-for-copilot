@@ -29,10 +29,16 @@ const SERVER = section('Server', `
 </ul>
 <p>The idle limit and <strong>Detached</strong> apply to the next server that starts; run <strong>ACP Hub: Stop Server</strong> to apply them.</p>`);
 
+const AGENT_HOST = section('Agent host', `
+<p>The <strong>Agent host</strong> tab lists the tools of each agent that runs chats through the agent host, with a switch for every group the hub can turn off. Chat completions never carries agent tools.</p>
+<p>Tools a group marks <strong>Required</strong> stay on. An agent whose tools can't be switched off yet is listed without switches. Tools your client sends are chosen in the client.</p>
+<p>Apps from an account, such as the ones a ChatGPT account has, are found when the hub starts; <strong>Look again</strong> reads them again. An app the hub has not seen before is marked <strong>New</strong>; it starts on, and opening the tab marks it seen.</p>
+<p>A change applies from each chat's next message: the agent restarts once no turn is running, and an open chat reloads its session once, which starts its cache over.</p>`);
+
 const VSCODE = section('VS Code Copilot client', `
 <p>Each agent appears as a provider in the Copilot Chat model picker.</p>
 <p>VS Code only holds <code>acpHub.server.idleTimeoutMinutes</code>, <code>acpHub.server.detached</code> and <code>acpHub.server.autoStart</code>; everything else is set in this dashboard.</p>
-<p>Run <strong>ACP Hub: Sync Models</strong> from the Command Palette to update Copilot with the agents' models and the names set in the Models tab. Reload the window after renaming a provider.</p>`);
+<p>Run <strong>ACP Hub: Sync Models</strong> from the Command Palette to update Copilot with the agents' models and the names set in the Chat completions tab. Reload the window after renaming a provider.</p>`);
 
 const CLI = section('Copilot CLI', `
 <ol>
@@ -44,5 +50,5 @@ const CLI = section('Copilot CLI', `
 /** The Docs view: what the server is, and how the two Copilot clients reach it, as collapsed sections. */
 export function renderDocsView(): string {
 	return `<div class="page-head"><div><h1>Docs</h1><p class="subtitle">How the server and the Copilot clients fit together</p></div></div>`
-		+ `<div class="docs-view">${SERVER}${VSCODE}${CLI}</div>`;
+		+ `<div class="docs-view">${SERVER}${AGENT_HOST}${VSCODE}${CLI}</div>`;
 }

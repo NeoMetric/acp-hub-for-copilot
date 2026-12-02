@@ -205,6 +205,27 @@ export interface ServerSurface {
 	restart(): void;
 }
 
+/** One account's agent tools, as the Agent host view draws them. */
+export interface ToolPanelView {
+	accountId: string;
+	title: string;
+	/** The tools the agent has, where that is known. */
+	total?: number;
+	/** When the account's apps were last found, in epoch milliseconds. */
+	foundAt?: number;
+	/** Whether the agent can look for apps of its account. */
+	scans: boolean;
+	scanning: boolean;
+	scanError?: string;
+	groups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable' | 'readOnly'; on: boolean }>;
+	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; on: boolean; isNew: boolean }> };
+	offCount: number;
+}
+
+export interface AgentHostToolsView {
+	panels: ToolPanelView[];
+}
+
 /** Everything the page draws, in one snapshot that names no host. */
 export interface ControlState {
 	agents: AgentCardState[];
@@ -213,6 +234,8 @@ export interface ControlState {
 	server?: ServerView;
 	/** Present when the host can rename providers and models. */
 	models?: ModelsView;
+	/** Present when the host runs agents through the agent host and can switch their tools. */
+	agentHost?: AgentHostToolsView;
 	/** Present when the host keeps a history of what the turns spent. */
 	usage?: UsageHistoryView;
 	/** Present when the host has key-based providers. */
@@ -266,6 +289,11 @@ export type FromWebview =
 	/** An empty `baseUrl` restores the default. */
 	| { type: 'setProviderBaseUrl'; providerId: string; baseUrl: string }
 	| { type: 'setProviderHeaders'; providerId: string; headers: Record<string, string> }
+	/** Opening the Agent host view; the apps found so far count as seen. */
+	| { type: 'showAgentHost' }
+	| { type: 'setToolGroup'; accountId: string; groupId: string; on: boolean }
+	| { type: 'setToolApp'; accountId: string; appId: string; on: boolean }
+	| { type: 'rescanApps'; accountId: string }
 	| { type: 'setRetentionDays'; days: number }
 	| { type: 'setServerPort'; port: number }
 	| { type: 'restartServer' }

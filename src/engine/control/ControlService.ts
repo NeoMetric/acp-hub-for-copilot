@@ -14,6 +14,7 @@ import type { ProviderRecord } from '../../core/providerRecords';
 import { readAgentSettings, settingKey } from '../../core/settings';
 import type { UsageState, UsageStore } from '../chat/usage';
 import type { ConfigReader, SecretStore, StateStore } from '../ports/state';
+import type { AgentHostToolsView } from '../../ui/messages';
 
 /** A value a setting holds; the same kinds the agent adapters declare. */
 export type SettingValue = string | number | boolean | string[];
@@ -83,6 +84,17 @@ export function signInNoticeKey(agentId: string): string {
 	return `accounts.signInNotice.${agentId}`;
 }
 
+/** What the Agent host view needs of the service that keeps each account's agent tools. */
+export interface AgentHostToolsPort {
+	view(): AgentHostToolsView;
+	onDidChange(listener: () => void): () => void;
+	setGroup(accountId: string, groupId: string, on: boolean): Promise<void>;
+	setApp(accountId: string, appId: string, on: boolean): Promise<void>;
+	scan(accountId?: string): Promise<void>;
+	markSeen(): Promise<void>;
+	newApps(): Array<{ accountId: string; title: string; names: string[] }>;
+}
+
 /** Every operation the page performs, as one surface both hosts can offer. */
 export interface ControlSurface {
 	agents(): readonly AgentAdapter[];
@@ -141,6 +153,8 @@ export interface ControlSurface {
 	onUsageChange(listener: (agentId: string) => void): { dispose(): void };
 	/** Tells a listener the page an agent asks the user to open to sign in; `undefined` clears it. */
 	onSignInUrl?(listener: (agentId: string, prompt: SignInUrlPrompt | undefined) => void): { dispose(): void };
+	/** The tools of the agent host, when this host runs one. */
+	agentHostTools?(): AgentHostToolsPort | undefined;
 }
 
 export interface SignInUrlPrompt {
@@ -174,6 +188,8 @@ export interface ControlServiceOptions {
 	reservedBases(): ReadonlySet<string>;
 	/** The platform the extra accounts are checked against; this process's by default. */
 	readonly platform?: NodeJS.Platform;
+	/** The agent host's tools; read on each call, since the host builds them after this service. */
+	agentHostTools?(): AgentHostToolsPort | undefined;
 }
 
 /**
@@ -276,6 +292,10 @@ export class ControlService implements ControlSurface {
 	onSignInUrl(listener: (agentId: string, prompt: SignInUrlPrompt | undefined) => void): { dispose(): void } {
 		this.signInUrlListeners.add(listener);
 		return { dispose: () => { this.signInUrlListeners.delete(listener); } };
+	}
+
+	agentHostTools(): AgentHostToolsPort | undefined {
+		return this.options.agentHostTools?.();
 	}
 
 	readSettings(agentId: string): AgentSettings {
