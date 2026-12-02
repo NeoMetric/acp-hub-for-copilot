@@ -1,0 +1,123 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentAdapter, LaunchContext } from '../../../src/core/adapter';
+import { AdapterNotInstalledError, type AgentClientDeps } from '../../../src/engine/acp/agentClient';
+import type { AgentApi } from '../../../src/engine/agentRuns/agentApi';
+import { NativeAgents } from '../../../src/engine/agentRuns/nativeAgents';
+
+const adapters: Record<string, AgentAdapter> = {
+	claude: { id: 'claude', displayName: 'Claude', vendor: 'anthropic', defaultSessionMode: 'bypass' } as unknown as AgentAdapter,
+	google: { id: 'google', displayName: 'Google', vendor: 'google' } as unknown as AgentAdapter,
+};
+
+interface Created { readonly adapter: AgentAdapter; readonly ctx: LaunchContext; readonly deps: AgentClientDeps; readonly dispose: ReturnType<typeof vi.fn> }
+
+let storage: string;
+
+beforeEach(() => {
+	storage = fs.mkdtempSync(path.join(os.tmpdir(), 'native-agents-'));
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+	fs.rmSync(storage, { recursive: true, force: true });
+});
+
+function setup(options: { launch?: boolean; idleMs?: number; enabled?: () => boolean } = {}) {
+	const created: Created[] = [];
+	const settings = { effort: 'high' };
+	const agents = new NativeAgents({
+		adapterOf: id => adapters[id],
+		isEnabled: () => options.enabled?.() ?? true,
+		resolveLaunch: async () => options.launch === false ? undefined : { storageDir: storage, workspaceFolder: 'elsewhere', settings } as unknown as LaunchContext,
+		log: () => undefined,
+		idleMs: options.idleMs,
+		createClient: (adapter, ctx, deps) => {
+			const dispose = vi.fn();
+			created.push({ adapter, ctx, deps, dispose });
+			return { dispose, isRunning: true, onDidChange: () => ({ dispose() { } }) } as unknown as AgentApi;
+		},
+	});
+	return { agents, created, settings };
+}
+
+describe('NativeAgents', () => {
+
+	it('knows only agents with a native profile, and returns the same object each time', () => {
+		const { agents } = setup();
+		expect(agents.agentOf('google')).toBeUndefined();
+		expect(agents.agentOf('nope')).toBeUndefined();
+		expect(agents.agentOf('claude')).toBeDefined();
+		expect(agents.agentOf('claude')).toBe(agents.agentOf('claude'));
+	});
+
+	it('rejects when the agent is not installed', async () => {
+		const { agents } = setup({ launch: false });
+		await expect(agents.agentOf('claude')!.client()).rejects.toBeInstanceOf(AdapterNotInstalledError);
+	});
+
+	it('creates one client in its own folders', async () => {
+		const { agents, created, settings } = setup();
+		const agent = agents.agentOf('claude')!;
+		const [a, b] = await Promise.all([agent.client(), agent.client()]);
+		expect(a).toBe(b);
+		expect(created).toHaveLength(1);
+		expect(created[0].adapter.defaultSessionMode).toBeUndefined();
+		expect(created[0].adapter).toBe(agent.adapter);
+		const workspace = path.join(storage, 'ahp', 'workspace');
+		expect(created[0].ctx.workspaceFolder).toBe(workspace);
+		expect(created[0].ctx.storageDir).toBe(storage);
+		expect(fs.existsSync(workspace)).toBe(true);
+		expect(created[0].deps.storageDir).toBe(path.join(storage, 'ahp'));
+		expect(agent.settings).toBe(settings);
+	});
+
+	it('stops an unused process after the idle limit and starts a new one afterwards', async () => {
+		vi.useFakeTimers();
+		const { agents, created } = setup({ idleMs: 50 });
+		const agent = agents.agentOf('claude')!;
+		await agent.client();
+		const release = agent.retain();
+		release();
+		await vi.advanceTimersByTimeAsync(50);
+		expect(created[0].dispose).toHaveBeenCalledTimes(1);
+		await agent.client();
+		expect(created).toHaveLength(2);
+	});
+
+	it('keeps the process while a turn holds it, however long it runs', async () => {
+		vi.useFakeTimers();
+		const { agents, created } = setup({ idleMs: 50 });
+		const agent = agents.agentOf('claude')!;
+		await agent.client();
+		const release = agent.retain();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(created[0].dispose).not.toHaveBeenCalled();
+		release();
+		await vi.advanceTimersByTimeAsync(50);
+		expect(created[0].dispose).toHaveBeenCalledTimes(1);
+	});
+
+	it('follows isEnabled at each read', () => {
+		let on = true;
+		const { agents } = setup({ enabled: () => on });
+		const agent = agents.agentOf('claude')!;
+		expect(agent.enabled).toBe(true);
+		on = false;
+		expect(agent.enabled).toBe(false);
+	});
+
+	it('disposes every client on dispose', async () => {
+		const { agents, created } = setup();
+		await agents.agentOf('claude')!.client();
+		await agents.dispose();
+		expect(created[0].dispose).toHaveBeenCalledTimes(1);
+	});
+});
