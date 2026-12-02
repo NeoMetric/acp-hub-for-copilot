@@ -44,17 +44,17 @@ export class NativeAgents {
 
 	constructor(private readonly deps: NativeAgentsDeps) { }
 
-	/** `undefined` for an unknown id and for an agent with no native profile. */
+	/** `undefined` for an unknown id. */
 	agentOf(id: string): RunAgent | undefined {
 		const known = this.agents.get(id);
 		if (known) {
 			return known;
 		}
 		const base = this.deps.adapterOf(id);
-		const adapter = base && nativeAdapterOf(base);
-		if (!adapter) {
+		if (!base) {
 			return undefined;
 		}
+		const adapter = nativeAdapterOf(base);
 		const agent = new NativeAgent(adapter, this.deps);
 		this.agents.set(id, agent);
 		return agent;

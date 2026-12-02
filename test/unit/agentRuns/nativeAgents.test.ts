@@ -61,9 +61,9 @@ function setup(options: { launch?: boolean; idleMs?: number; enabled?: () => boo
 
 describe('NativeAgents', () => {
 
-	it('knows only agents with a native profile, and returns the same object each time', () => {
+	it('knows every known agent, and returns the same object each time', () => {
 		const { agents } = setup();
-		expect(agents.agentOf('google')).toBeUndefined();
+		expect(agents.agentOf('google')).toBeDefined();
 		expect(agents.agentOf('nope')).toBeUndefined();
 		expect(agents.agentOf('claude')).toBeDefined();
 		expect(agents.agentOf('claude')).toBe(agents.agentOf('claude'));

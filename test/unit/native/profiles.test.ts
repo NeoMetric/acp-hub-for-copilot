@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { claudeAdapter } from '../../../src/adapters/claude';
 import { codexAdapter } from '../../../src/adapters/codex';
 import { ensureCodexHome } from '../../../src/adapters/codexHome';
+import { manifestToAdapter } from '../../../src/adapters/generic';
 import { googleAdapter } from '../../../src/adapters/google';
 import { nativeAdapterOf } from '../../../src/adapters/native';
 import { accountAdapter } from '../../../src/core/accounts';
@@ -138,7 +139,48 @@ describe('native profile of an account and of other agents', () => {
 		expect(adapter.displayName).not.toBe(before);
 	});
 
-	it('has no profile for Google', () => {
-		expect(nativeAdapterOf(googleAdapter)).toBeUndefined();
+	it('runs an agent with no profile with its own hooks and the CLI defaults', () => {
+		const base = manifestToAdapter({
+			id: 'tiny', displayName: 'Tiny', settings: [], auth: [],
+			install: { kind: 'existing-cli', command: 'tiny' }, launch: { args: ['acp'], env: { A: '1' } },
+		});
+		const adapter = native(base);
+		expect(adapter.launch(ctx()).command).toBe(base.launch(ctx()).command);
+		expect(adapter.launch(ctx()).args).toEqual(base.launch(ctx()).args);
+		expect(adapter.launch(ctx()).env).toMatchObject({ A: '1' });
+		expect(adapter.defaultSessionMode).toBeUndefined();
+		expect(adapter.disableBuiltInTools?.({})).toBe(false);
+	});
+});
+
+describe('native Antigravity profile', () => {
+	const settings = { useAgentBuiltInTools: false, replaceSystemPrompt: true };
+
+	it('names no custom agent and writes none', () => {
+		const gemini = path.join(storage, 'gemini');
+		fs.mkdirSync(gemini);
+		const previous = process.env.GEMINI_HOME;
+		process.env.GEMINI_HOME = gemini;
+		try {
+			const spec = native(googleAdapter).launch({ ...ctx(), settings });
+			expect(spec.args.some(argument => argument.startsWith('--agent='))).toBe(false);
+			expect(fs.readdirSync(gemini)).toEqual([]);
+			// The chat path still writes and names it for the same settings.
+			expect(googleAdapter.launch({ ...ctx(), settings }).args.some(argument => argument.startsWith('--agent='))).toBe(true);
+		} finally {
+			if (previous === undefined) {
+				delete process.env.GEMINI_HOME;
+			} else {
+				process.env.GEMINI_HOME = previous;
+			}
+		}
+	});
+
+	it('sends the system prompt as an append and nothing else', () => {
+		const adapter = native(googleAdapter);
+		expect(adapter.sessionParams?.({ ...input, systemPromptAppend: 'P', disableBuiltInTools: true })).toEqual({ _meta: { antigravity: { systemPrompt: { append: 'P' } } } });
+		expect(adapter.sessionParams?.(input)).toEqual({});
+		expect(adapter.defaultSessionMode).toBeUndefined();
+		expect(adapter.disableBuiltInTools?.({})).toBe(false);
 	});
 });
