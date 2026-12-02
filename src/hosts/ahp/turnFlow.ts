@@ -275,7 +275,7 @@ export class TurnFlow {
 		for (; ;) {
 			runId ??= await this.open(flow, chat, session, message, stored?.agentSessionId);
 			try {
-				const start = this.runs.begin(runId, { prompt: promptOf(message), model: message.model?.id, requestId: flow.turnId }, event => flow.translator.event(event), flow.controller.signal);
+				const start = this.runs.begin(runId, { prompt: promptOf(message), model: message.model?.id, requestId: flow.turnId }, event => flow.translator.event(event), flow.controller.signal, { approval: () => this.sessions.approvalOf(chat), mode: () => this.sessions.modeOf(chat) });
 				return { runId, start };
 			} catch (error) {
 				if (reopened || !(error instanceof RunError) || (error.code !== RUN_CLOSED_CODE && error.status !== 404)) {

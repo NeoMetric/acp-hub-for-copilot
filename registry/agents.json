@@ -8,6 +8,7 @@
 		{
 			"id": "claude",
 			"displayName": "Claude Agent",
+			"sessionModes": { "manual": { "mode": "default" }, "allowAll": { "mode": "bypassPermissions" } },
 			"exampleModels": ["sonnet", "opus"],
 			"mcpToolName": "mcp__{server}__{tool}",
 			"settings": [
@@ -21,6 +22,7 @@
 		{
 			"id": "codex",
 			"displayName": "Codex Agent",
+			"sessionModes": { "manual": { "mode": "workspace-write" }, "allowAll": { "mode": "agent-full-access" } },
 			"exampleModels": ["gpt-6.1-sol", "gpt-6-luna"],
 			"mcpToolName": "mcp__{server}__{tool}",
 			"settings": [
@@ -32,6 +34,7 @@
 		{
 			"id": "google",
 			"displayName": "Google Agent",
+			"sessionModes": { "manual": { "mode": "default" } },
 			"exampleModels": ["gemini-4-hydrogen", "gemini-3.8-flash"],
 			"mcpToolName": "mcp_{server}_{tool}",
 			"listRequiredArguments": true,

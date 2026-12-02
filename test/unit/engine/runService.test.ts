@@ -9,7 +9,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { claudeAdapter } from '../../../src/adapters/claude';
 import type { AgentAdapter } from '../../../src/core/adapter';
 import { permissionDetailOf, permissionKindOf } from '../../../src/engine/agentRuns/permissionKind';
-import { RunError, type RunService } from '../../../src/engine/agentRuns/RunService';
+import type { AgentApi } from '../../../src/engine/agentRuns/agentApi';
+import type { PermissionAnswer, PermissionAsk, PromptHandlers } from '../../../src/engine/acp/agentClient';
+import type { AcpConfigOption } from '../../../src/engine/acp/protocol';
+import { RunError, RunService } from '../../../src/engine/agentRuns/RunService';
+import type { RunLogStore } from '../../../src/engine/agentRuns/runLog';
+import type { ApprovalLevel, TurnPolicy } from '../../../src/engine/agentRuns/turnPolicy';
 import type { RunClientToolWire, RunContentBlockWire, RunEventWire, RunReplyWire, RunRequestWire } from '../../../src/hosts/http/wire';
 import { closeServers, mockAdapter, start, type RunningServer } from './serverHarness';
 
@@ -556,5 +561,188 @@ describe('permission requests', () => {
 		expect(permissionDetailOf({ rawInput: { command: 'ls' } })).toBe('ls');
 		expect(permissionDetailOf({ locations: [], rawInput: { command: 7 } })).toBeUndefined();
 		expect(permissionDetailOf(undefined)).toBeUndefined();
+	});
+});
+
+/** An agent that records what the run service sets on its session and how it answers its permission requests. */
+class ScriptedAgent {
+	readonly sets: Array<[string, string]> = [];
+	readonly answers: PermissionAnswer[] = [];
+	script: (sessionId: string, handlers: PromptHandlers) => Promise<void> = () => Promise.resolve();
+	private opened = 0;
+
+	constructor(private readonly offered: readonly AcpConfigOption[]) { }
+
+	readonly api = {
+		createSession: () => Promise.resolve({ sessionId: `s${++this.opened}`, configOptions: this.offered }),
+		closeSession: () => Promise.resolve(),
+		onDidChange: () => ({ dispose: () => undefined }),
+		setConfigOption: (_session: string, id: string, value: string) => {
+			this.sets.push([id, value]);
+			return Promise.resolve(undefined);
+		},
+		prompt: async (sessionId: string, _blocks: unknown, handlers: PromptHandlers) => {
+			await this.script(sessionId, handlers);
+			return { stopReason: 'end_turn' };
+		},
+	} as unknown as AgentApi;
+
+	async ask(handlers: PromptHandlers, kinds: string[]): Promise<void> {
+		const ask: PermissionAsk = { sessionId: 's', toolCall: { toolCallId: 'c' }, options: kinds.map(kind => ({ optionId: kind, name: kind, kind })) };
+		this.answers.push(await (handlers.onPermission as (ask: PermissionAsk) => Promise<PermissionAnswer>)(ask));
+	}
+}
+
+const MODE_OPTION: AcpConfigOption = {
+	id: 'mode', name: 'Mode', type: 'select', currentValue: 'default',
+	options: ['default', 'bypassPermissions', 'workspace-write', 'agent-full-access'].map(value => ({ value, name: value })),
+};
+
+function policyOf(level: ApprovalLevel): TurnPolicy & { level: ApprovalLevel } {
+	const policy = { level, approval: () => policy.level, mode: () => 'interactive' as const };
+	return policy;
+}
+
+/** A run service over a scripted agent that the registry knows as `key`. */
+function scripted(key: string, offered: readonly AcpConfigOption[] = [MODE_OPTION]): { runs: RunService; agent: ScriptedAgent } {
+	const agent = new ScriptedAgent(offered);
+	const target = { agent: { adapter: mockAdapter({ id: key }), enabled: true, settings: undefined, client: () => Promise.resolve(agent.api), retain: () => () => undefined }, agentModel: 'm', key };
+	const runs = new RunService({
+		resolve: () => target,
+		bridge: { registerSession: () => Promise.resolve({ url: 'http://127.0.0.1:1', token: 't' }), updateTools: () => undefined, unregisterSession: () => undefined },
+		store: { start: () => undefined, append: () => undefined, read: () => undefined } as unknown as RunLogStore,
+		log: () => undefined,
+		allTargets: () => [],
+	});
+	cleanupRuns.push(runs);
+	return { runs, agent };
+}
+
+const cleanupRuns: RunService[] = [];
+afterEach(() => { for (const runs of cleanupRuns.splice(0)) { runs.dispose(); } });
+
+const create = (runs: RunService, options?: { parentId: string; depth: number }): Promise<{ runId: string }> =>
+	runs.create({ model: 'm', cwd: '.', preset: '', clientTools: [] }, options);
+
+function turnWith(runs: RunService, runId: string, policy?: TurnPolicy): Turn {
+	const events: RunEventWire[] = [];
+	const abort = new AbortController();
+	return { events, abort, done: runs.begin(runId, { prompt: text('go') }, event => events.push(event), abort.signal, policy)() };
+}
+
+describe('turn policy', () => {
+	it('sets the registry\'s Allow all mode once, and the Manual one when the level changes back', async () => {
+		const { runs, agent } = scripted('claude');
+		const { runId } = await create(runs);
+		const policy = policyOf('allowAll');
+
+		await turnWith(runs, runId, policy).done;
+		await turnWith(runs, runId, policy).done;
+		expect(agent.sets).toEqual([['mode', 'bypassPermissions']]);
+
+		policy.level = 'manual';
+		await turnWith(runs, runId, policy).done;
+		expect(agent.sets).toEqual([['mode', 'bypassPermissions'], ['mode', 'default']]);
+	});
+
+	it('skips an option or a value the session does not offer, and still runs the turn', async () => {
+		const missing = scripted('claude', []);
+		const noValue = scripted('codex', [{ ...MODE_OPTION, options: [{ value: 'read-only', name: 'Read only' }] }]);
+
+		const first = turnWith(missing.runs, (await create(missing.runs)).runId, policyOf('allowAll'));
+		const second = turnWith(noValue.runs, (await create(noValue.runs)).runId, policyOf('allowAll'));
+		await Promise.all([first.done, second.done]);
+
+		expect(missing.agent.sets).toEqual([]);
+		expect(noValue.agent.sets).toEqual([]);
+		expect(first.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+		expect(second.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('sets nothing for an agent the registry gives no modes', async () => {
+		const { runs, agent } = scripted('mock');
+
+		await turnWith(runs, (await create(runs)).runId, policyOf('allowAll')).done;
+
+		expect(agent.sets).toEqual([]);
+	});
+
+	it('answers a permission itself under Allow all, preferring allow_always', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (_session, handlers) => {
+			await agent.ask(handlers, ['allow_once', 'allow_always', 'reject_once']);
+			await agent.ask(handlers, ['reject_once', 'allow_once']);
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId, policyOf('allowAll'));
+		await turn.done;
+
+		expect(agent.answers).toEqual([{ optionId: 'allow_always' }, { optionId: 'allow_once' }]);
+		expect(turn.events.some(event => event.type === 'request')).toBe(false);
+	});
+
+	it('forwards a permission with no allow option to the client under Allow all', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = (_session, handlers) => agent.ask(handlers, ['reject_once']);
+
+		const { runId } = await create(runs);
+		const turn = turnWith(runs, runId, policyOf('allowAll'));
+		const request = await requestOf(turn, 'permission');
+		if (request.kind !== 'permission') {
+			throw new Error('Expected a permission request.');
+		}
+		runs.reply(runId, { id: request.id, permission: { optionId: 'reject_once' } });
+		await turn.done;
+
+		expect(agent.answers).toEqual([{ optionId: 'reject_once' }]);
+	});
+
+	it('reads the level again for each permission of a turn', async () => {
+		const { runs, agent } = scripted('mock');
+		const policy = policyOf('manual');
+		const turns: Turn[] = [];
+		let runId = '';
+		agent.script = async (_session, handlers) => {
+			const first = agent.ask(handlers, ['allow_once', 'reject_once']);
+			const request = await requestOf(turns[0], 'permission');
+			if (request.kind === 'permission') {
+				runs.reply(runId, { id: request.id, permission: { optionId: 'reject_once' } });
+			}
+			await first;
+			policy.level = 'allowAll';
+			await agent.ask(handlers, ['allow_once', 'reject_once']);
+		};
+
+		runId = (await create(runs)).runId;
+		const turn = turnWith(runs, runId, policy);
+		turns.push(turn);
+		await turn.done;
+
+		expect(agent.answers).toEqual([{ optionId: 'reject_once' }, { optionId: 'allow_once' }]);
+		expect(turn.events.filter(event => event.type === 'request')).toHaveLength(1);
+	});
+
+	it('lets a child follow the Allow all of its parent\'s turn, and ask under Manual', async () => {
+		const { runs, agent } = scripted('mock');
+		const { runId: parent } = await create(runs);
+		const { runId: child } = await create(runs, { parentId: parent, depth: 1 });
+		const policy = policyOf('allowAll');
+		let release = (): void => undefined;
+		agent.script = (sessionId, handlers) => sessionId === 's1'
+			? new Promise<void>(resolve => { release = resolve; })
+			: agent.ask(handlers, ['allow_once', 'reject_once']);
+
+		const parentTurn = turnWith(runs, parent, policy);
+		const childTurn = turnWith(runs, child);
+		await childTurn.done;
+		expect(agent.answers).toEqual([{ optionId: 'allow_once' }]);
+		expect(childTurn.events.some(event => event.type === 'request')).toBe(false);
+
+		policy.level = 'manual';
+		const asking = turnWith(runs, child);
+		await requestOf(asking, 'permission');
+		runs.cancel(child);
+		release();
+		await Promise.all([asking.done, parentTurn.done]);
 	});
 });

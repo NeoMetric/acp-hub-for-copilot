@@ -6,6 +6,8 @@ export interface RegistryAgent {
 	displayName: string;
 	mcpToolName?: string;
 	listRequiredArguments?: boolean;
+	/** The ACP config options (id to value) that put the agent's own session in each approval level; read by the agent runs only. */
+	sessionModes?: { manual?: Record<string, string>; allowAll?: Record<string, string> };
 	exampleModels?: string[];
 	settings: SettingSpec[];
 	install?: ManifestEntry['install'];

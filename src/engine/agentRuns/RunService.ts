@@ -22,6 +22,7 @@ import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
 import { MAX_SUBAGENT_DEPTH, noticeOf, SubagentService, type ParentProfile } from './SubagentService';
 import { subagentToolsOf, type SubagentModel } from './subagentTools';
+import { DEFAULT_POLICY, type ApprovalLevel, type TurnPolicy } from './turnPolicy';
 
 /** The agent a run is for, as the model id and account name it. */
 export interface RunTarget {
@@ -116,6 +117,7 @@ interface Turn {
 	readonly emit: (event: RunEventWire) => void;
 	readonly pending: Map<string, PendingRequest>;
 	readonly cancellation: TurnCancellation;
+	readonly policy: TurnPolicy;
 	/** The client tool each tool call of the turn is for, by tool call id; `undefined` for the agent's own. */
 	readonly clientTools: Map<string, string | undefined>;
 	/** The hub tool each tool call of the turn is for, by tool call id; `undefined` for any other. */
@@ -160,6 +162,8 @@ interface Run {
 	/** The model id the client named, which a later prompt may change. */
 	model: string;
 	agentModel: string;
+	/** The approval level the agent's session was last put in. */
+	appliedApproval?: ApprovalLevel;
 	turns: number;
 	requests: number;
 	turn: Turn | undefined;
@@ -288,8 +292,8 @@ export class RunService {
 	}
 
 	/** Starts one turn and streams its events to `emit`; settles when the turn has ended. */
-	prompt(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal): Promise<void> {
-		return this.begin(runId, input, emit, signal)();
+	prompt(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal, policy?: TurnPolicy): Promise<void> {
+		return this.begin(runId, input, emit, signal, policy)();
 	}
 
 	/**
@@ -297,7 +301,7 @@ export class RunService {
 	 * a turn already running, a run that is lost, a model of another agent) before anything is sent.
 	 * The returned function runs the turn; the caller must call it.
 	 */
-	begin(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal): () => Promise<void> {
+	begin(runId: string, input: RunPromptWire, emit: (event: RunEventWire) => void, signal: AbortSignal, policy?: TurnPolicy): () => Promise<void> {
 		const run = this.runs.get(runId);
 		if (!run) {
 			throw new RunError('Unknown run.', 404);
@@ -320,9 +324,17 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), clientTools: new Map(), hubTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map() };
+		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), policy: policy ?? this.defaultPolicyOf(run), clientTools: new Map(), hubTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
+	}
+
+	/** A child follows the approval level of its parent's running turn and never runs on its own; any other run asks. */
+	private defaultPolicyOf(run: Run): TurnPolicy {
+		const parentId = run.parentId;
+		return parentId === undefined
+			? DEFAULT_POLICY
+			: { approval: () => this.runs.get(parentId)?.turn?.policy.approval() ?? 'manual', mode: () => 'interactive' };
 	}
 
 	/** Answers a request of the running turn; false when no such request is waiting. */
@@ -428,6 +440,7 @@ export class RunService {
 				this.push(run, turn, { type: 'end', stopReason: 'cancelled' });
 				return;
 			}
+			await this.applyApproval(run, turn.policy.approval());
 			const callbacks = {
 				onText: () => undefined,
 				onUpdate: (update: unknown) => this.pushUpdate(run, turn, update as Record<string, unknown>),
@@ -635,6 +648,13 @@ export class RunService {
 		const toolCallId = ask.toolCall?.toolCallId;
 		// The agent may name the tool call only by its id, so what it showed earlier fills in the rest.
 		const call = this.withSeen(turn, ask.toolCall);
+		// Without an allow option there is nothing to approve with, so the user decides as under Manual.
+		const allow = turn.policy.approval() === 'allowAll'
+			? ask.options.find(option => option.kind === 'allow_always') ?? ask.options.find(option => option.kind === 'allow_once')
+			: undefined;
+		if (allow) {
+			return { optionId: allow.optionId };
+		}
 		const answer = await this.ask(run, turn, 'permission', id => ({
 			type: 'request',
 			request: {
@@ -684,6 +704,29 @@ export class RunService {
 		} catch (error) {
 			this.deps.log(`Could not set the model "${agentModel}" on a run (${error instanceof Error ? error.message : String(error)}); the session keeps its own.`, 'warn');
 		}
+	}
+
+	/** Puts the agent's own session in the mode the registry names for the approval level, once per change; an option or value the session does not offer is skipped. */
+	private async applyApproval(run: Run, level: ApprovalLevel): Promise<void> {
+		if (run.appliedApproval === level) {
+			return;
+		}
+		for (const [id, value] of Object.entries(registryAgentOf(run.target.key)?.sessionModes?.[level] ?? {})) {
+			const option = run.session.configOptions.find(candidate => candidate.id === id);
+			if (!option || !choiceValuesOf(option).includes(value)) {
+				this.deps.log(`Run ${run.id} cannot set "${id}" to "${value}" for ${level}; the agent does not offer it.`, 'debug');
+				continue;
+			}
+			try {
+				const configOptions = await run.agent.setConfigOption(run.session.sessionId, id, value);
+				if (configOptions) {
+					run.session.configOptions = configOptions;
+				}
+			} catch (error) {
+				this.deps.log(`Could not set "${id}" to "${value}" on run ${run.id} (${error instanceof Error ? error.message : String(error)}).`, 'warn');
+			}
+		}
+		run.appliedApproval = level;
 	}
 
 	/** Sets the effort a child was asked for through the agent's effort option, as a chat does; a value the option does not offer is ignored. */

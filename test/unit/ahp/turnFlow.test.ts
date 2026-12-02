@@ -113,6 +113,19 @@ describe('AHP turns through the engine', () => {
 		expect(textOf(chatState(server, chat).turns[0] as never)).toContain('allow_once');
 	});
 
+	it('answers a permission itself once the session is set to Allow all', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { approval: 'allowAll' } } as unknown as StateAction);
+		await client.waitFor(has('session/configChanged'));
+		const turnId = ask(client, chat, 'permission');
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		expect(textOf(chatState(server, chat).turns[0] as never)).toContain('allow_once');
+		expect(types(client)).not.toContain('chat/toolCallReady');
+	});
+
 	it('cancels the running turn', async () => {
 		const server = await started('slow');
 		const client = await open(server);
