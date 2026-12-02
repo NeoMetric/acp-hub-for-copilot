@@ -16,6 +16,8 @@ Rules:
 - Share code only when you are certain it will never need to differ between the paths. When in doubt, keep a copy per path.
 - A change for one path must leave the other path's behaviour byte-for-byte the same, and its tests must prove that.
 - The AHP path is `src/hosts/ahp`, `src/engine/agentRuns` and `src/adapters/native`. `test/unit/pathBoundary.test.ts` fails if either path imports the other.
+- On the AHP path, an agent's permission behaviour is data in `registry/agents.json` (`sessionModes`), never code per agent. Autopilot is the hub's own loop, the same for every agent.
+- The only model text the hub writes on the AHP path is the `task_complete` description, the Autopilot nudge and the handoff framing line, all neutral.
 - `/v1/runs` is dormant. It is not a client of either path; do not build on it.
 
 ## The server stays client-neutral

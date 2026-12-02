@@ -74,4 +74,12 @@ describe('the chat-completions and AHP paths stay apart', () => {
 		const forbidden = (target: string) => ahpFolders.some((folder) => inFolder(folder)(target));
 		expect(offenders(chatFiles, forbidden)).toEqual([]);
 	});
+
+	it('AHP code names no client', () => {
+		const named = ahpFolders.flatMap(tsFilesUnder).filter((file) => {
+			const text = fs.readFileSync(path.join(root, file), 'utf8').split('@microsoft/agent-host-protocol').join('');
+			return /vscode|copilot/i.test(text);
+		});
+		expect(named).toEqual([]);
+	});
 });
