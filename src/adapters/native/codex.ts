@@ -1,5 +1,6 @@
 import type { AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { ensureCodexHome } from '../codexHome';
+import { findCodexBinary, scanCodexApps, type ScannedApp } from './codexApps';
 import type { NativeHooks } from './hooks';
 import { mergeInto } from './merge';
 
@@ -62,4 +63,16 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	return { systemPrompt: { mode: 'append', content: [{ type: 'text', text: input.systemPromptAppend }] } };
 }
 
-export const codexNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams };
+/** Asks `codex app-server` of the account's home, so no turn is started. */
+function scanApps(ctx: LaunchContext, timeoutMs: number): Promise<ScannedApp[]> {
+	const env: Record<string, string> = {};
+	for (const [name, value] of Object.entries(process.env)) {
+		if (value !== undefined && !KEY_VARIABLES.includes(name)) {
+			env[name] = value;
+		}
+	}
+	env.CODEX_HOME = ensureCodexHome(ctx.storageDir);
+	return scanCodexApps({ command: findCodexBinary(ctx.entryPath), args: ['app-server'], env, timeoutMs });
+}
+
+export const codexNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams, scanApps };

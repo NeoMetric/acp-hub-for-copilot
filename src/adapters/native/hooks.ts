@@ -1,4 +1,5 @@
-import type { AgentAdapter, AgentSettings, SessionParamsInput } from '../../core/adapter';
+import type { AgentAdapter, AgentSettings, LaunchContext, SessionParamsInput } from '../../core/adapter';
+import type { ScannedApp } from './codexApps';
 
 /**
  * The hooks of one agent. `tools` is the account's switched-off fragment, read on every call;
@@ -7,4 +8,6 @@ import type { AgentAdapter, AgentSettings, SessionParamsInput } from '../../core
 export interface NativeHooks extends Pick<AgentAdapter, 'launch'> {
 	mergeConfig?(settings: AgentSettings, env: Record<string, string>, tools?: Record<string, unknown>): Record<string, string>;
 	sessionParams?(options: SessionParamsInput, tools?: Record<string, unknown>): Record<string, unknown>;
+	/** Lists the account's apps with no model call; only an agent that has apps takes it. */
+	scanApps?(ctx: LaunchContext, timeoutMs: number): Promise<ScannedApp[]>;
 }

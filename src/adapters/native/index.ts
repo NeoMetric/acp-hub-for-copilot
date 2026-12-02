@@ -2,6 +2,7 @@ import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionPar
 import { accountEnvironment, typeIdOf } from '../../core/accounts';
 import { claudeNativeHooks } from './claude';
 import { codexNativeHooks } from './codex';
+import type { ScannedApp } from './codexApps';
 import { googleNativeHooks } from './google';
 import type { NativeHooks } from './hooks';
 
@@ -10,6 +11,13 @@ const HOOKS: Record<string, NativeHooks> = {
 	codex: codexNativeHooks,
 	google: googleNativeHooks,
 };
+
+export type { ScannedApp } from './codexApps';
+
+/** How to list the apps of an account of this agent with no model call; undefined for an agent that has none. */
+export function scanAppsOf(typeId: string): ((ctx: LaunchContext, timeoutMs: number) => Promise<ScannedApp[]>) | undefined {
+	return HOOKS[typeId]?.scanApps;
+}
 
 /**
  * A copy of the adapter that runs the agent with its own defaults. An agent with no profile keeps its own hooks.
