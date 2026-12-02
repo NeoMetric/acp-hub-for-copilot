@@ -492,6 +492,70 @@ describe('switching agents mid-chat', () => {
 		expect(server.ahp.sessions.runOf(chat)?.runId).toBe(run?.runId);
 	});
 
+	it('fails the turn and clears the run when the model names no agent that can be found', async () => {
+		const server = await twoAgents();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		await askOn(client, chat, 'first words', 'mock/mock-1');
+		const old = server.ahp.sessions.runOf(chat);
+		await askOn(client, chat, 'second words', 'ghost/mock-1');
+
+		const error = client.actions().map(({ action }) => action as unknown as { type: string; part?: { error: { message: string } } }).find(action => action.type === 'chat/error');
+		expect(error?.part?.error.message).toMatch(/Unknown model "ghost\/mock-1"/);
+		expect(server.ahp.sessions.runOf(chat)).toBeUndefined();
+		expect(await server.runs.close(old?.runId as string)).toBe(false);
+
+		await askOn(client, chat, 'third words', 'mock/mock-1');
+		const fresh = server.ahp.sessions.runOf(chat);
+		expect(fresh?.runId).toBeTruthy();
+		expect(fresh?.runId).not.toBe(old?.runId);
+		expect(firstPrompt(server, chat).startsWith(FRAMING)).toBe(true);
+	});
+
+	it('keeps the run for a turn that names no model', async () => {
+		const server = await twoAgents();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		await askOn(client, chat, 'first words', 'mock/mock-1');
+		const run = server.ahp.sessions.runOf(chat);
+		const turnId = ask(client, chat, 'second words');
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		expect(server.ahp.sessions.runOf(chat)?.runId).toBe(run?.runId);
+	});
+
+	it('hands over the conversation when a same-agent reopen has no agent session to resume', async () => {
+		const server = await twoAgents();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		await askOn(client, chat, 'first words', 'mock/mock-1');
+		const old = server.ahp.sessions.runOf(chat);
+		await server.runs.close(old?.runId as string);
+		server.ahp.sessions.setRun(chat, { runId: old?.runId as string, agent: 'mock' });
+		await askOn(client, chat, 'second words', 'mock/mock-1');
+
+		expect(server.ahp.sessions.runOf(chat)?.runId).not.toBe(old?.runId);
+		const prompt = firstPrompt(server, chat);
+		expect(prompt.startsWith(FRAMING)).toBe(true);
+		expect(prompt).toContain('User: first words');
+	});
+
+	it('sends no handoff when a same-agent reopen resumes the saved session', async () => {
+		const server = await twoAgents();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		await askOn(client, chat, 'first words', 'mock/mock-1');
+		const old = server.ahp.sessions.runOf(chat);
+		expect(old?.agentSessionId).toBeTruthy();
+		await server.runs.close(old?.runId as string);
+		await askOn(client, chat, 'second words', 'mock/mock-1');
+
+		const run = server.ahp.sessions.runOf(chat);
+		expect(run?.runId).not.toBe(old?.runId);
+		const prompts = (server.runs.read(run?.runId as string)?.entries ?? []).filter(item => item.type === 'prompt') as Array<{ prompt: Array<{ text?: string }> }>;
+		expect(prompts[0].prompt.map(block => block.text)).toEqual(['second words']);
+	});
+
 	it('fails the turn when the agent switched to is turned off, and the next turn opens cleanly', async () => {
 		const server = await twoAgents(false);
 		const client = await open(server);

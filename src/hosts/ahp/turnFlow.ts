@@ -271,9 +271,8 @@ export class TurnFlow {
 	/** Reserves the chat's run for the turn, opening or reopening the run when there is none that can take it. */
 	private async begin(flow: Flow, chat: string, session: string, message: Message): Promise<{ runId: string; start: () => Promise<void> }> {
 		let stored = this.sessions.runOf(chat);
-		const wanted = message.model === undefined ? undefined : this.runs.agentKeyOf(message.model.id);
-		if (stored?.agent !== undefined && wanted !== undefined && wanted !== stored.agent) {
-			// The chat goes on with another agent: the old run is let go before the new one opens, so a failure to open leaves none behind.
+		if (stored?.agent !== undefined && message.model !== undefined && this.runs.agentKeyOf(message.model.id) !== stored.agent) {
+			// The chat goes on with another agent, or one that cannot be found: the old run is let go before the new one opens, so a failure to open leaves none behind.
 			this.sessions.setRun(chat, undefined);
 			await this.runs.close(stored.runId).catch((error: unknown) => this.log(`Could not close the run ${stored?.runId}: ${errorText(error)}`, 'debug'));
 			stored = undefined;
@@ -284,7 +283,7 @@ export class TurnFlow {
 		for (; ;) {
 			if (runId === undefined) {
 				runId = await this.open(flow, chat, session, message, stored?.agentSessionId);
-				// A run with no agent session to continue knows nothing of the chat so far.
+				// The new agent session has not seen the chat, so it gets the handoff whenever it has no saved session to resume.
 				handoff = stored?.agentSessionId === undefined ? handoffOf(this.channels.state<ChatState>(chat)?.turns ?? [], this.runs.handoffOptions()) : undefined;
 			}
 			try {
