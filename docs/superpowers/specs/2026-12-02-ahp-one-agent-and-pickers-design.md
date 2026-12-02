@@ -1,23 +1,28 @@
-# AHP: one agent, permissions and mode pickers, any ACP agent: design
+# AHP: one agent, permissions, Autopilot, any ACP agent: design
 
 Status: draft (2026-12-02). Follows `2026-12-02-ahp-native-agents-design.md` and its partial live check.
 
 ## Intent
 
-The live check of the AHP native agents worked, but showed three gaps in how the AHP path feels
-next to VS Code's own harnesses, and one cost:
+The live check of the AHP native agents worked, but showed gaps in how the AHP path feels next to
+VS Code's own harnesses, and one cost:
 
 - **One agent, not a dropdown of agents.** Today every agent is a separate AHP agent, so the user
   picks Claude or Codex before picking a model. The user wants one "ACP Hub" agent whose model
   list holds every model as `provider/model`.
-- **Permissions picker.** VS Code shows Manual / Assisted / Allow all for its own harnesses. The
-  AHP path shows nothing, so each agent runs in whatever approval mode its CLI starts in.
-- **Agent mode picker.** VS Code shows Interactive / Plan / Autopilot. The AHP path shows nothing.
+- **Permissions picker.** VS Code shows one for its own harnesses. The AHP path shows nothing, so
+  each agent runs in whatever approval mode its CLI starts in.
+- **Agent mode picker with Autopilot.** The user has used Copilot's Autopilot for over a year and
+  wants the same behaviour on every agent the hub runs.
 - **Cost: Codex was very slow.** Codex starts in its "Auto review" mode, which runs a second model
   call ("Guardian Review") before each tool call. One short task took 1m38s.
 
-And one demand that shapes all of it: **adding the Nth ACP agent later must need no new code.**
-Antigravity, which the AHP path leaves out today, is the test of that.
+Two demands shape all of it:
+
+- **Consistency.** Through the hub, every agent behaves the same way, as `AGENTS.md` loading
+  already does. Where agents differ, the hub drives the behaviour itself.
+- **The Nth agent needs no new code.** Antigravity, which the AHP path leaves out today, is the
+  test of that.
 
 ## Goals
 
@@ -27,35 +32,34 @@ Antigravity, which the AHP path leaves out today, is the test of that.
 - **Switching agents mid-chat works.** Picking a model of another agent continues the same chat on
   that agent. The new agent gets the conversation so far as text on its first message, built by
   the existing "Restored chat detail" settings (see Handoff).
-- **Permissions picker** with Manual and Allow all, on every agent. Manual is the default (user's
-  choice: those two are enough).
-- **Agent mode picker** with Interactive and Plan.
+- **Permissions picker** with Manual and Allow all, on every agent. Manual is the default.
+- **Mode picker** with Interactive and Autopilot, on every agent. Interactive is the default.
+  Autopilot follows Copilot's standard Autopilot loop, driven by the hub.
 - **Codex is fast.** Manual on Codex means its ask-first mode, not Auto review, which the hub never
   selects.
 - **Antigravity on the AHP path**, running with its CLI defaults like Claude and Codex.
 - **Any ACP agent works with no code.** An agent added to `registry/agents.json` (built-in or
-  manifest) runs on the AHP path with its CLI defaults, and the permissions picker works on it.
-  Mapping the pickers to its own modes, where it has them, is data in its registry entry.
+  manifest) runs on the AHP path with its CLI defaults, and both pickers work on it. Matching the
+  permission levels to its own modes, where it has them, is data in its registry entry.
 
 ## Non-goals
 
-- **Autopilot.** In VS Code it exists only for the Copilot harness, where the Copilot runtime keeps
-  the agent working until it calls a "task complete" tool and nudges it to continue otherwise, and
-  the host auto-answers the agent's questions instead of asking the user. VS Code itself leaves
-  Autopilot out for Codex, because Codex has only plan and default. No ACP agent has such a mode, and
-  the hub would have to write its own continue prompt, which it must not. Not offered.
-- **Assisted permissions.** Not offered (user's choice). Codex's "Auto review" is therefore never
-  selected.
-- **The Sandbox toggle.** Not offered (user's choice).
-- **Per-tool allow and deny lists** (VS Code's `permissions` key). Later.
+- **Plan mode.** The user does not use it. It can come later, as the agent's own plan mode.
+- **Assisted permissions** and the **Sandbox toggle.** Not offered (user's choice).
+- **Per-tool allow and deny lists** (the protocol's `permissions` key). Later.
+- **"Advanced Autopilot"**, where a separate model call judges whether the task is done. It costs a
+  model call per stop and needs a model the hub would have to choose.
+- **Autopilot's retry of failed requests and its tool-call limit.** The hub cannot tell a passing
+  error from a quota error for an arbitrary agent, and agents keep their own limits. Later, if
+  wanted.
 - **The chat-completions path.** Unchanged in every way, as before.
 - **A separate setting for the switch handoff.** It shares the restore settings (user's choice).
 
 ## Anti-goals
 
-- **Code per agent for the pickers.** If an agent needs a `switch` or an `if` to get a picker
-  working, the design has failed the "N agents" goal.
-- **A picker that silently does nothing.** When an agent cannot honour a level, the chat says so.
+- **Code per agent for the pickers or Autopilot.** If an agent needs a `switch` or an `if` to get
+  either working, the design has failed the "N agents" goal.
+- **An Autopilot that loops without end.** It must stop by itself (see the safety stops).
 - **Client knowledge in the server.** No VS Code or Copilot names, prompt text or conventions.
 
 ## Constraints
@@ -68,7 +72,7 @@ Antigravity, which the AHP path leaves out today, is the test of that.
   `src/adapters/native`) and the chat path (`src/engine/chat`, `src/hosts/http/server.ts`);
   `test/unit/pathBoundary.test.ts` must stay green with its allow-list unchanged.
 - **Client neutrality** (`.github/copilot-instructions.md`): no client names, text or parsing in
-  server code.
+  server code. See "Text the hub writes" for the one deliberate, neutral exception.
 - **Everything under `~/.acp-hub`**; AHP processes keep their records, logs and workspace under
   `<account folder>/ahp`.
 - **`/v1/runs` stays dormant.** Nothing is built on it.
@@ -76,25 +80,27 @@ Antigravity, which the AHP path leaves out today, is the test of that.
 
 ## Approaches considered
 
-1. **Per-agent code for the pickers.** Each native profile maps the picker levels to its agent's
-   modes in TypeScript. Easy for three agents, but every new agent needs code. Rejected: fails the
-   N-agents goal.
-2. **Generic hub policy only.** The hub answers the agent's permission requests itself (Allow all
-   approves, Manual forwards to the user) and never touches the agent's own modes. Works for any
-   agent with no data, but cannot fix Codex's Auto review (that mode reviews before it asks) and
-   cannot do Plan.
-3. **Generic hub policy plus a mode map as data (chosen).** The hub policy of 2 is the floor every
-   agent gets. An agent whose registry entry has a mode map also has its own modes set to match the
-   pickers, which fixes Codex, gives Plan where the agent has it, and costs a few lines of JSON per
-   agent. Chosen because it meets the N-agents goal and covers every case.
+**Permissions.**
 
-**Modes are the agent's own prompts.** A plan mode is mostly instructions to the model plus tool
-rules. Each agent that has one carries its own: Claude Code adds its plan-mode reminder itself when
-its `mode` is `plan`, Codex has built-in plan instructions for its `plan` collaboration mode, and
-VS Code's own harnesses only flip those switches. The hub does the same: it selects the agent's own
-mode and writes no mode prompt, so an agent with no plan mode simply has no Plan.
+1. **Per-agent code.** Each native profile maps the levels to its agent's modes in TypeScript.
+   Rejected: every new agent needs code.
+2. **Hub policy only.** The hub answers the agent's permission requests itself (Allow all approves,
+   Manual forwards) and never touches the agent's modes. Works for any agent, but cannot get Codex
+   out of Auto review, which reviews before it asks.
+3. **Hub policy plus a mode map as data (chosen).** The hub policy is the floor every agent gets.
+   An agent whose registry entry has a mode map also has its own mode set to match, which fixes
+   Codex and costs a few lines of JSON per agent.
 
-For the mid-chat switch: the user chose to allow it, with the handoff text built by the existing
+**Autopilot.**
+
+1. **The agent's own mode.** No ACP agent has a "keep going until done" mode, so this cannot be
+   consistent. Rejected.
+2. **Advanced Autopilot**, a judge model after each stop. Rejected (see Non-goals).
+3. **Copilot's standard Autopilot loop, driven by the hub (chosen, user's choice).** A completion
+   tool plus nudges when the agent stops without it, with safety stops. Works on any agent because
+   it needs only what every ACP agent has: prompts, stop reasons and MCP tools.
+
+**Mid-chat switch.** The user chose to allow it, with the handoff text built by the existing
 "Restored chat detail" option rather than verbatim, and one setting for both paths.
 
 ## Design
@@ -134,20 +140,37 @@ For the mid-chat switch: the user chose to allow it, with the handoff text built
   - `resume.transcriptMaxToolResultCharacters`, as the chat path uses it.
 - The code is the AHP path's own: a small builder in `src/engine/agentRuns` or `src/hosts/ahp`
   that follows the same rules. It may copy helpers from the chat path, never import them.
-- The framing line is neutral text, such as "The conversation so far in this chat:", followed by
-  the transcript. No client names. *(Builder's call: exact wording and layout.)*
+- A neutral framing line, such as "The conversation so far in this chat:", comes before the
+  transcript. *(Builder's call: exact wording and layout.)*
 - The control page's description of "Restored chat detail" is updated to say it also applies when a
   chat switches agents.
 
+### Picker keys
+
+The pickers are two session config properties, both `sessionMutable` and `chatMutable`, with labels
+and descriptions in neutral text written by the hub. The server knows them only as two neutral
+ideas: **approval** (`manual`, `allowAll`) and **mode** (`interactive`, `autopilot`).
+
+**The client names them.** The published Agent Host Protocol (`@microsoft/agent-host-protocol`
+1.1.0, the version the host speaks) defines no well-known config keys. The names VS Code draws as
+its permission and mode pickers (`autoApprove` with `default` / `autoApprove`, `mode` with
+`interactive` / `autopilot`) are VS Code's own convention, so they are client knowledge and must not
+be in server code.
+
+- The wire contract (`src/hosts/http/wire.ts`) gains a neutral, optional field on the report the
+  client already sends about itself (`ClientFoldersWire`, `PUT /v1/client/folders`): for each idea,
+  the property key and the value for each level. *(My call: riding on the existing report needs no
+  new route and no change to `server.ts`.)*
+- The VS Code extension (`src/hosts/vscode/ahpHost.ts`) fills it in with VS Code's names.
+- The server keeps the names the client last reported. Until a client reports any, it offers the two
+  properties under neutral keys of its own, such as `approval` and `agentMode`.
+- A chat's value wins over its session's value: the client may change either
+  (`chat/configChanged` or `session/configChanged`), and the protocol gives a chat no inheritance, so
+  the hub reads the chat's value first, then the session's, then the default.
+
 ### Permissions picker
 
-- **Session config property `autoApprove`**, values `default` (Manual) and `autoApprove` (Allow
-  all), default `default`, `sessionMutable` and `chatMutable`. Labels and descriptions are neutral
-  text written by the hub.
-- These key names are the Agent Host Protocol's own well-known config keys (declared in the
-  protocol's common `sessionConfigKeys`, "names that the platform itself consumes"), alongside
-  messages like `chat/toolCallReady` that the host already speaks. They are protocol vocabulary,
-  not client knowledge, so the server uses them directly. *(My call; see "Open for the user".)*
+- **Approval**: Manual (default) and Allow all.
 - **What each level does**, in order:
   1. If the agent's registry entry maps the level (see Mode map), the hub sets those config
      options on the agent's session.
@@ -160,58 +183,97 @@ For the mid-chat switch: the user chose to allow it, with the handoff text built
 - **A change mid-turn** applies to the hub's policy at once: the hub reads the chat's current value
   each time a permission request arrives. The agent's own options are set before the next turn.
   *(My call.)*
-- **While in Plan, the hub forwards every request to the user, even under Allow all,** so the
-  agent's "leave plan and start" prompt is always the user's to answer. *(My call.)*
 - **Subagents** (child runs opened by the hub's `task` tool) take the parent chat's permission level,
-  mapped onto the child's own agent, and always run as Interactive. *(My call: a Codex child of an
-  Allow all chat must not fall back to Auto review, and a child in Plan could not do its task.)*
-
-### Agent mode picker
-
-- **Session config property `mode`**, values `interactive` and `plan`, default `interactive`,
-  `sessionMutable` and `chatMutable`.
-- Plan sets the permission options, then the agent's `plan` options on top. Interactive sets the
-  agent's `interactive` options (if any), then the permission options. An agent whose plan lives
-  in its own option (Codex's `collaboration_mode`) needs an `interactive` entry to undo it; an agent
-  whose plan shares the permission option (Claude, Antigravity) needs none.
-- **The agent may leave Plan by itself** (Claude does once its plan is approved). When the agent
-  reports that an option the `plan` entry set no longer holds the plan value, the hub sets the
-  chat's `mode` back to `interactive`, so the picker follows the agent. Data only, no per-agent code.
-  *(My call.)*
-- An agent with no plan mapping ignores Plan, and the chat shows a one-line notice once per chat and
-  agent.
+  mapped onto the child's own agent. *(My call: a Codex child of an Allow all chat must not fall back
+  to Auto review.)*
 
 ### Mode map (registry data)
 
 An optional `sessionModes` field on an agent in `registry/agents.json`. Each level names the ACP
-session config options to set, as option id to value. Any level may be left out.
+session config options to set, as option id to value. Either level may be left out.
 
 ```json
 "sessionModes": {
 	"manual":   { "mode": "default" },
-	"allowAll": { "mode": "bypassPermissions" },
-	"plan":     { "mode": "plan" },
-	"interactive": { }
+	"allowAll": { "mode": "bypassPermissions" }
 }
 ```
 
 Values for the three built-in agents, from their ACP adapters:
 
-| Level | Claude (`mode`) | Codex | Antigravity (`mode`) |
+| Level | Claude (`mode`) | Codex (`mode`) | Antigravity (`mode`) |
 |---|---|---|---|
-| Manual | `default` | `mode`: `workspace-write` | `default` |
-| Allow all | `bypassPermissions` | `mode`: `agent-full-access` | none: hub auto-approves |
-| Plan | `plan` | `collaboration_mode`: `plan` | `plan` |
-| Interactive | none | `collaboration_mode`: `default` | none |
+| Manual | `default` | `workspace-write` | `default` |
+| Allow all | `bypassPermissions` | `agent-full-access` | none: hub auto-approves |
 
-- **When options are set:** when a run's session opens, and before a turn whose chat's
-  `autoApprove` or `mode` value changed since the last turn. Set with `setConfigOption`, one call per
-  option. An option or value the session does not offer is skipped with a debug log line, and the
-  level then behaves as if unmapped (for Plan, with its notice).
+- **When options are set:** when a run's session opens, and before a turn whose chat's approval
+  value changed since the last turn. Set with `setConfigOption`, one call per option.
+  An option or value the session does not offer is skipped with a debug log line; the hub policy
+  still applies.
 - The field is read only by the AHP path. `RegistryAgent` in `src/core/vendors.ts` gains the optional
   field; the chat path never reads it, so it is untouched.
 - *(Builder's call: confirm each value against the live adapter before writing it, as was done for
   Antigravity; drop any that does not exist.)*
+
+### Autopilot
+
+The hub copies Copilot's standard Autopilot loop. It needs nothing from an agent beyond what every
+ACP agent has, so it works the same on all of them.
+
+- **Mode**: Interactive (default) and Autopilot.
+- **Completion tool.** Every AHP run's hub tools (beside `task`, `read_agent` and the rest, on the
+  tool bridge) include a `task_complete` tool with an optional `summary` string. Its description
+  says: call it only when the whole task is done and verified, after a short text summary; not while
+  steps remain, after an unresolved error, or with untested changes. Calling it returns a short
+  acknowledgement and marks the turn complete; in Interactive nothing else happens. The call is not
+  shown in the chat, as in Copilot.
+- **Why always offered.** Some agents read their tool list only when a session opens (the chat path
+  reopens sessions to change tools for that reason), so a tool added when the user switches to
+  Autopilot mid-chat might never be seen. Offering it always makes a mode switch take effect at once
+  on every agent, with no session reopen. The cost is that agents may call it at the end of
+  Interactive turns too, which is hidden and harmless. *(My call.)*
+- **The loop.** Each user turn may send the agent several prompts, in the run service's existing
+  follow-up loop (the one that tells the agent a background child has finished). When the agent's
+  prompt ends with stop reason `end_turn`, `max_tokens` or `max_turn_requests`, the chat is in
+  Autopilot, and `task_complete` has not been called in this turn, the hub sends a **nudge** prompt
+  and the turn goes on. `cancelled` and `refusal` never get a nudge.
+- **The nudge** says, in the hub's own neutral words: the task is not marked complete; do not
+  repeat the previous answer, pick up where you left off; stop planning and implement; decide open
+  questions yourself rather than asking; work around errors; when truly done, write a short summary
+  and call `task_complete`.
+- **Safety stops:**
+  - if the agent's answer to a nudge made no tool calls, the turn ends (Copilot's rule: it is
+    effectively done, and more nudges only waste tokens);
+  - at most 10 nudges in one user turn. *(My call. Copilot resets its nudge count whenever the
+    agent does real work and is bounded in the end by its tool-call limit, which the hub does not
+    have; a fixed cap per user turn is the simple bound. Each nudge gives the agent a whole turn of
+    its own, so 10 is plenty for long tasks.)*
+- **When to nudge.** Any stop without `task_complete` is nudged, so an agent that stops to ask
+  "shall I go on?" is told to decide and keep going. *(My call. Copilot's VS Code loop treats a
+  stop that ends in text as done, but its CLI runtime nudges every stop without the tool; the user
+  wants agents kept going, and the safety stops bound the cost.)*
+- **What the user sees.** Each nudge shows one short line in the turn, such as "Autopilot: task not
+  marked complete, continuing". The nudge prompt itself is not shown as a user message.
+- **Questions.** An agent asking a structured question through ACP is already declined by the hub;
+  an agent asking in plain text gets a nudge that tells it to decide. Question tools the client runs
+  itself are the client's to handle; it sees the chat's mode value as it sees the approval value.
+- **Within permissions.** Autopilot does not change the permission level. Under Manual, approval
+  prompts still wait for the user, as in Copilot.
+- **Mode changes** apply from the next agent prompt. Switching to Interactive mid-turn lets the
+  turn end at the agent's next stop.
+- **Subagents** never run in Autopilot; their parent's loop goes on while they work. *(My call.)*
+- **Where it lives.** In `src/engine/agentRuns` (the follow-up loop and hub tools are there),
+  reading the chat's mode through what the AHP host passes with each turn. *(Builder's call: the
+  exact shape of that per-turn field.)*
+
+### Text the hub writes
+
+The server rule says the client owns the prompt and the server writes no text of its own. This
+design adds three neutral texts the hub writes for the model, as a deliberate exception that names
+no client: the `task_complete` tool description, the Autopilot nudge, and the handoff framing line.
+They exist because the hub, not the client, drives Autopilot and the agent switch. They are written
+in the hub's own words, not copied from Copilot. `AGENTS.md` and `.github/copilot-instructions.md`
+gain one line naming these as the only hub-written model text on the AHP path.
 
 ### Every agent on the AHP path
 
@@ -225,25 +287,36 @@ Values for the three built-in agents, from their ACP adapters:
   (`_meta.antigravity.systemPrompt.append`). It may call exported helpers from
   `src/adapters/google.ts`, but must not change that file's behaviour for the chat path.
 - Claude and Codex keep their profiles. Codex's starting mode is set by the mode map (Manual:
-  `workspace-write`), which is what ends the Guardian Review slowness by default.
+  `workspace-write`), which is what ends the Guardian Review slowness.
 
-### Rules file
+### Rules files
 
-`AGENTS.md` gains one line under "Two paths, kept apart": an agent's AHP picker behaviour is data in
-`registry/agents.json`, never code per agent.
+- `AGENTS.md`, under "Two paths, kept apart": an agent's AHP permission behaviour is data in
+  `registry/agents.json`, never code per agent; Autopilot is the hub's own loop, the same for every
+  agent.
+- The hub-written text exception above, in both rules files.
 
 ## Testing
 
-- Unit tests for: one root agent with every model and its name; the switch (close, fresh run,
-  handoff on the first turn only, no handoff on same-agent model change); the handoff builder in
-  compact and full with the size limits; each permission level with and without a mapping (hub
-  auto-approve on Allow all, notice on unmapped Plan); options re-set only when the
-  value changed; a manifest agent offered on the AHP path; the Antigravity profile writing no agent
-  file; a child run taking the parent's level as Interactive; the picker following an agent that
-  leaves Plan; Interactive undoing Codex's plan option; Allow all still forwarding while in Plan.
+- Unit tests for:
+  - one root agent with every model and its name;
+  - the switch: close, fresh run, handoff on the first turn only, none on a same-agent model change;
+  - the handoff builder in compact and full, with the size limits;
+  - each permission level with and without a mapping, including hub auto-approve on Allow all;
+  - options re-set only when the value changed;
+  - a child run taking the parent's permission level;
+  - a manifest agent offered on the AHP path;
+  - the Antigravity profile writing no agent file;
+  - Autopilot: `task_complete` ends the turn; a stop without it gets a nudge; no nudge on
+    `cancelled` or `refusal`; a nudge answered without tool calls ends the turn; at most 10
+    nudges per user turn; Interactive sends no nudge and ignores a `task_complete` call;
+    children never nudged;
+  - picker names: the client's reported names are used when present, the neutral ones otherwise;
+    a chat's value wins over its session's.
 - `chatPathFrozen.test.ts` and `pathBoundary.test.ts` unchanged and green.
 - **Live check with the user** in the test environment: one agent with all models; Codex in Manual
-  without Guardian Review; Allow all runs without prompts; Plan on Claude; a Claude → Codex switch
+  without Guardian Review; Allow all runs without prompts; Autopilot keeps Claude, Codex and
+  Antigravity going on a multi-step task and stops at `task_complete`; a Claude → Codex switch
   mid-chat that knows the earlier conversation; Antigravity answering with `AGENTS.md` loaded.
   Plus the checks left from the previous live check (Codex child chat, reload keeps history,
   Copilot through chat-completions unchanged).
@@ -251,13 +324,7 @@ Values for the three built-in agents, from their ACP adapters:
 ## Left to the builder
 
 - Where the handoff builder and the mode-map reader live inside the AHP path.
-- Exact labels, descriptions and notice wording (neutral, short).
+- Exact labels, descriptions, notice lines and the wording of the three hub texts (neutral, short).
 - How the AHP host reads the three restore settings (a getter handed in by the composition is the
   expected shape).
 - Model name format details and ordering ties.
-
-## Open for the user
-
-- **Protocol keys.** This design uses the AHP keys `autoApprove` and `mode` directly, as protocol
-  vocabulary. The alternative is for the client to tell the server which key names to use through a
-  neutral wire field, as it reports its folders today. It is more code for the same result.
