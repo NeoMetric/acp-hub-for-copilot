@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { scanAppsOf } from '../../../src/adapters/native';
-import { scanCodexApps, type ScannedApp } from '../../../src/adapters/native/codexApps';
+import { killProcessTree, scanCodexApps, type ScannedApp } from '../../../src/adapters/native/codexApps';
 
 const fixture = path.resolve(__dirname, '../../fixtures/fake-codex-app-server.cjs');
 
@@ -67,6 +67,25 @@ describe('scanCodexApps', () => {
 		const error = scan('error');
 		await expect(error.result).rejects.toThrow(/status failed/);
 		expect(await gone(error.pid())).toBe(true);
+	});
+
+	it.skipIf(process.platform !== 'win32')('a failed scan removes the whole process tree on Windows', async () => {
+		const killed: number[] = [];
+		let pid = 0;
+		const result = scanCodexApps({
+			command: process.execPath,
+			args: [fixture],
+			env: { ...(process.env as Record<string, string>), FAKE_MODE: 'hang' },
+			timeoutMs: 300,
+			onSpawn: id => (pid = id),
+			killTree: (id, fallback) => {
+				killed.push(id);
+				killProcessTree(id, fallback);
+			},
+		});
+		await expect(result).rejects.toThrow(/timed out/);
+		expect(killed).toEqual([pid]);
+		expect(await gone(pid)).toBe(true);
 	});
 
 	it('the process is gone after a good scan', async () => {

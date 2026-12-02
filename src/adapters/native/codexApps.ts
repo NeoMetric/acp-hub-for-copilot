@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
@@ -17,6 +17,8 @@ export interface ScanOptions {
 	readonly timeoutMs: number;
 	/** Called with the process id once the process has started. */
 	readonly onSpawn?: (pid: number) => void;
+	/** Removes a process and its children on Windows; `fallback` kills the process alone. A seam for tests. */
+	readonly killTree?: (pid: number, fallback: () => void) => void;
 }
 
 const CLIENT_VERSION = '1';
@@ -67,10 +69,20 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 			if (exited || child.pid === undefined) {
 				return;
 			}
-			stopTimer = setTimeout(() => {
+			const kill = (): void => {
+				if (process.platform === 'win32') {
+					// Killing the parent alone would leave the stdio servers it started, and its exit must not cancel this.
+					(options.killTree ?? killProcessTree)(child.pid!, () => child.kill());
+					return;
+				}
 				child.kill();
-				stopTimer = setTimeout(() => forceKill(child), EXIT_GRACE_MS);
-			}, polite ? EXIT_GRACE_MS : 0);
+				stopTimer = setTimeout(() => child.kill('SIGKILL'), EXIT_GRACE_MS);
+			};
+			if (polite) {
+				stopTimer = setTimeout(kill, EXIT_GRACE_MS);
+			} else {
+				kill();
+			}
 		}
 
 		function fail(error: Error): void {
@@ -133,13 +145,9 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 	});
 }
 
-function forceKill(child: ChildProcess): void {
-	if (process.platform === 'win32' && child.pid !== undefined) {
-		// Kills the whole tree, so a stdio server the app-server started goes too.
-		spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'));
-		return;
-	}
-	child.kill('SIGKILL');
+/** Kills the process and every child it started, so a stdio server of the app-server goes too. */
+export function killProcessTree(pid: number, fallback: () => void): void {
+	spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', fallback);
 }
 
 function groupApps(installed: Record<string, unknown>, status: Record<string, unknown>): ScannedApp[] {
