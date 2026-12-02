@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ACP Hub: tools mockups</title>
+<style>
+@font-face { font-family: "Geist"; src: url("file:///C:/Users/cnmid/repos/acp-hub-for-copilot/media/fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; }
+@font-face { font-family: "Geist Mono"; src: url("file:///C:/Users/cnmid/repos/acp-hub-for-copilot/media/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; }
+:root {
+	--ground: #f6f6f4; --panel: #fff; --ink: #18181b; --mute: #71717a; --line: #e4e4e7;
+	--off: #d4d4d8; --chip: #f4f4f5; --hover: #f4f4f5; --sig: #ff5a1f; --sig-ink: #c2410c; --sig-tint: #fff4ee; --ok: #16a34a;
+	--ui: "Geist", system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+::selection { background: var(--ink); color: var(--panel); }
+body { margin: 0; background: #e9e9e6; font: 13px/1.45 var(--ui); color: var(--ink); font-variant-numeric: tabular-nums; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 32px 24px 80px; }
+.intro h1 { font-size: 22px; letter-spacing: -0.02em; margin: 0 0 6px; }
+.intro p { margin: 0 0 4px; color: var(--mute); max-width: 72ch; }
+.concept { margin-top: 40px; }
+.concept > h2 { font-size: 16px; margin: 0 0 4px; letter-spacing: -0.01em; }
+.concept > p { margin: 0 0 14px; color: var(--mute); max-width: 80ch; }
+.concept > p b { color: var(--ink); font-weight: 600; }
+.frame { background: var(--ground); border: 1px solid #d4d4d8; border-radius: 10px; overflow: hidden; }
+.pair { display: grid; gap: 20px; }
+.pair .narrow { width: 340px; }
+
+.topbar { display: flex; align-items: center; gap: 18px; background: var(--panel); border-bottom: 1px solid var(--line); padding: 0 20px; height: 48px; }
+.brand { font-weight: 650; letter-spacing: -0.01em; white-space: nowrap; }
+.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tabs button { font: inherit; background: none; border: 0; color: var(--mute); padding: 6px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.tabs button:hover { background: var(--hover); color: var(--ink); }
+.tabs button[aria-current] { color: var(--ink); font-weight: 600; background: var(--chip); }
+.status { margin-left: auto; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.status .mono { color: var(--mute); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.ok { background: var(--ok); }
+.dot.sig { background: var(--sig); }
+.mono { font-family: var(--mono); font-size: 12px; }
+.attention { display: flex; align-items: center; gap: 10px; background: var(--sig-tint); border-bottom: 1px solid #fbd5c2; padding: 8px 20px; color: var(--sig-ink); }
+.attention b { font-weight: 600; }
+.attention .btn { margin-left: auto; }
+.page { padding: 20px; }
+.title { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.title h3 { font-size: 18px; margin: 0; letter-spacing: -0.02em; }
+.lead { color: var(--mute); margin: 0 0 16px; max-width: 75ch; }
+.sub { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 16px; }
+.sub button { font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--mute); padding: 6px 10px 8px; cursor: pointer; }
+.sub button[aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
+
+.btn { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 4px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn:hover { background: var(--hover); }
+.btn.sig { background: var(--sig); border-color: var(--sig); color: #fff; }
+.btn svg { width: 13px; height: 13px; }
+button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.phead { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.phead h4 { margin: 0; font-size: 14px; }
+.phead .meta { color: var(--mute); font-size: 12px; }
+.phead .btn { margin-left: auto; }
+.group { padding: 4px 0 6px; }
+.group + .group { border-top: 1px solid var(--line); }
+.ghead { display: flex; justify-content: space-between; padding: 8px 14px 2px; font-size: 12px; color: var(--mute); }
+.ghead b { color: var(--ink); font-weight: 600; }
+.row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding: 6px 14px; }
+.row:hover { background: var(--hover); }
+.row .name { min-width: 0; }
+.row .name span { display: block; }
+.row .name .ids { color: var(--mute); font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { color: var(--mute); font-size: 12px; }
+.req { font-size: 11px; color: var(--mute); border: 1px solid var(--line); border-radius: 14px; padding: 1px 8px; }
+.new { font-size: 11px; color: var(--sig-ink); background: var(--sig-tint); border-radius: 14px; padding: 1px 8px; }
+.sw { width: 30px; height: 18px; border-radius: 9px; border: 0; background: var(--off); position: relative; cursor: pointer; padding: 0; flex: none; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .16s cubic-bezier(.2,.8,.2,1); }
+.sw[aria-checked="true"] { background: var(--ink); }
+.sw[aria-checked="true"]::after { transform: translateX(12px); }
+.sw:disabled { opacity: .45; cursor: not-allowed; }
+.pfoot { border-top: 1px solid var(--line); padding: 10px 14px; color: var(--mute); font-size: 12px; }
+.empty { padding: 18px 14px 20px; color: var(--mute); }
+.empty b { color: var(--ink); font-weight: 600; display: block; margin-bottom: 2px; }
+.note { display: flex; gap: 8px; align-items: center; color: var(--mute); font-size: 12px; margin-top: 14px; }
+.note svg { width: 14px; height: 14px; flex: none; }
+
+.seg { display: inline-flex; background: var(--chip); border-radius: 7px; padding: 2px; }
+.seg button { font: inherit; font-size: 12px; border: 0; background: none; color: var(--mute); padding: 4px 10px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: 12px; color: var(--mute); font-weight: 500; }
+td.c, th.c { text-align: center; width: 120px; }
+tr.sect td { background: var(--chip); font-size: 12px; color: var(--mute); font-weight: 600; }
+.na { color: var(--mute); }
+
+.narrow .topbar { padding: 0 12px; gap: 10px; }
+.narrow .page { padding: 12px; }
+.narrow .attention { padding: 8px 12px; }
+.narrow .grid { grid-template-columns: 1fr; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="intro">
+	<h1>Tools on the control page: three ways</h1>
+	<p>All three keep tools off the Agents tab and show them only for the agent host path. Chat completions never carries agent tools, so it has nothing to show there.</p>
+	<p>The Codex figures come from your own session today. Antigravity shows the empty state, because it doesn't report its tools.</p>
+</div>
+
+<section class="concept">
+	<h2>A. One tab per path (recommended)</h2>
+	<p>Shared things stay top level: <b>Agents</b> (install, sign in), <b>Usage</b>, <b>Docs</b>, <b>Server settings</b>. Each path gets one tab: <b>Chat completions</b> holds today's Models page; <b>Agent host</b> holds Tools and the session defaults (Allow all, Interactive). Least change to what you know, and every setting sits under the path it affects.</p>
+	<div class="pair">
+	<div class="frame">
+		<header class="topbar">
+			<div class="brand">ACP Hub</div>
+			<nav class="tabs"><button>Agents</button><button>Chat completions</button><button aria-current="page">Agent host</button><button>Usage</button><button>Docs</button><button>Server settings</button></nav>
+			<div class="status"><span class="dot ok"></span><b>Running</b><span class="mono">127.0.0.1:8792</span></div>
+		</header>
+		<div class="attention"><span class="dot sig"></span><span><b>Codex has a new app since the last start: Metricool.</b> It's on, like everything the agent ships with.</span><button class="btn sig">Review</button></div>
+		<div class="page">
+			<div class="title"><h3>Agent host</h3></div>
+			<p class="lead">For chats your editor runs through the agent host. The hub found these tools when it started. Changes apply to new chats; a chat that's already open keeps its tools.</p>
+			<div class="sub"><button aria-current="page">Tools</button><button>Defaults</button></div>
+			<div class="grid">
+				<section class="panel">
+					<div class="phead"><h4>Codex</h4><span class="meta">212 tools · found 17:58</span><button class="btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.5H11"/></svg>Look again</button></div>
+					<div class="group">
+						<div class="ghead"><b>Built in</b><span>5 of 6 on</span></div>
+						<div class="row"><div class="name"><span>Shell and files</span><span class="ids">exec · apply_patch · write_stdin</span></div><span class="req">Required</span><button class="sw" role="switch" aria-checked="true" disabled aria-label="Shell and files"></button></div>
+						<div class="row"><div class="name"><span>Web search</span><span class="ids">web__run</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="true" aria-label="Web search"></button></div>
+						<div class="row"><div class="name"><span>Image generation</span><span class="ids">image_gen__imagegen</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="false" aria-label="Image generation"></button></div>
+						<div class="row"><div class="name"><span>Sub-agents</span><span class="ids">spawn_agent · send_message · wait_agent …</span></div><span class="count">6</span><button class="sw" role="switch" aria-checked="true" aria-label="Sub-agents"></button></div>
+						<div class="row"><div class="name"><span>Goals</span><span class="ids">create_goal · get_goal · update_goal</span></div><span class="count">3</span><button class="sw" role="switch" aria-checked="true" aria-label="Goals"></button></div>
+						<div class="row"><div class="name"><span>Browser and computer use</span><span class="ids">browser_use · computer_use</span></div><span class="count">2</span><button class="sw" role="switch" aria-checked="true" aria-label="Browser and computer use"></button></div>
+					</div>
+					<div class="group">
+						<div class="ghead"><b>Apps from your ChatGPT account</b><span>3 of 7 on</span></div>
+						<div class="row"><div class="name"><span>GitHub</span></div><span class="count">93</span><button class="sw" role="switch" aria-checked="true" aria-label="GitHub"></button></div>
+						<div class="row"><div class="name"><span>InVideo</span></div><span class="count">66</span><button class="sw" role="switch" aria-checked="false" aria-label="InVideo"></button></div>
+						<div class="row"><div class="name"><span>ChatGPT Pages and Spaces</span></div><span class="count">44</span><button class="sw" role="switch" aria-checked="false" aria-label="ChatGPT Pages and Spaces"></button></div>
+						<div class="row"><div class="name"><span>Sites</span></div><span class="count">26</span><button class="sw" role="switch" aria-checked="false" aria-label="Sites"></button></div>
+						<div class="row"><div class="name"><span>Pets</span></div><span class="count">11</span><button class="sw" role="switch" aria-checked="false" aria-label="Pets"></button></div>
+						<div class="row"><div class="name"><span>Metricool</span></div><span class="new">New</span><button class="sw" role="switch" aria-checked="true" aria-label="Metricool"></button></div>
+						<div class="row"><div class="name"><span>Account tools</span><span class="ids">plugin management · safety settings · documents</span></div><span class="count">14</span><button class="sw" role="switch" aria-checked="true" aria-label="Account tools"></button></div>
+					</div>
+					<div class="pfoot">147 tools off. Your editor's own tools are chosen in your editor.</div>
+				</section>
+				<section class="panel">
+					<div class="phead"><h4>Claude</h4><span class="meta">17 tools · found 17:58</span><button class="btn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.5H11"/></svg>Look again</button></div>
+					<div class="group">
+						<div class="ghead"><b>Built in</b><span>4 of 5 on</span></div>
+						<div class="row"><div class="name"><span>Shell and files</span><span class="ids">Bash · Read · Edit · Write · Glob · Grep</span></div><span class="req">Required</span><button class="sw" role="switch" aria-checked="true" disabled aria-label="Shell and files"></button></div>
+						<div class="row"><div class="name"><span>Web</span><span class="ids">WebFetch · WebSearch</span></div><span class="count">2</span><button class="sw" role="switch" aria-checked="true" aria-label="Web"></button></div>
+						<div class="row"><div class="name"><span>Sub-agents</span><span class="ids">Task</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="true" aria-label="Sub-agents"></button></div>
+						<div class="row"><div class="name"><span>To-do list</span><span class="ids">TodoWrite</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="true" aria-label="To-do list"></button></div>
+						<div class="row"><div class="name"><span>Notebooks</span><span class="ids">NotebookEdit</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="false" aria-label="Notebooks"></button></div>
+						<div class="row"><div class="name"><span>Plan mode</span><span class="ids">ExitPlanMode</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="true" aria-label="Plan mode"></button></div>
+					</div>
+					<div class="pfoot">1 tool off.</div>
+				</section>
+				<section class="panel">
+					<div class="phead"><h4>Antigravity</h4><span class="meta">not reported</span></div>
+					<div class="empty"><b>Antigravity doesn't list its tools.</b>Everything it ships with stays on. If a release starts reporting them, they show up here at the next start.</div>
+				</section>
+			</div>
+		</div>
+	</div>
+
+	<div class="frame narrow">
+		<header class="topbar">
+			<div class="brand">ACP Hub</div>
+			<nav class="tabs"><button>Agents</button><button>Chat completions</button><button aria-current="page">Agent host</button><button>Usage</button></nav>
+			<div class="status"><span class="dot ok" role="img" aria-label="Server running"></span></div>
+		</header>
+		<div class="attention"><span class="dot sig"></span><span><b>Codex has a new app: Metricool.</b></span><button class="btn sig">Review</button></div>
+		<div class="page">
+			<div class="title"><h3>Agent host</h3></div>
+			<div class="sub"><button aria-current="page">Tools</button><button>Defaults</button></div>
+			<div class="grid">
+				<section class="panel">
+					<div class="phead"><h4>Codex</h4><span class="meta">212 tools</span><button class="btn" aria-label="Look again"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.5H11"/></svg></button></div>
+					<div class="group">
+						<div class="ghead"><b>Built in</b><span>5 of 6</span></div>
+						<div class="row"><div class="name"><span>Shell and files</span></div><span class="req">Required</span><button class="sw" role="switch" aria-checked="true" disabled aria-label="Shell and files"></button></div>
+						<div class="row"><div class="name"><span>Web search</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="true" aria-label="Web search"></button></div>
+						<div class="row"><div class="name"><span>Image generation</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="false" aria-label="Image generation"></button></div>
+						<div class="row"><div class="name"><span>Sub-agents</span></div><span class="count">6</span><button class="sw" role="switch" aria-checked="true" aria-label="Sub-agents"></button></div>
+					</div>
+					<div class="group">
+						<div class="ghead"><b>ChatGPT apps</b><span>3 of 7</span></div>
+						<div class="row"><div class="name"><span>GitHub</span></div><span class="count">93</span><button class="sw" role="switch" aria-checked="true" aria-label="GitHub"></button></div>
+						<div class="row"><div class="name"><span>InVideo</span></div><span class="count">66</span><button class="sw" role="switch" aria-checked="false" aria-label="InVideo"></button></div>
+					</div>
+				</section>
+				<section class="panel"><div class="phead"><h4>Claude</h4><span class="meta">17 tools</span></div></section>
+			</div>
+		</div>
+	</div>
+	</div>
+	<p class="note"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4M8 5v.01"/></svg>Below the wide page: the same page in a 340 px VS Code panel. Tabs scroll, the tool names under each row drop, panels stack.</p>
+</section>
+
+<section class="concept">
+	<h2>B. A path switch in the top bar</h2>
+	<p>A two-way switch, <b>Chat completions | Agent host</b>, picks which path you're looking at, and the tabs follow it. The path is the first thing you see, but Agents and Usage appear under both, so the same page lives in two places.</p>
+	<div class="frame">
+		<header class="topbar">
+			<div class="brand">ACP Hub</div>
+			<div class="seg" role="group" aria-label="Path"><button aria-pressed="false">Chat completions</button><button aria-pressed="true">Agent host</button></div>
+			<nav class="tabs"><button>Agents</button><button aria-current="page">Tools</button><button>Defaults</button><button>Usage</button></nav>
+			<div class="status"><span class="dot ok"></span><b>Running</b><span class="mono">127.0.0.1:8792</span></div>
+		</header>
+		<div class="page">
+			<div class="title"><h3>Tools</h3></div>
+			<p class="lead">Found when the hub started. Changes apply to new chats.</p>
+			<div class="grid">
+				<section class="panel">
+					<div class="phead"><h4>Codex</h4><span class="meta">212 tools</span><button class="btn">Look again</button></div>
+					<div class="group">
+						<div class="ghead"><b>Built in</b><span>5 of 6 on</span></div>
+						<div class="row"><div class="name"><span>Web search</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="true" aria-label="Web search"></button></div>
+						<div class="row"><div class="name"><span>Image generation</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="false" aria-label="Image generation"></button></div>
+						<div class="row"><div class="name"><span>Sub-agents</span></div><span class="count">6</span><button class="sw" role="switch" aria-checked="true" aria-label="Sub-agents"></button></div>
+					</div>
+				</section>
+				<section class="panel">
+					<div class="phead"><h4>Claude</h4><span class="meta">17 tools</span><button class="btn">Look again</button></div>
+					<div class="group">
+						<div class="ghead"><b>Built in</b><span>4 of 5 on</span></div>
+						<div class="row"><div class="name"><span>Web</span></div><span class="count">2</span><button class="sw" role="switch" aria-checked="true" aria-label="Web"></button></div>
+						<div class="row"><div class="name"><span>Notebooks</span></div><span class="count">1</span><button class="sw" role="switch" aria-checked="false" aria-label="Notebooks"></button></div>
+					</div>
+				</section>
+				<section class="panel">
+					<div class="phead"><h4>Antigravity</h4><span class="meta">not reported</span></div>
+					<div class="empty"><b>Antigravity doesn't list its tools.</b>Everything it ships with stays on.</div>
+				</section>
+			</div>
+		</div>
+	</div>
+</section>
+
+<section class="concept">
+	<h2>C. Same tab as A, tools as one table</h2>
+	<p>One row per kind of tool, one column per agent, so you see at a glance what each agent can do. It reads well for built-in tools, which overlap. It reads badly for account apps, which only Codex has, so most of the table is empty.</p>
+	<div class="frame">
+		<header class="topbar">
+			<div class="brand">ACP Hub</div>
+			<nav class="tabs"><button>Agents</button><button>Chat completions</button><button aria-current="page">Agent host</button><button>Usage</button><button>Docs</button><button>Server settings</button></nav>
+			<div class="status"><span class="dot ok"></span><b>Running</b><span class="mono">127.0.0.1:8792</span></div>
+		</header>
+		<div class="page">
+			<div class="title"><h3>Agent host</h3></div>
+			<div class="sub"><button aria-current="page">Tools</button><button>Defaults</button></div>
+			<section class="panel">
+				<table>
+					<thead><tr><th>Tool</th><th class="c">Claude</th><th class="c">Codex</th><th class="c">Antigravity</th></tr></thead>
+					<tbody>
+						<tr class="sect"><td colspan="4">Built in</td></tr>
+						<tr><td>Shell and files</td><td class="c"><span class="req">Required</span></td><td class="c"><span class="req">Required</span></td><td class="c na">not reported</td></tr>
+						<tr><td>Web search and fetch</td><td class="c"><button class="sw" role="switch" aria-checked="true" aria-label="Claude web"></button></td><td class="c"><button class="sw" role="switch" aria-checked="true" aria-label="Codex web"></button></td><td class="c na">—</td></tr>
+						<tr><td>Sub-agents</td><td class="c"><button class="sw" role="switch" aria-checked="true" aria-label="Claude sub-agents"></button></td><td class="c"><button class="sw" role="switch" aria-checked="true" aria-label="Codex sub-agents"></button></td><td class="c na">—</td></tr>
+						<tr><td>Image generation</td><td class="c na">—</td><td class="c"><button class="sw" role="switch" aria-checked="false" aria-label="Codex images"></button></td><td class="c na">—</td></tr>
+						<tr><td>Notebooks</td><td class="c"><button class="sw" role="switch" aria-checked="false" aria-label="Claude notebooks"></button></td><td class="c na">—</td><td class="c na">—</td></tr>
+						<tr class="sect"><td colspan="4">Apps from an account</td></tr>
+						<tr><td>GitHub <span class="count">93</span></td><td class="c na">—</td><td class="c"><button class="sw" role="switch" aria-checked="true" aria-label="GitHub"></button></td><td class="c na">—</td></tr>
+						<tr><td>InVideo <span class="count">66</span></td><td class="c na">—</td><td class="c"><button class="sw" role="switch" aria-checked="false" aria-label="InVideo"></button></td><td class="c na">—</td></tr>
+						<tr><td>ChatGPT Pages and Spaces <span class="count">44</span></td><td class="c na">—</td><td class="c"><button class="sw" role="switch" aria-checked="false" aria-label="Pages"></button></td><td class="c na">—</td></tr>
+					</tbody>
+				</table>
+			</section>
+		</div>
+	</div>
+</section>
+</div>
+<script>
+document.querySelectorAll('.sw:not(:disabled)').forEach(b => b.addEventListener('click', () => b.setAttribute('aria-checked', b.getAttribute('aria-checked') === 'true' ? 'false' : 'true')));
+</script>
+</body>
+</html>
