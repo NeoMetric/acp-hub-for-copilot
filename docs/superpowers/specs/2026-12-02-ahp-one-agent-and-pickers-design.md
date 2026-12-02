@@ -204,7 +204,12 @@ Values for the three built-in agents, from their ACP adapters:
 | Level | Claude (`mode`) | Codex (`mode`) | Antigravity (`mode`) |
 |---|---|---|---|
 | Manual | `default` | `workspace-write` | `default` |
-| Allow all | `bypassPermissions` | `agent-full-access` | none: hub auto-approves |
+| Allow all | `bypassPermissions` | `agent-full-access` | none: hub auto-approves (1) |
+
+(1) Antigravity's allow-all is only a launch flag (`agy acp --dangerously-skip-permissions`), which
+would apply to every chat on its process, not one. Its ACP modes are `default`, `accept-edits` and
+`plan`. So for Antigravity, as for any agent without a per-session allow-all, the hub answers the
+permission requests itself.
 
 - **When options are set:** when a run's session opens, and before a turn whose chat's approval
   value changed since the last turn. Set with `setConfigOption`, one call per option.
