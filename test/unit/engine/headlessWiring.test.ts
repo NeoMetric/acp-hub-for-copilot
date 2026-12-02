@@ -192,6 +192,24 @@ describe('headless composition wiring', () => {
 		expect(composition.serviceOf('mock-late')).toBeUndefined();
 	});
 
+	it('drops the AHP agent of a removed account, so one re-added under the same id gets its own adapter', async () => {
+		const composition = accountGateway({}, 'win32');
+		const base = { ...composition.adapters[0], id: 'claude' };
+		const record = (name: string) => () => ({ id: 'claude-late', name, prefix: 'claude-late', aliases: [] });
+
+		composition.addAccountAdapter(accountAdapter(base, 'claude-late', record('First')));
+		const first = composition.nativeAgents.agentOf('claude-late');
+		expect(first?.adapter.displayName).toContain('First');
+
+		await composition.removeAccountAdapter('claude-late');
+		expect(composition.nativeAgents.agentOf('claude-late')).toBeUndefined();
+
+		composition.addAccountAdapter(accountAdapter(base, 'claude-late', record('Second')));
+		const second = composition.nativeAgents.agentOf('claude-late');
+		expect(second).not.toBe(first);
+		expect(second?.adapter.displayName).toContain('Second');
+	});
+
 	it('records a finished turn in the usage the page shows', async () => {
 		const composition = gateway();
 

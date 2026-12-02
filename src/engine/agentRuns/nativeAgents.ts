@@ -60,6 +60,12 @@ export class NativeAgents {
 		return agent;
 	}
 
+	/** Stops and drops the agent of an account that is gone, so an account added under the same id starts afresh. */
+	async forget(id: string): Promise<void> {
+		this.agents.get(id)?.dispose();
+		this.agents.delete(id);
+	}
+
 	async dispose(): Promise<void> {
 		for (const agent of this.agents.values()) {
 			agent.dispose();

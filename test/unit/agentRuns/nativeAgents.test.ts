@@ -132,6 +132,24 @@ describe('NativeAgents', () => {
 		expect(created[0].dispose).toHaveBeenCalledTimes(1);
 	});
 
+	it('forgets an agent: stops its process and builds the next one from the current adapter', async () => {
+		const { agents, created } = setup();
+		const old = agents.agentOf('claude')!;
+		await old.client();
+		const replacement = { ...adapters.claude, displayName: 'Claude 2' } as AgentAdapter;
+		adapters.claude = replacement;
+		try {
+			await agents.forget('claude');
+			expect(created[0].dispose).toHaveBeenCalledTimes(1);
+			const fresh = agents.agentOf('claude')!;
+			expect(fresh).not.toBe(old);
+			expect(fresh.adapter.displayName).toBe('Claude 2');
+			await expect(old.client()).rejects.toThrow();
+		} finally {
+			adapters.claude = { id: 'claude', displayName: 'Claude', vendor: 'anthropic', defaultSessionMode: 'bypass' } as unknown as AgentAdapter;
+		}
+	});
+
 	it('starts a new process after the client reports that it exited', async () => {
 		const { agents, created } = setup();
 		const agent = agents.agentOf('claude')!;

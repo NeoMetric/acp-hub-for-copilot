@@ -357,6 +357,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		services.delete(accountId);
 		reportedWindows.delete(accountId);
 		await service?.close();
+		await nativeAgents.forget(accountId);
 	};
 
 	/** The login programs waiting for a pasted code, by agent. */
