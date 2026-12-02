@@ -1,0 +1,548 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`accountAdapter(claude-2) on the chat-completions path > defaultSessionMode and disableBuiltInTools 1`] = `
+{
+  "defaultSessionMode": undefined,
+  "disableBuiltInTools": true,
+}
+`;
+
+exports[`accountAdapter(claude-2) on the chat-completions path > launch 1`] = `
+{
+  "args": [
+    "C:/agents/x/entry.js",
+  ],
+  "command": "<node>",
+  "env": {
+    "CLAUDE_AGENT_LOGS": "<storage>\\logs",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CONFIG_DIR": "<storage>\\claude-config",
+  },
+  "unsetEnv": [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+  ],
+}
+`;
+
+exports[`accountAdapter(claude-2) on the chat-completions path > mergeConfig 1`] = `
+{
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "86400000",
+  "CLAUDE_CODE_X": "1",
+  "CODEX_CONFIG": "{"a":1}",
+  "MCP_TOOL_TIMEOUT": "86400000",
+  "OPENAI_API_KEY": "k",
+}
+`;
+
+exports[`accountAdapter(claude-2) on the chat-completions path > mergeConfig 2`] = `
+{
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "86400000",
+  "CLAUDE_CODE_X": "1",
+  "CODEX_CONFIG": "{"a":1}",
+  "ENABLE_TOOL_SEARCH": "true",
+  "MCP_TOOL_TIMEOUT": "86400000",
+  "OPENAI_API_KEY": "k",
+}
+`;
+
+exports[`accountAdapter(claude-2) on the chat-completions path > sessionParams 1`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [],
+      },
+    },
+    "disableBuiltInTools": true,
+    "systemPrompt": {
+      "append": "S",
+    },
+  },
+}
+`;
+
+exports[`accountAdapter(claude-2) on the chat-completions path > sessionParams 2`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [
+          "Read",
+          "Bash",
+          "TaskStop",
+        ],
+      },
+    },
+    "disableBuiltInTools": false,
+    "systemPrompt": {
+      "append": "S",
+    },
+  },
+}
+`;
+
+exports[`accountAdapter(claude-2) on the chat-completions path > sessionParams 3`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [],
+      },
+    },
+    "disableBuiltInTools": true,
+    "systemPrompt": "S",
+  },
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > defaultSessionMode and disableBuiltInTools 1`] = `
+{
+  "defaultSessionMode": undefined,
+  "disableBuiltInTools": true,
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > launch 1`] = `
+{
+  "args": [
+    "C:/agents/x/entry.js",
+  ],
+  "command": "<node>",
+  "env": {
+    "CLAUDE_AGENT_LOGS": "<storage>\\logs",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+  },
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > mergeConfig 1`] = `
+{
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "86400000",
+  "CLAUDE_CODE_X": "1",
+  "CODEX_CONFIG": "{"a":1}",
+  "MCP_TOOL_TIMEOUT": "86400000",
+  "OPENAI_API_KEY": "k",
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > mergeConfig 2`] = `
+{
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "86400000",
+  "CLAUDE_CODE_X": "1",
+  "CODEX_CONFIG": "{"a":1}",
+  "ENABLE_TOOL_SEARCH": "true",
+  "MCP_TOOL_TIMEOUT": "86400000",
+  "OPENAI_API_KEY": "k",
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > sessionParams 1`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [],
+      },
+    },
+    "disableBuiltInTools": true,
+    "systemPrompt": {
+      "append": "S",
+    },
+  },
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > sessionParams 2`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [
+          "Read",
+          "Bash",
+          "TaskStop",
+        ],
+      },
+    },
+    "disableBuiltInTools": false,
+    "systemPrompt": {
+      "append": "S",
+    },
+  },
+}
+`;
+
+exports[`claudeAdapter on the chat-completions path > sessionParams 3`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [],
+      },
+    },
+    "disableBuiltInTools": true,
+    "systemPrompt": "S",
+  },
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > defaultSessionMode and disableBuiltInTools 1`] = `
+{
+  "defaultSessionMode": "agent-full-access",
+  "disableBuiltInTools": undefined,
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > launch 1`] = `
+{
+  "args": [
+    "C:/agents/x/entry.js",
+  ],
+  "command": "<node>",
+  "env": {
+    "CODEX_HOME": "<storage>\\codex-home",
+    "DISABLE_MCP_CONFIG_FILTERING": "true",
+    "INITIAL_AGENT_MODE": "agent-full-access",
+  },
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > mergeConfig 1`] = `
+{
+  "CODEX_CONFIG": "{"a":1,"model_reasoning_summary":"concise","features":{"shell_tool":false,"unified_exec":false,"view_image":false,"image_generation":false,"multi_agent":false,"multi_agent_v2":false,"goals":false,"sleep_tool":false,"tool_suggest":false,"apps":false,"browser_use":false,"browser_use_external":false,"computer_use":false,"in_app_browser":false,"memories":false,"code_mode_host":false,"plugins":false,"skill_search":false,"default_mode_request_user_input":false,"request_permissions_tool":false,"send_message_to_user_async":false,"agent_message_board":false,"runtime_agent_instances":false,"artifact":false,"multi_env_copy_file":false,"standalone_web_search":false,"code_mode":{"default_exec_yield_time_ms":1800000,"enabled":true,"excluded_tool_namespaces":["functions","clock"]}},"tools":{"experimental_request_user_input":{"enabled":false}},"agents":{"enabled":false},"web_search":"disabled"}",
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > mergeConfig 2`] = `
+{
+  "CODEX_CONFIG": "{"a":1,"model_reasoning_summary":"concise","model_context_window":10000000,"features":{"shell_tool":false,"unified_exec":false,"view_image":false,"image_generation":false,"multi_agent":false,"multi_agent_v2":false,"goals":false,"sleep_tool":false,"tool_suggest":false,"apps":false,"browser_use":false,"browser_use_external":false,"computer_use":false,"in_app_browser":false,"memories":false,"code_mode_host":false,"plugins":false,"skill_search":false,"default_mode_request_user_input":false,"request_permissions_tool":false,"send_message_to_user_async":false,"agent_message_board":false,"runtime_agent_instances":false,"artifact":false,"multi_env_copy_file":false,"standalone_web_search":false,"code_mode":{"default_exec_yield_time_ms":1800000,"enabled":true,"excluded_tool_namespaces":["functions","clock"]}},"tools":{"experimental_request_user_input":{"enabled":false}},"agents":{"enabled":false},"web_search":"disabled"}",
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > sessionParams 1`] = `
+{
+  "systemPrompt": {
+    "content": [
+      {
+        "text": "S",
+        "type": "text",
+      },
+    ],
+    "mode": "append",
+  },
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > sessionParams 2`] = `
+{
+  "systemPrompt": {
+    "content": [
+      {
+        "text": "S",
+        "type": "text",
+      },
+    ],
+    "mode": "append",
+  },
+}
+`;
+
+exports[`codexAdapter on the chat-completions path > sessionParams 3`] = `
+{
+  "systemPrompt": {
+    "content": [
+      {
+        "text": "S",
+        "type": "text",
+      },
+    ],
+    "mode": "append",
+  },
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > defaultSessionMode and disableBuiltInTools 1`] = `
+{
+  "defaultSessionMode": undefined,
+  "disableBuiltInTools": true,
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > launch 1`] = `
+{
+  "args": [
+    "C:/agents/x/entry.js",
+  ],
+  "command": "<node>",
+  "env": {
+    "CLAUDE_AGENT_LOGS": "<storage>\\logs",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CONFIG_DIR": "<storage>\\claude-config",
+  },
+  "unsetEnv": [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+  ],
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > mergeConfig 1`] = `
+{
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "86400000",
+  "CLAUDE_CODE_X": "1",
+  "CODEX_CONFIG": "{"a":1}",
+  "MCP_TOOL_TIMEOUT": "86400000",
+  "OPENAI_API_KEY": "k",
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > mergeConfig 2`] = `
+{
+  "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT": "86400000",
+  "CLAUDE_CODE_X": "1",
+  "CODEX_CONFIG": "{"a":1}",
+  "ENABLE_TOOL_SEARCH": "true",
+  "MCP_TOOL_TIMEOUT": "86400000",
+  "OPENAI_API_KEY": "k",
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > sessionParams 1`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [],
+      },
+    },
+    "disableBuiltInTools": true,
+    "systemPrompt": {
+      "append": "S",
+    },
+  },
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > sessionParams 2`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [
+          "Read",
+          "Bash",
+          "TaskStop",
+        ],
+      },
+    },
+    "disableBuiltInTools": false,
+    "systemPrompt": {
+      "append": "S",
+    },
+  },
+}
+`;
+
+exports[`namedAdapter(claude) on the chat-completions path > sessionParams 3`] = `
+{
+  "_meta": {
+    "claudeCode": {
+      "emitRawSDKMessages": [
+        {
+          "type": "assistant",
+        },
+      ],
+      "options": {
+        "allowedTools": [
+          "mcp__hub__*",
+        ],
+        "model": "m",
+        "plugins": [
+          {
+            "path": "C:/p",
+            "type": "local",
+          },
+        ],
+        "settingSources": [],
+        "strictMcpConfig": true,
+        "thinking": {
+          "display": "summarized",
+          "type": "adaptive",
+        },
+        "tools": [],
+      },
+    },
+    "disableBuiltInTools": true,
+    "systemPrompt": "S",
+  },
+}
+`;
