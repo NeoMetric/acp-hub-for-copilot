@@ -1,10 +1,27 @@
-# Repository instructions
+# Agent instructions
+
+- At the beginning of every session, before any other response or action, invoke the `using-superpowers` skill.
+- Keep replies concise.
+
+## Two paths, kept apart
+
+The server has two ways in, and they must not cross.
+
+- **The chat-completions path.** `POST /v1/chat/completions`. It is a deliberately bare bridge: Claude runs with `settingSources: []`, Codex runs with its own tools switched off, and so on. This behaviour is intentional and final. Do not change it in any way, not even as a side effect of shared code.
+- **The AHP path.** The `/ahp` endpoint (`src/hosts/ahp`). Agents run in their own processes with the CLI's default behaviour: their own tools, their own approvals, and their own instruction files (`AGENTS.md`).
+
+Rules:
+
+- Keep the code of the two paths separate, so it is always clear which path a file serves. A path's code never reaches into the other path's code.
+- Share code only when you are certain it will never need to differ between the paths. When in doubt, keep a copy per path.
+- A change for one path must leave the other path's behaviour byte-for-byte the same, and its tests must prove that.
+- `/v1/runs` is dormant. It is not a client of either path; do not build on it.
 
 ## The server stays client-neutral
 
 This rule is final. Do not bend it, work around it, or add "temporary" exceptions.
 
-The server must hold zero knowledge of any client. It must not know VS Code, Copilot, or any client that comes later. The server is everything bundled into `dist/server.js` (see `esbuild.js`): `src/main`, `src/composition`, `src/engine`, `src/adapters`, `src/hosts/http`, and every file of `src/core` they import.
+The server must hold zero knowledge of any client. It must not know VS Code, Copilot, or any client that comes later. The server is everything bundled into `dist/server.js` (see `esbuild.js`): `src/main`, `src/composition`, `src/engine`, `src/adapters`, `src/hosts/http`, `src/hosts/ahp`, and every file of `src/core` they import.
 
 In that code, never add:
 
