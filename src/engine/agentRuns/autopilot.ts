@@ -35,7 +35,7 @@ export interface AutopilotState {
 	readonly stopReason: string;
 	/** Nudges sent in this turn so far. */
 	readonly nudges: number;
-	/** Tool calls the agent made since the last nudge. */
+	/** Tool calls the agent made since the last follow-up prompt. */
 	readonly toolCallsSinceNudge: number;
 }
 

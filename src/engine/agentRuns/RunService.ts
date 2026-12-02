@@ -466,23 +466,25 @@ export class RunService {
 			if (turn.cancellation.isCancellationRequested) {
 				stopped.abort();
 			}
-			let callsAtNudge = turn.toolCalls;
+			let callsAtFollowUp = turn.toolCalls;
 			while (stopReason !== 'cancelled' && !stopped.signal.aborted) {
 				const finished = await this.subagents.nextNotice(run.id, stopped.signal);
 				let followUp: RunContentBlockWire[];
 				if (finished) {
 					followUp = [{ type: 'text', text: noticeOf(finished) }];
-				} else if (!stopped.signal.aborted && shouldNudge({ mode: turn.policy.mode(), isChild: run.parentId !== undefined, completed: turn.completed, stopReason, nudges: turn.nudges, toolCallsSinceNudge: turn.toolCalls - callsAtNudge })) {
+				} else if (!stopped.signal.aborted && shouldNudge({ mode: turn.policy.mode(), isChild: run.parentId !== undefined, completed: turn.completed, stopReason, nudges: turn.nudges, toolCallsSinceNudge: turn.toolCalls - callsAtFollowUp })) {
 					this.push(run, turn, { type: 'notice', text: NUDGE_NOTICE });
 					followUp = [{ type: 'text', text: NUDGE_TEXT }];
 					turn.nudges++;
-					callsAtNudge = turn.toolCalls;
 				} else {
-					stopReason = stopped.signal.aborted ? 'cancelled' : stopReason;
 					break;
 				}
+				callsAtFollowUp = turn.toolCalls;
 				this.record(run, turn, { type: 'prompt', prompt: followUp });
 				stopReason = (await run.agent.prompt(run.session.sessionId, followUp.map(blockOf), callbacks)).stopReason;
+			}
+			if (stopped.signal.aborted) {
+				stopReason = 'cancelled';
 			}
 			// A child's last events come before the end of the turn.
 			await this.subagents.stopChildren(run.id);

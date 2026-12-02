@@ -578,6 +578,8 @@ class ScriptedAgent {
 	/** The tools each run registered on the bridge, with the executor the agent calls them through, in order of creation. */
 	readonly bridges: Array<{ tools: ToolDef[]; call: (name: string, input: unknown, signal: AbortSignal) => Promise<unknown> }> = [];
 	script: (sessionId: string, handlers: PromptHandlers) => Promise<void> = () => Promise.resolve();
+	/** Whether a prompt that ends after a cancel reports `cancelled`; an agent that does not reports `end_turn`. */
+	reportsCancel = true;
 	private opened = 0;
 
 	constructor(private readonly offered: readonly AcpConfigOption[]) { }
@@ -593,7 +595,7 @@ class ScriptedAgent {
 		prompt: async (sessionId: string, blocks: Array<{ text?: string }>, handlers: PromptHandlers) => {
 			this.prompted.push({ session: sessionId, text: blocks.map(block => block.text ?? '').join('') });
 			await this.script(sessionId, handlers);
-			return { stopReason: handlers.token?.isCancellationRequested ? 'cancelled' : 'end_turn' };
+			return { stopReason: this.reportsCancel && handlers.token?.isCancellationRequested ? 'cancelled' : 'end_turn' };
 		},
 	} as unknown as AgentApi;
 
@@ -894,6 +896,64 @@ describe('Autopilot', () => {
 		expect(promptsOf(agent)).toEqual(['go', NUDGE_TEXT]);
 		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
 		expect(turn.events.filter(event => event.type === 'notice')).toHaveLength(1);
+	});
+
+	it('ends the turn as cancelled when an agent answers end_turn to a nudge it was cancelled during', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.reportsCancel = false;
+		agent.script = async (_session, handlers) => {
+			if (agent.prompted.length === 2) {
+				await new Promise<void>(resolve => handlers.token?.onCancellationRequested(resolve));
+			}
+		};
+
+		const { runId } = await create(runs);
+		const turn = turnWith(runs, runId, AUTOPILOT);
+		await until(() => agent.prompted.length === 2 ? true : undefined, 'the nudge prompt');
+		runs.cancel(runId);
+		await turn.done;
+
+		expect(promptsOf(agent)).toEqual(['go', NUDGE_TEXT]);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
+	});
+
+	it('does not nudge again when the answer to a child notice made no tool calls', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (session, handlers) => {
+			if (session !== 's1' || promptsOf(agent).length !== 2) {
+				return;
+			}
+			// The answer to the first nudge acts, and starts a background child.
+			emit(handlers, toolCall('a'));
+			await agent.bridges[0].call('task', { name: 'worker', description: 'Works', prompt: 'work', mode: 'background' }, new AbortController().signal);
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId, AUTOPILOT);
+		await turn.done;
+
+		expect(promptsOf(agent)).toHaveLength(3);
+		expect(promptsOf(agent).filter(prompt => prompt === NUDGE_TEXT)).toHaveLength(1);
+		expect(turn.events.filter(event => event.type === 'notice')).toHaveLength(1);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('answers task_complete on a run at the subagent depth limit, and marks its turn complete', async () => {
+		const { runs, agent } = scripted('mock');
+		const { runId: parent } = await create(runs);
+		const { runId: child } = await create(runs, { parentId: parent, depth: MAX_SUBAGENT_DEPTH });
+		let result: unknown;
+		let completed: boolean | undefined;
+		agent.script = async session => {
+			if (session === 's2') {
+				result = await agent.bridges[1].call(TASK_COMPLETE, { summary: 'done' }, new AbortController().signal);
+				completed = (runs as unknown as { runs: Map<string, { turn?: { completed: boolean } }> }).runs.get(child)?.turn?.completed;
+			}
+		};
+
+		await turnWith(runs, child).done;
+
+		expect(result).toMatchObject({ content: [{ type: 'text', text: 'Marked complete.' }] });
+		expect(completed).toBe(true);
 	});
 
 	describe('through a tool catalog', () => {
