@@ -9,6 +9,18 @@
 			"id": "claude",
 			"displayName": "Claude Agent",
 			"sessionModes": { "manual": { "mode": "default" }, "allowAll": { "mode": "bypassPermissions" } },
+			"tools": {
+				"groups": [
+					{ "id": "shell", "label": "Shell and files", "names": ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "TaskStop"], "required": true },
+					{ "id": "plan", "label": "Plan and questions", "names": ["EnterPlanMode", "ExitPlanMode", "AskUserQuestion"], "required": true },
+					{ "id": "web", "label": "Web", "names": ["WebFetch", "WebSearch"], "off": { "disallowedTools": ["WebFetch", "WebSearch"] } },
+					{ "id": "subagents", "label": "Sub-agents", "names": ["Agent", "SendMessage"], "off": { "disallowedTools": ["Agent", "SendMessage"] } },
+					{ "id": "notebooks", "label": "Notebooks", "names": ["NotebookEdit"], "off": { "disallowedTools": ["NotebookEdit"] } },
+					{ "id": "scheduling", "label": "Scheduling", "names": ["CronCreate", "CronList", "CronDelete", "ScheduleWakeup"], "off": { "disallowedTools": ["CronCreate", "CronList", "CronDelete", "ScheduleWakeup"] } },
+					{ "id": "worktrees", "label": "Worktrees", "names": ["EnterWorktree", "ExitWorktree"], "off": { "disallowedTools": ["EnterWorktree", "ExitWorktree"] } },
+					{ "id": "workflows", "label": "Workflows", "names": ["Workflow", "ReportFindings"], "off": { "disallowedTools": ["Workflow", "ReportFindings"] } }
+				]
+			},
 			"exampleModels": ["sonnet", "opus"],
 			"mcpToolName": "mcp__{server}__{tool}",
 			"settings": [
@@ -23,6 +35,18 @@
 			"id": "codex",
 			"displayName": "Codex Agent",
 			"sessionModes": { "manual": { "mode": "workspace-write" }, "allowAll": { "mode": "agent-full-access" } },
+			"tools": {
+				"groups": [
+					{ "id": "shell", "label": "Shell and files", "names": ["exec_command", "write_stdin", "apply_patch"], "required": true },
+					{ "id": "subagents", "label": "Sub-agents and code mode", "names": ["collaboration.*", "functions.exec"], "required": true },
+					{ "id": "image-viewer", "label": "Image viewer", "names": ["view_image"], "off": { "features": { "view_image": false } } },
+					{ "id": "sleep", "label": "Sleep", "names": ["clock.sleep"], "off": { "features": { "sleep_tool": false } } },
+					{ "id": "plugin-suggestions", "label": "Plugin suggestions", "names": ["request_plugin_install"], "off": { "features": { "tool_suggest": false } } },
+					{ "id": "web-search", "label": "Web search", "names": ["web_search"], "off": { "web_search": "disabled" } },
+					{ "id": "image-generation", "label": "Image generation", "names": ["image_generation"], "off": { "features": { "image_generation": false } } }
+				],
+				"apps": { "label": "Apps from your ChatGPT account", "off": { "apps": { "{id}": { "enabled": false } } } }
+			},
 			"exampleModels": ["gpt-6.1-sol", "gpt-6-luna"],
 			"mcpToolName": "mcp__{server}__{tool}",
 			"settings": [
@@ -35,6 +59,17 @@
 			"id": "google",
 			"displayName": "Google Agent",
 			"sessionModes": { "manual": { "mode": "default" } },
+			"tools": {
+				"groups": [
+					{ "id": "files", "label": "Files", "names": ["read_file", "edit_file", "write_file"] },
+					{ "id": "terminal", "label": "Terminal", "names": ["run_command", "manage_task"] },
+					{ "id": "web", "label": "Web", "names": ["search_web", "read_url_content"] },
+					{ "id": "subagents", "label": "Sub-agents", "names": ["invoke_subagent", "define_subagent", "manage_subagents", "send_message", "manage_inbox"] },
+					{ "id": "media", "label": "Media", "names": ["generate_image"] },
+					{ "id": "scheduling", "label": "Scheduling", "names": ["schedule"] },
+					{ "id": "questions", "label": "Questions", "names": ["ask_question"] }
+				]
+			},
 			"exampleModels": ["gemini-4-hydrogen", "gemini-3.8-flash"],
 			"mcpToolName": "mcp_{server}_{tool}",
 			"listRequiredArguments": true,

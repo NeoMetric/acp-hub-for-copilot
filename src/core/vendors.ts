@@ -1,6 +1,21 @@
 import type { SettingSpec } from './adapter';
 import type { ManifestEntry } from '../adapters/generic';
 
+/** A group of an agent's own tools. `off` is the JSON fragment the agent's mechanism takes to switch the group off; without it (and not `required`) the group is read-only. */
+export interface ToolGroupSpec {
+	id: string;
+	label: string;
+	names: string[];
+	required?: boolean;
+	off?: Record<string, unknown>;
+}
+
+/** The tools of an agent, for the agent runs only. `apps.off` holds `"{id}"` where an app's id goes. */
+export interface ToolCatalogueSpec {
+	groups: ToolGroupSpec[];
+	apps?: { label: string; off: Record<string, unknown> };
+}
+
 export interface RegistryAgent {
 	id: string;
 	displayName: string;
@@ -8,6 +23,8 @@ export interface RegistryAgent {
 	listRequiredArguments?: boolean;
 	/** The ACP config options (id to value) that put the agent's own session in each approval level; read by the agent runs only. */
 	sessionModes?: { manual?: Record<string, string>; allowAll?: Record<string, string> };
+	/** The agent's own tools and how to switch them off; read by the agent runs only. */
+	tools?: ToolCatalogueSpec;
 	exampleModels?: string[];
 	settings: SettingSpec[];
 	install?: ManifestEntry['install'];
