@@ -17,7 +17,8 @@ const HOOKS: Record<string, NativeHooks> = {
  * or a new session sees the latest switched-off fragment.
  */
 export function nativeAdapterOf(adapter: AgentAdapter, toolConfig: () => Record<string, unknown> = () => ({})): AgentAdapter {
-	const hooks = HOOKS[typeIdOf(adapter)] ?? adapter;
+	const profile = HOOKS[typeIdOf(adapter)];
+	const hooks = profile ?? adapter;
 	const launch = (ctx: LaunchContext): LaunchSpec => {
 		const spec = hooks.launch(ctx);
 		const unsetEnv = [...(spec.unsetEnv ?? []), ...(adapter.accounts?.inheritedCredentials ?? []).filter(name => !(name in spec.env))];
@@ -27,8 +28,9 @@ export function nativeAdapterOf(adapter: AgentAdapter, toolConfig: () => Record<
 	return Object.defineProperties({}, {
 		...Object.getOwnPropertyDescriptors(adapter),
 		launch: { value: launch, enumerable: true },
-		mergeConfig: { value: hooks.mergeConfig && ((settings: AgentSettings, env: Record<string, string>) => hooks.mergeConfig!(settings, env, toolConfig())), enumerable: true },
-		sessionParams: { value: hooks.sessionParams && ((options: SessionParamsInput) => hooks.sessionParams!(options, toolConfig())), enumerable: true },
+		// An agent with no profile is called exactly as before; only a profile takes the fragment.
+		mergeConfig: { value: profile?.mergeConfig ? (settings: AgentSettings, env: Record<string, string>) => profile.mergeConfig!(settings, env, toolConfig()) : hooks.mergeConfig, enumerable: true },
+		sessionParams: { value: profile?.sessionParams ? (options: SessionParamsInput) => profile.sessionParams!(options, toolConfig()) : hooks.sessionParams, enumerable: true },
 		defaultSessionMode: { value: undefined, enumerable: true },
 		disableBuiltInTools: { value: () => false, enumerable: true },
 	}) as AgentAdapter;

@@ -146,10 +146,47 @@ describe('switched-off tools in the native profiles', () => {
 	});
 
 	it('an empty fragment leaves the params as before', () => {
-		const env = { CODEX_CONFIG: '{"a":1}' };
-		expect(nativeAdapterOf(claudeAdapter, () => ({})).sessionParams?.(input)).toEqual(native(claudeAdapter).sessionParams?.(input));
-		expect(nativeAdapterOf(codexAdapter, () => ({})).mergeConfig?.({}, env)).toEqual({ CODEX_CONFIG: '{"a":1,"model_reasoning_summary":"concise"}' });
-		expect(nativeAdapterOf(codexAdapter, () => ({})).sessionParams?.({ ...input, systemPromptAppend: 'S' })).toEqual(native(codexAdapter).sessionParams?.({ ...input, systemPromptAppend: 'S' }));
+		expect(nativeAdapterOf(claudeAdapter, () => ({})).sessionParams?.({ ...input, systemPromptAppend: 'S' })).toEqual({
+			_meta: {
+				claudeCode: {
+					options: {
+						allowedTools: ['mcp__hub__*'],
+						settingSources: ['user', 'project', 'local'],
+						model: 'm',
+						plugins: [{ type: 'local', path: 'C:/p' }],
+						thinking: { type: 'adaptive', display: 'summarized' },
+					},
+				},
+				systemPrompt: { append: 'S' },
+			},
+		});
+		const codex = nativeAdapterOf(codexAdapter, () => ({}));
+		expect(codex.mergeConfig?.({}, { CODEX_CONFIG: '{"a":1,"features":{"x":true}}' })?.CODEX_CONFIG).toBe('{"a":1,"features":{"x":true},"model_reasoning_summary":"concise"}');
+		expect(codex.mergeConfig?.({}, {})?.CODEX_CONFIG).toBe('{"model_reasoning_summary":"concise"}');
+	});
+
+	it('shares no structure between the result and the fragment', () => {
+		const fragment = { disallowedTools: ['A'], nested: { list: [1] } };
+		const options = optionsOf(nativeAdapterOf(claudeAdapter, () => fragment).sessionParams?.(input));
+		expect(options.disallowedTools).not.toBe(fragment.disallowedTools);
+		expect(options.nested).not.toBe(fragment.nested);
+		expect(options.nested).toEqual({ list: [1] });
+	});
+
+	it('calls an agent with no profile exactly as before', () => {
+		const lengths: number[] = [];
+		const base = {
+			...manifestToAdapter({
+				id: 'tiny', displayName: 'Tiny', settings: [], auth: [],
+				install: { kind: 'existing-cli', command: 'tiny' }, launch: { args: ['acp'], env: {} },
+			}),
+			mergeConfig: (...args: unknown[]) => { lengths.push(args.length); return {}; },
+			sessionParams: (...args: unknown[]) => { lengths.push(args.length); return {}; },
+		} as unknown as AgentAdapter;
+		const adapter = nativeAdapterOf(base, () => ({ disallowedTools: ['x'] }));
+		adapter.mergeConfig?.({}, {});
+		adapter.sessionParams?.(input);
+		expect(lengths).toEqual([2, 1]);
 	});
 
 	it('passes a name the agent does not have through without error', () => {
