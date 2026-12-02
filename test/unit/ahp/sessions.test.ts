@@ -50,7 +50,7 @@ async function restart(server: RunningServer, before?: (storeDir: string) => voi
 }
 
 describe('AHP sessions', () => {
-	it('offers preset and folder chips with the focused folder first', async () => {
+	it('offers folder chips with the focused folder first', async () => {
 		const server = await started();
 		server.clientFolders.report('1', ['C:/a'], 1);
 		server.clientFolders.report('2', ['C:/b'], 2);
@@ -64,10 +64,16 @@ describe('AHP sessions', () => {
 		});
 		expect(config.schema.properties.folder.sessionMutable).toBeUndefined();
 		expect(config.values.folder).toBe('file:///C:/b');
-		const preset = config.schema.properties.preset;
-		expect(preset.enum).toContain(config.values.preset);
-		expect(preset.enumLabels).toHaveLength(preset.enum?.length ?? -1);
-		expect(preset.sessionMutable).toBeUndefined();
+		expect(config.schema.properties).not.toHaveProperty('preset');
+		expect(config.values).not.toHaveProperty('preset');
+	});
+
+	it('accepts and ignores a preset in the client config', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/named'], config: { preset: 'x' } });
+
+		expect((await snapshotOf<SessionState>(client, 'ahp-session:/s1')).workingDirectories).toEqual(['file:///C:/named']);
 	});
 
 	it('creates a session in the folder the client names', async () => {

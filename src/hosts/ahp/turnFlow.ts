@@ -291,12 +291,11 @@ export class TurnFlow {
 		const chatState = this.channels.state<ChatState>(chat);
 		const sessionState = this.channels.state<SessionState>(session);
 		const folder = sessionState?.workingDirectories?.[0];
-		const values = (sessionState?.config as { values?: Record<string, unknown> } | undefined)?.values ?? {};
 		const model = message.model?.id ?? this.runs.models().find(candidate => candidate.agent === chatState?.provider)?.id ?? '';
 		const loaded = await this.sessions.loadPlugins(sessionState);
 		this.apply(session, { type: 'session/customizationsChanged', customizations: loaded.report } as unknown as StateAction);
 		const created = await this.runs.create(
-			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: String(values.preset ?? ''), clientTools: clientToolsOf(activeToolsOf(sessionState)), instructions: loaded.rules },
+			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: '', clientTools: clientToolsOf(activeToolsOf(sessionState)), instructions: loaded.rules },
 			{
 				plugins: loaded.folders,
 				resume: agentSessionId === undefined ? undefined : {

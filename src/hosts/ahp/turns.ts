@@ -56,6 +56,8 @@ type ToolStatus = 'streaming' | 'running' | 'pending' | 'cancelled' | 'done';
 interface Tool {
 	status: ToolStatus;
 	title: string;
+	/** The input the client was last told of, as JSON. */
+	input?: string;
 }
 
 interface Contributor {
@@ -280,9 +282,10 @@ export class TurnTranslator {
 
 	private ready(toolCallId: string, tool: Tool, input: unknown, contributor?: Contributor): void {
 		tool.status = 'running';
+		tool.input = JSON.stringify(input ?? {});
 		this.emit({
 			type: 'chat/toolCallReady', toolCallId, invocationMessage: tool.title,
-			toolInput: JSON.stringify(input ?? {}), confirmed: 'not-needed', ...(contributor ? { contributor } : {}),
+			toolInput: tool.input, confirmed: 'not-needed', ...(contributor ? { contributor } : {}),
 		} as unknown as StateAction);
 	}
 
@@ -328,6 +331,7 @@ export class TurnTranslator {
 			// The client runs this call and completes it; what the agent reports of it is not the result.
 			return;
 		}
+		this.showLateInput(toolCallId, tool, update.rawInput);
 		if (update.status === 'completed' || update.status === 'failed') {
 			tool.status = 'done';
 			const text = contentText(update.content);
@@ -347,6 +351,18 @@ export class TurnTranslator {
 			// The content replaces what the call shows, so the link to a subagent's chat is kept in it.
 			this.changeContent(toolCallId, text === '' ? undefined : [{ type: 'text', text }, ...(this.hooks.children?.contentFor(toolCallId, this.context) ?? [])]);
 		}
+	}
+
+	/**
+	 * An agent often starts a call with an empty input and sends the real one in a later update.
+	 * The protocol lets a running call be readied again, which replaces its input.
+	 */
+	private showLateInput(toolCallId: string, tool: Tool, rawInput: unknown): void {
+		const input = JSON.stringify(rawInput ?? {});
+		if (tool.status !== 'running' || input === '{}' || input === tool.input) {
+			return;
+		}
+		this.ready(toolCallId, tool, rawInput);
 	}
 
 	private changeContent(toolCallId: string, content: ResultContent[] | undefined): void {

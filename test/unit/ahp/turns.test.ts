@@ -240,6 +240,20 @@ describe('AHP terminals and edits', () => {
 		expect(actions[2].content[0].title).toBe('npm test');
 	});
 
+	it('shows the command of a shell call whose input arrives late', async () => {
+		const { turn, actions } = await wired();
+		turn.event(update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Run it', kind: 'execute', rawInput: {} }));
+		const before = actions.length;
+		turn.event(update({ sessionUpdate: 'tool_call_update', toolCallId: 'x', rawInput: { command: 'echo hi' } }));
+
+		const inputs = actions.slice(before).filter(action => action.type === 'chat/toolCallReady').map(action => action.toolInput);
+		expect(inputs).toEqual([JSON.stringify({ command: 'echo hi' })]);
+		expect(actions.slice(before).some(action => action.toolInput === '{}')).toBe(false);
+
+		turn.event(update({ sessionUpdate: 'tool_call_update', toolCallId: 'x', rawInput: { command: 'echo hi' } }));
+		expect(actions.filter(action => action.type === 'chat/toolCallReady')).toHaveLength(2);
+	});
+
 	it('strips a fenced output', async () => {
 		const { turn, actions, channels } = await wired();
 		turn.event(shell('ls'));

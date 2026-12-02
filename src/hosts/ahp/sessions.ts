@@ -154,18 +154,12 @@ function folderOf(url: string): string | undefined {
 }
 
 /**
- * The session config a client can choose from: the target's presets, and the folders on offer
+ * The session config a client can choose from: the folders on offer
  * (at most 20, without duplicates). `defaultFolder` is the folder chosen when the client names none.
  */
-export function sessionConfigOf(provider: string, runs: RunService, folders: string[], defaultFolder?: string): { schema: SessionConfigSchema; values: Record<string, unknown> } {
-	const options = runs.options();
-	const offered = options.agents.find(agent => agent.key === provider)?.presets ?? [];
-	const names = new Map(options.presets.map(preset => [preset.id, preset.name]));
-	const preset = offered.includes('agent-tools') ? 'agent-tools' : 'client-tools';
-	const properties: SessionConfigSchema['properties'] = {
-		preset: { type: 'string', title: 'Preset', enum: offered, enumLabels: offered.map(id => names.get(id) ?? id), default: preset },
-	};
-	const values: Record<string, unknown> = { preset };
+export function sessionConfigOf(folders: string[], defaultFolder?: string): { schema: SessionConfigSchema; values: Record<string, unknown> } {
+	const properties: SessionConfigSchema['properties'] = {};
+	const values: Record<string, unknown> = {};
 
 	const seen = new Set<string>();
 	const chips: Array<{ url: string; folder: string }> = [];
@@ -448,9 +442,8 @@ export class Sessions {
 	}
 
 	private resolveConfig(params: Record<string, unknown>): { schema: SessionConfigSchema; values: Record<string, unknown> } {
-		const provider = typeof params.provider === 'string' ? params.provider : this.deps.runs.options().agents[0]?.key ?? '';
 		const [recent] = this.deps.clientFolders.recent();
-		const resolved = sessionConfigOf(provider, this.deps.runs, this.folderChoices(), recent);
+		const resolved = sessionConfigOf(this.folderChoices(), recent);
 		const chosen = typeof params.config === 'object' && params.config !== null ? params.config as Record<string, unknown> : {};
 		for (const key of Object.keys(resolved.schema.properties)) {
 			const allowed = resolved.schema.properties[key].enum;
@@ -478,19 +471,14 @@ export class Sessions {
 		const config = typeof params.config === 'object' && params.config !== null ? params.config as Record<string, unknown> : {};
 		const [recent] = this.deps.clientFolders.recent();
 		const workingDirectories = Array.isArray(params.workingDirectories) ? params.workingDirectories : [];
-		const defaults = sessionConfigOf(provider, this.deps.runs, [], recent).values;
+		const defaults = sessionConfigOf([], recent).values;
 		const folder = [workingDirectories[0], config.folder, defaults.folder].find((candidate): candidate is string => typeof candidate === 'string' && candidate !== '');
 		if (folder === undefined) {
 			throw new RpcError(INVALID_PARAMS, 'Choose a folder for the session.');
 		}
-		const offered = sessionConfigOf(provider, this.deps.runs, [], undefined).schema.properties.preset.enum ?? [];
-		if (config.preset !== undefined && !offered.includes(config.preset as never)) {
-			throw new RpcError(INVALID_PARAMS, `The agent does not offer the preset "${String(config.preset)}".`);
-		}
 
 		const folderPath = folderOf(folder);
-		const resolved = sessionConfigOf(provider, this.deps.runs, [...(folderPath === undefined ? [] : [folderPath]), ...this.folderChoices()], folderPath);
-		resolved.values.preset = config.preset ?? resolved.values.preset;
+		const resolved = sessionConfigOf([...(folderPath === undefined ? [] : [folderPath]), ...this.folderChoices()], folderPath);
 		const now = new Date().toISOString();
 		const chatUri = `ahp-chat:/${randomUUID()}`;
 		const chat = {
