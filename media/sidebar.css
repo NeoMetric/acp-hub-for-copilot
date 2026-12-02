@@ -1879,9 +1879,21 @@ progress {
 	left: 16px;
 }
 
+.tool-switch:focus-visible {
+	outline: 2px solid var(--ink);
+	outline-offset: 2px;
+}
+
 .tool-switch:disabled {
 	opacity: 0.45;
 	cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tool-switch,
+	.tool-switch::after {
+		transition: none;
+	}
 }
 
 .tools-panel .caption {

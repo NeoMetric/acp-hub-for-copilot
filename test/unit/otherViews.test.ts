@@ -123,6 +123,12 @@ describe('the Docs view', () => {
 		expect(html.match(/<summary>[^<]+<svg/g)).toHaveLength(4);
 	});
 
+	it('names no client in the Agent host section', () => {
+		const section = html.match(/<details class="disclosure"><summary>Agent host[\s\S]*?<\/details>/)?.[0] ?? '';
+		expect(section).toContain('Look again');
+		expect(section).not.toMatch(/VS Code|Copilot|editor/i);
+	});
+
 	it('keeps code in pre', () => {
 		expect(html).toContain('<pre><code>');
 	});

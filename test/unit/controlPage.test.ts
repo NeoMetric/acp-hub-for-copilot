@@ -216,6 +216,10 @@ describe('ControlPage agent host', () => {
 		await page.handle({ type: 'setToolGroup', groupId: 'web', on: false } as unknown as ControlAction);
 		await page.handle({ type: 'setToolApp', accountId: 'codex', appId: 'github', on: 'no' } as unknown as ControlAction);
 		await page.handle({ type: 'rescanApps' } as unknown as ControlAction);
+		await page.handle({ type: 'setToolGroup', accountId: '', groupId: 'web', on: false });
+		await page.handle({ type: 'setToolGroup', accountId: 'codex', groupId: '', on: false });
+		await page.handle({ type: 'setToolApp', accountId: 'codex', appId: '', on: false });
+		await page.handle({ type: 'rescanApps', accountId: '' });
 		expect(tools.setGroup).not.toHaveBeenCalled();
 		expect(tools.setApp).not.toHaveBeenCalled();
 		expect(tools.scan).not.toHaveBeenCalled();

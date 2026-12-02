@@ -14,7 +14,6 @@ import type { ProviderRecord } from '../../core/providerRecords';
 import { readAgentSettings, settingKey } from '../../core/settings';
 import type { UsageState, UsageStore } from '../chat/usage';
 import type { ConfigReader, SecretStore, StateStore } from '../ports/state';
-import type { AgentHostToolsView } from '../../ui/messages';
 
 /** A value a setting holds; the same kinds the agent adapters declare. */
 export type SettingValue = string | number | boolean | string[];
@@ -82,6 +81,27 @@ export interface AddAccountProgress {
 /** The state key of the text shown while the account is signed out. */
 export function signInNoticeKey(agentId: string): string {
 	return `accounts.signInNotice.${agentId}`;
+}
+
+/** One account's agent tools, as the Agent host view draws them. */
+export interface ToolPanelView {
+	accountId: string;
+	title: string;
+	/** The tools the agent has, where that is known. */
+	total?: number;
+	/** When the account's apps were last found, in epoch milliseconds. */
+	foundAt?: number;
+	/** Whether the agent can look for apps of its account. */
+	scans: boolean;
+	scanning: boolean;
+	scanError?: string;
+	groups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable' | 'readOnly'; on: boolean }>;
+	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; on: boolean; isNew: boolean }> };
+	offCount: number;
+}
+
+export interface AgentHostToolsView {
+	panels: ToolPanelView[];
 }
 
 /** What the Agent host view needs of the service that keeps each account's agent tools. */

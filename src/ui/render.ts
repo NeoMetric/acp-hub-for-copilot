@@ -611,7 +611,7 @@ function renderToolRow(row: { label: string; names?: readonly string[]; count: s
 	const tag = row.isNew ? '<span class="tag new">New</span>' : row.tag ? `<span class="tag">${escapeHtml(row.tag)}</span>` : `<span class="tool-count">${escapeHtml(row.count)}</span>`;
 	const toggle = row.on === undefined
 		? ''
-		: `<button class="tool-switch" role="switch" aria-checked="${row.on}" aria-label="${escapeHtml(row.label)}"${row.disabled ? ' disabled' : ` ${row.switchAttributes}`}></button>`;
+		: `<button class="tool-switch" role="switch" aria-checked="${row.on}" aria-label="${escapeHtml(row.label)}"${row.disabled ? ' disabled' : ` ${row.switchAttributes ?? ''}`}></button>`;
 	return `<div class="tool-row"><div class="tool-name"><span>${escapeHtml(row.label)}</span>${names}</div>${tag}${toggle}</div>`;
 }
 
@@ -667,7 +667,7 @@ function renderToolPanel(panel: ToolPanelView): string {
 /** The Agent host view: each account's agent tools, with a switch for every group the hub can switch off. */
 export function renderAgentHost(view: AgentHostToolsView): string {
 	return `<div class="page-head"><div><h1>Agent host</h1></div></div>`
-		+ `<p class="caption tools-lead">These tools apply to chats that run through the agent host. Account apps were found when the hub started. A change applies from each chat’s next message; an open chat reloads its session once, which starts its cache over.</p>`
+		+ `<p class="caption tools-lead">These tools apply to chats that run through the agent host. A change applies from each chat’s next message; an open chat reloads its session once, which starts its cache over.</p>`
 		+ `<div class="tools-grid">${view.panels.map(renderToolPanel).join('')}</div>`;
 }
 

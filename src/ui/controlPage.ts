@@ -345,7 +345,7 @@ export class ControlPage {
 			return;
 		}
 		const raw = action as unknown as Record<string, unknown>;
-		const strings = (...names: string[]) => names.every(name => typeof raw[name] === 'string');
+		const strings = (...names: string[]) => names.every(name => typeof raw[name] === 'string' && raw[name] !== '');
 		switch (action.type) {
 			case 'showAgentHost':
 				await tools.markSeen();

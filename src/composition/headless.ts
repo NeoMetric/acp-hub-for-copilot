@@ -542,6 +542,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		},
 		restart: accountId => nativeAgents.restart(accountId),
 		whenIdle: accountId => runs.whenAgentIdle(accountId),
+		isBusy: accountId => runs.isAgentBusy(accountId),
 		log,
 	});
 	// The app scan runs once the startup work is done, and never holds it up.
