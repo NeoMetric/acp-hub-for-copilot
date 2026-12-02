@@ -30,7 +30,7 @@ async function opened(): Promise<{ server: RunningServer; client: AhpClient; fol
 	const client = await connect(server.ahpUrl, 't');
 	clients.push(client);
 	await client.call('initialize', { channel: ROOT, protocolVersions: ['1.1.0'], clientId: 'c1', initialSubscriptions: [] });
-	await client.call('createSession', { channel: SESSION, provider: 'mock', workingDirectories: [pathToFileURL(server.root).href] });
+	await client.call('createSession', { channel: SESSION, provider: 'hub', workingDirectories: [pathToFileURL(server.root).href] });
 	return { server, client, folder: server.root };
 }
 

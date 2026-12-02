@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ROOT, type ChatState, type SessionState, type StateAction } from '../../../src/hosts/ahp/protocol';
 import { AhpSessionStore } from '../../../src/hosts/ahp/sessionStore';
 import { TurnFlow } from '../../../src/hosts/ahp/turnFlow';
@@ -35,7 +35,7 @@ async function open(server: RunningServer, clientId = 'c1'): Promise<AhpClient> 
 
 /** Creates a session in the server's folder and subscribes the client to its chat. */
 async function chatIn(server: RunningServer, client: AhpClient, resource = 'ahp-session:/s1'): Promise<string> {
-	await client.call('createSession', { channel: resource, provider: 'mock', workingDirectories: [pathToFileURL(server.root).href] });
+	await client.call('createSession', { channel: resource, provider: 'hub', workingDirectories: [pathToFileURL(server.root).href] });
 	const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: resource });
 	const chat = snapshot.state.defaultChat as string;
 	await client.call('subscribe', { channel: chat });
@@ -71,7 +71,7 @@ describe('AHP turns through the engine', () => {
 		const client = await open(server);
 		client.onRequest('resourceList', params => ({ entries: (params as { uri: string }).uri.endsWith('/rules') ? [{ name: 'one.md', type: 'file' }] : [] }));
 		client.onRequest('resourceRead', params => ({ encoding: 'utf-8', data: (params as { uri: string }).uri.endsWith('/rules/one.md') ? 'client rule' : '{}' }));
-		await client.call('createSession', { channel: 'ahp-session:/s1', provider: 'mock', workingDirectories: [pathToFileURL(server.root).href], activeClient: { clientId: 'c1', tools: [], customizations: [{ type: 'plugin', id: 'p', uri: 'opaque:/p', name: 'P' }] } });
+		await client.call('createSession', { channel: 'ahp-session:/s1', provider: 'hub', workingDirectories: [pathToFileURL(server.root).href], activeClient: { clientId: 'c1', tools: [], customizations: [{ type: 'plugin', id: 'p', uri: 'opaque:/p', name: 'P' }] } });
 		const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: 'ahp-session:/s1' });
 		const chat = snapshot.state.defaultChat as string;
 		await client.call('subscribe', { channel: chat });
@@ -229,7 +229,7 @@ describe('AHP turns through the engine', () => {
 		const server = await start([{ adapter: mockAdapter({ id: 'claude' }) }], { token: 't', models: [{ id: 'claude/mock-1', agent: 'claude', name: 'Mock 1' }] });
 		const client = await open(server);
 		await client.call('createSession', {
-			channel: 'ahp-session:/s1', provider: 'claude', workingDirectories: [pathToFileURL(server.root).href],
+			channel: 'ahp-session:/s1', provider: 'hub', workingDirectories: [pathToFileURL(server.root).href],
 			activeClient: { clientId: 'c1', tools: [{ name: 'read_thing', description: 'Reads a thing' }] },
 		});
 		const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: 'ahp-session:/s1' });
@@ -269,13 +269,27 @@ describe('AHP turns through the engine', () => {
 		flow.dispose();
 	});
 
+	it('runs a turn without a model on the first model', async () => {
+		const server = await start(
+			[{ adapter: mockAdapter({ id: 'claude' }) }, { adapter: mockAdapter({ id: 'other' }) }],
+			{ token: 't', models: [{ id: 'claude/mock-1', agent: 'claude', name: 'Mock 1' }, { id: 'other/mock-1', agent: 'other', name: 'Other 1' }] }
+		);
+		const create = vi.spyOn(server.runs, 'create');
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const turnId = ask(client, chat, 'hello');
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		expect(create.mock.calls[0][0].model).toBe('claude/mock-1');
+	});
+
 	it('runs a hub subagent in a child chat', async () => {
 		const server = await start(
 			[{ adapter: mockAdapter({ id: 'claude' }) }, { adapter: mockAdapter({ id: 'other' }) }],
 			{ token: 't', models: [{ id: 'claude/mock-1', agent: 'claude', name: 'Mock 1' }, { id: 'other/mock-1', agent: 'other', name: 'Other 1' }] }
 		);
 		const client = await open(server);
-		await client.call('createSession', { channel: 'ahp-session:/s1', provider: 'claude', workingDirectories: [pathToFileURL(server.root).href] });
+		await client.call('createSession', { channel: 'ahp-session:/s1', provider: 'hub', workingDirectories: [pathToFileURL(server.root).href] });
 		const { snapshot } = await client.call<{ snapshot: { state: SessionState } }>('subscribe', { channel: 'ahp-session:/s1' });
 		const chat = snapshot.state.defaultChat as string;
 		await client.call('subscribe', { channel: chat });

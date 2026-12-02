@@ -31,10 +31,10 @@ const started = (): Promise<RunningServer> => start([{ adapter: mockAdapter() }]
 interface Config { schema: SessionConfigSchema; values: Record<string, unknown> }
 
 const resolve = (client: AhpClient, extra: object = {}): Promise<Config> =>
-	client.call<Config>('resolveSessionConfig', { channel: ROOT, provider: 'mock', ...extra });
+	client.call<Config>('resolveSessionConfig', { channel: ROOT, provider: 'hub', ...extra });
 
 const create = (client: AhpClient, resource: string, extra: object = {}): Promise<unknown> =>
-	client.call('createSession', { channel: resource, provider: 'mock', ...extra });
+	client.call('createSession', { channel: resource, provider: 'hub', ...extra });
 
 async function snapshotOf<T>(client: AhpClient, channel: string): Promise<T> {
 	return (await client.call<{ snapshot: { state: T } }>('subscribe', { channel })).snapshot.state;
@@ -141,13 +141,43 @@ describe('AHP sessions', () => {
 		await restart(server, storeDir => {
 			const record: StoredSession = {
 				resource: 'ahp-session:/old', createdAt: at,
-				session: { provider: 'mock', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [], defaultChat: 'ahp-chat:/old', config: { schema: { type: 'object', properties: {} }, values: { approval: 'allowAll' } } } as unknown as SessionState,
+				session: { provider: 'hub', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [], defaultChat: 'ahp-chat:/old', config: { schema: { type: 'object', properties: {} }, values: { approval: 'allowAll' } } } as unknown as SessionState,
 				chats: [{ resource: 'ahp-chat:/old', title: 't', status: 1, modifiedAt: at, origin: { kind: 'user' }, turns: [] } as unknown as ChatState],
 				terminals: {}, runs: {}, contents: {},
 			};
 			new AhpSessionStore(storeDir).save(record);
 		});
 		expect(server.ahp.sessions.approvalOf('ahp-chat:/old')).toBe('allowAll');
+	});
+
+	it('creates a session for the hub provider or none, and refuses another', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		await client.call('createSession', { channel: 'ahp-session:/s2', workingDirectories: ['file:///C:/w'] });
+		expect((await snapshotOf<SessionState>(client, 'ahp-session:/s2')).provider).toBe('hub');
+		await expect(create(client, 'ahp-session:/s3', { provider: 'claude', workingDirectories: ['file:///C:/w'] })).rejects.toMatchObject({ code: -32002 });
+	});
+
+	it('restores a session stored under another provider as the hub', async () => {
+		const server = await started();
+		const at = '2026-01-01T00:00:00.000Z';
+		await restart(server, storeDir => {
+			const record: StoredSession = {
+				resource: 'ahp-session:/old', createdAt: at,
+				session: { provider: 'claude', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/old', title: 't', status: 1, modifiedAt: at, provider: 'claude' }], defaultChat: 'ahp-chat:/old' } as unknown as SessionState,
+				chats: [{ resource: 'ahp-chat:/old', title: 't', status: 1, modifiedAt: at, origin: { kind: 'user' }, provider: 'claude', turns: [] } as unknown as ChatState],
+				terminals: {}, runs: {}, contents: {},
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+		const client = await open(server);
+		const session = await snapshotOf<SessionState>(client, 'ahp-session:/old');
+		expect(session.provider).toBe('hub');
+		expect(session.chats[0].provider).toBe('hub');
+		expect((await snapshotOf<ChatState>(client, 'ahp-chat:/old')).provider).toBe('hub');
+		const { items } = await client.call<{ items: SessionSummary[] }>('listSessions', { channel: ROOT });
+		expect(items[0].provider).toBe('hub');
 	});
 
 	it('accepts and ignores a preset in the client config', async () => {
@@ -165,7 +195,7 @@ describe('AHP sessions', () => {
 
 		const session = await snapshotOf<SessionState>(client, 'ahp-session:/s1');
 		expect(session.workingDirectories).toEqual(['file:///C:/named']);
-		expect(session.provider).toBe('mock');
+		expect(session.provider).toBe('hub');
 		expect(session.activeClients).toEqual([{ clientId: 'c1', tools: [] }]);
 		expect(session.chats).toHaveLength(1);
 		expect(session.defaultChat).toBe(session.chats[0].resource);
@@ -203,7 +233,7 @@ describe('AHP sessions', () => {
 
 		const { items } = await client.call<{ items: SessionSummary[] }>('listSessions', { channel: ROOT });
 		expect(items.map(item => item.resource)).toEqual(['ahp-session:/new', 'ahp-session:/old']);
-		expect(items[0]).toMatchObject({ provider: 'mock', workingDirectories: ['file:///C:/w'] });
+		expect(items[0]).toMatchObject({ provider: 'hub', workingDirectories: ['file:///C:/w'] });
 	});
 
 	it('restores sessions after a restart', async () => {
@@ -233,7 +263,7 @@ describe('AHP sessions', () => {
 			const summary = { resource: child, title: 'child', status: 1, modifiedAt: at, interactivity: 'read-only', origin: { kind: 'tool', chat: 'ahp-chat:/parent', toolCallId: 'task' } };
 			const record: StoredSession = {
 				resource: 'ahp-session:/restored', createdAt: at,
-				session: { provider: 'mock', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [summary], defaultChat: child } as unknown as SessionState,
+				session: { provider: 'hub', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [summary], defaultChat: child } as unknown as SessionState,
 				chats: [{ ...summary, turns: [] } as unknown as ChatState], terminals: {}, runs: {}, contents: {},
 			};
 			new AhpSessionStore(storeDir).save(record);
@@ -256,7 +286,7 @@ describe('AHP sessions', () => {
 			const record: StoredSession = {
 				resource: 'ahp-session:/flags', createdAt: at,
 				// InProgress | IsRead | IsArchived on the session, InProgress | IsRead on the chat.
-				session: { provider: 'mock', title: 't', status: 104, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/flags', title: 't', status: 40, modifiedAt: at }], defaultChat: 'ahp-chat:/flags' } as unknown as SessionState,
+				session: { provider: 'hub', title: 't', status: 104, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/flags', title: 't', status: 40, modifiedAt: at }], defaultChat: 'ahp-chat:/flags' } as unknown as SessionState,
 				chats: [{
 					resource: 'ahp-chat:/flags', title: 't', status: 40, modifiedAt: at, origin: { kind: 'user' }, turns: [],
 					activeTurn: { id: 'turn-1', startedAt: at, message: { text: 'hi' }, responseParts: [], usage: undefined },
@@ -344,7 +374,7 @@ describe('AHP sessions', () => {
 			const record: StoredSession = {
 				resource: 'ahp-session:/cut',
 				createdAt: '2026-01-01T00:00:00.000Z',
-				session: { provider: 'mock', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
+				session: { provider: 'hub', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
 				chats: [{
 					resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z', origin: { kind: 'user' }, turns: [],
 					activeTurn: { id: 'turn-1', startedAt: '2026-01-01T00:00:00.000Z', message: { text: 'hi' }, responseParts: [], usage: undefined },
@@ -371,7 +401,7 @@ describe('AHP sessions', () => {
 			const record: StoredSession = {
 				resource: 'ahp-session:/cut',
 				createdAt: '2026-01-01T00:00:00.000Z',
-				session: { provider: 'mock', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
+				session: { provider: 'hub', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
 				chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z', origin: { kind: 'user' }, turns: [] } as unknown as ChatState],
 				terminals: { [terminal]: { title: 'sleep', content: [], lifecycle: { status: 'running' }, isPty: false } as never },
 				runs: {}, contents: {},
@@ -391,7 +421,7 @@ describe('AHP sessions', () => {
 			const record: StoredSession = {
 				resource: 'ahp-session:/cut',
 				createdAt: '2026-01-01T00:00:00.000Z',
-				session: { provider: 'mock', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
+				session: { provider: 'hub', title: 't', status: 8, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z' }], defaultChat: 'ahp-chat:/cut' } as unknown as SessionState,
 				chats: [{ resource: 'ahp-chat:/cut', title: 't', status: 8, modifiedAt: '2026-01-01T00:00:00.000Z', origin: { kind: 'user' }, turns: [] } as unknown as ChatState],
 				terminals: {}, runs: {}, contents: { [uri]: 'old text\n' },
 			};
@@ -439,7 +469,7 @@ describe('AHP sessions', () => {
 			spy.mockRestore();
 		}
 		await open(server);
-		const failing = vi.spyOn(server.runs, 'options').mockImplementation(() => { throw new Error('boom'); });
+		const failing = vi.spyOn(server.runs, 'models').mockImplementation(() => { throw new Error('boom'); });
 		try {
 			expect(tickFn).toBeDefined();
 			expect(() => tickFn?.()).not.toThrow();

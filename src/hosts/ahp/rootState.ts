@@ -6,17 +6,16 @@
 import type { RunService } from '../../engine/agentRuns/RunService';
 import type { AgentInfo, RootState } from './protocol';
 
-/** One agent per run target, with the saved models that belong to it. */
+export const HUB_PROVIDER = 'hub';
+
+/** The one hub agent; every saved model is in it, named after the agent it runs on. */
 export function rootAgentsOf(runs: RunService): AgentInfo[] {
-	const models = runs.models();
-	return runs.options().agents.map(target => ({
-		provider: target.key,
-		displayName: target.displayName,
+	return [{
+		provider: HUB_PROVIDER,
+		displayName: 'ACP Hub',
 		description: '',
-		models: models
-			.filter(model => model.agent === target.key)
-			.map(model => ({ id: model.id, name: model.name, provider: target.key })),
-	}));
+		models: runs.models().map(model => ({ id: model.id, name: `${model.id.split('/')[0]}/${model.name}`, provider: HUB_PROVIDER })),
+	}];
 }
 
 export function initialRootState(runs: RunService): RootState {

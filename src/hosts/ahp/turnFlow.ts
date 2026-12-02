@@ -288,10 +288,9 @@ export class TurnFlow {
 	}
 
 	private async open(flow: Flow, chat: string, session: string, message: Message, agentSessionId: string | undefined): Promise<string> {
-		const chatState = this.channels.state<ChatState>(chat);
 		const sessionState = this.channels.state<SessionState>(session);
 		const folder = sessionState?.workingDirectories?.[0];
-		const model = message.model?.id ?? this.runs.models().find(candidate => candidate.agent === chatState?.provider)?.id ?? '';
+		const model = message.model?.id ?? this.runs.models()[0]?.id ?? '';
 		const loaded = await this.sessions.loadPlugins(sessionState);
 		this.apply(session, { type: 'session/customizationsChanged', customizations: loaded.report } as unknown as StateAction);
 		const created = await this.runs.create(

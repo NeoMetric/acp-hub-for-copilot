@@ -16,6 +16,7 @@ import {
 import { CONTENT_SCHEME } from './edits';
 import { PluginLoader, type LoadedPlugins } from './plugins';
 import { approvalOf, modeOf, NEUTRAL_PICKERS, pickerProperties, type AgentMode, type ApprovalLevel } from './pickers';
+import { HUB_PROVIDER } from './rootState';
 import { AhpSessionStore, type StoredRun, type StoredSession } from './sessionStore';
 
 type Log = (message: string, level?: 'debug' | 'info' | 'warn' | 'error') => void;
@@ -395,6 +396,7 @@ export class Sessions {
 			return;
 		}
 		for (const chat of record.chats) {
+			chat.provider = HUB_PROVIDER;
 			channels.create(chat.resource, 'chat', chat);
 			this.sessionOfChat.set(chat.resource, record.resource);
 			if (chat.activeTurn) {
@@ -414,12 +416,13 @@ export class Sessions {
 		const chats = record.chats.map(chat => channels.state<ChatState>(chat.resource) as ChatState);
 		const session: SessionState = {
 			...record.session,
+			provider: HUB_PROVIDER,
 			// The clients that were connected are gone with the process.
 			activeClients: [],
 			lifecycle: record.session.lifecycle === 'creating' as SessionState['lifecycle'] ? 'ready' as SessionState['lifecycle'] : record.session.lifecycle,
 			chats: record.session.chats.map(summary => {
 				const chat = chats.find(candidate => candidate.resource === summary.resource);
-				return chat ? { ...summary, status: chat.status, modifiedAt: chat.modifiedAt } : summary;
+				return chat ? { ...summary, provider: HUB_PROVIDER, status: chat.status, modifiedAt: chat.modifiedAt } : { ...summary, provider: HUB_PROVIDER };
 			}),
 		};
 		if (chats.some((chat, index) => chat.status !== record.chats[index].status && (chat.status & STATUS_ERROR) !== 0)) {
@@ -502,9 +505,8 @@ export class Sessions {
 		if (channels.has(resource)) {
 			throw new RpcError(SESSION_ALREADY_EXISTS, 'Session already exists');
 		}
-		const targets = this.deps.runs.options().agents;
-		const provider = typeof params.provider === 'string' ? params.provider : targets[0]?.key;
-		if (provider === undefined || !targets.some(target => target.key === provider)) {
+		const provider = params.provider ?? HUB_PROVIDER;
+		if (provider !== HUB_PROVIDER) {
 			throw new RpcError(NO_AGENT_FOR_PROVIDER, 'No agent for provider');
 		}
 		const config = typeof params.config === 'object' && params.config !== null ? params.config as Record<string, unknown> : {};
