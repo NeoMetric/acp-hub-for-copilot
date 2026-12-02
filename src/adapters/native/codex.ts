@@ -1,0 +1,62 @@
+import type { AgentAdapter, AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
+import { ensureCodexHome } from '../codexHome';
+
+/** The agent signs in with the ChatGPT account only, so key variables of the shell never reach it. */
+const KEY_VARIABLES = ['CODEX_API_KEY', 'OPENAI_API_KEY'];
+
+function launch(ctx: LaunchContext): LaunchSpec {
+	const env: Record<string, string> = {
+		CODEX_HOME: ensureCodexHome(ctx.storageDir),
+		// The config of that home names the bridge to give its calls more time; the adapter would otherwise leave that server out.
+		DISABLE_MCP_CONFIG_FILTERING: 'true',
+	};
+	return { command: process.execPath, args: [ctx.entryPath], env };
+}
+
+/** The `CODEX_CONFIG` the user set; the adapter fails `session/new` outright on a value it cannot read, so it is refused here. */
+function readUserConfig(existing: string | undefined): Record<string, unknown> {
+	if (!existing) {
+		return {};
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(existing);
+	} catch {
+		throw new Error('The CODEX_CONFIG environment variable is not valid JSON. Fix it or remove it, then restart the Codex agent.');
+	}
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		throw new Error('The CODEX_CONFIG environment variable is not a JSON object. Fix it or remove it, then restart the Codex agent.');
+	}
+	return parsed as Record<string, unknown>;
+}
+
+function mergeConfig(_settings: AgentSettings, env: Record<string, string>): Record<string, string> {
+	const merged = { ...env };
+	delete merged.ANTHROPIC_API_KEY;
+	delete merged.MCP_TOOL_TIMEOUT;
+	delete merged.CLAUDE_AGENT_LOGS;
+	for (const name of Object.keys(merged)) {
+		if (name.startsWith('CLAUDE_CODE_')) {
+			delete merged[name];
+		}
+	}
+	for (const name of KEY_VARIABLES) {
+		delete merged[name];
+	}
+
+	const config = readUserConfig(merged.CODEX_CONFIG);
+	// Every model defaults to no reasoning summary, so the chat would show no thinking.
+	config.model_reasoning_summary ??= 'concise';
+	merged.CODEX_CONFIG = JSON.stringify(config);
+	return merged;
+}
+
+/** Only `session/new` may carry a system prompt: `session/resume` and `session/fork` answer `-32602` for a session with no persisted rollout yet. */
+function sessionParams(input: SessionParamsInput): Record<string, unknown> {
+	if (!input.isNewSession || !input.systemPromptAppend) {
+		return {};
+	}
+	return { systemPrompt: { mode: 'append', content: [{ type: 'text', text: input.systemPromptAppend }] } };
+}
+
+export const codexNativeHooks: Pick<AgentAdapter, 'launch' | 'mergeConfig' | 'sessionParams'> = { launch, mergeConfig, sessionParams };

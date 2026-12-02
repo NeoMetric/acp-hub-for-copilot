@@ -1,0 +1,144 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { claudeAdapter } from '../../../src/adapters/claude';
+import { codexAdapter } from '../../../src/adapters/codex';
+import { ensureCodexHome } from '../../../src/adapters/codexHome';
+import { googleAdapter } from '../../../src/adapters/google';
+import { nativeAdapterOf } from '../../../src/adapters/native';
+import { accountAdapter } from '../../../src/core/accounts';
+import type { AgentAdapter, LaunchContext, SessionParamsInput } from '../../../src/core/adapter';
+
+let storage: string;
+
+beforeEach(() => {
+	storage = fs.mkdtempSync(path.join(os.tmpdir(), 'acphub-native-'));
+});
+
+afterEach(() => {
+	fs.rmSync(storage, { recursive: true, force: true });
+});
+
+const ctx = (): LaunchContext => ({ entryPath: 'C:/agents/x/entry.js', installDir: 'C:/agents/x', storageDir: storage, settings: {}, workspaceFolder: 'C:/ws' });
+
+const input: SessionParamsInput = {
+	systemPromptAppend: undefined,
+	replaceSystemPrompt: false,
+	model: 'm',
+	disableBuiltInTools: true,
+	builtInTools: [],
+	plugins: ['C:/p'],
+	reportEachModelCall: false,
+	ephemeral: false,
+	settings: {},
+	isNewSession: true,
+} as SessionParamsInput;
+
+const native = (adapter: AgentAdapter): AgentAdapter => nativeAdapterOf(adapter) as AgentAdapter;
+const optionsOf = (params: Record<string, unknown> | undefined): Record<string, unknown> =>
+	((params as { _meta: { claudeCode: { options: Record<string, unknown> } } })._meta.claudeCode.options);
+
+describe('native Claude profile', () => {
+	it('runs with the CLI defaults', () => {
+		const params = native(claudeAdapter).sessionParams?.(input) as { _meta: Record<string, unknown> };
+		expect(optionsOf(params)).toEqual({
+			allowedTools: ['mcp__hub__*'],
+			settingSources: ['user', 'project', 'local'],
+			model: 'm',
+			plugins: [{ type: 'local', path: 'C:/p' }],
+			thinking: { type: 'adaptive', display: 'summarized' },
+		});
+		expect(optionsOf(params)).not.toHaveProperty('tools');
+		expect(optionsOf(params)).not.toHaveProperty('strictMcpConfig');
+		expect(params._meta.disableBuiltInTools).toBeUndefined();
+	});
+
+	it('appends the system prompt and ignores a replacement', () => {
+		const params = native(claudeAdapter).sessionParams?.({ ...input, systemPromptAppend: 'S', replaceSystemPrompt: true }) as { _meta: Record<string, unknown> };
+		expect(params._meta.systemPrompt).toEqual({ append: 'S' });
+	});
+
+	it('does not persist an ephemeral session and asks for no thinking', () => {
+		const options = optionsOf(native(claudeAdapter).sessionParams?.({ ...input, ephemeral: true }));
+		expect(options.persistSession).toBe(false);
+		expect(options).not.toHaveProperty('thinking');
+	});
+
+	it('reports each model call', () => {
+		const params = native(claudeAdapter).sessionParams?.({ ...input, reportEachModelCall: true }) as { _meta: { claudeCode: Record<string, unknown> } };
+		expect(params._meta.claudeCode.emitRawSDKMessages).toEqual([{ type: 'assistant' }]);
+	});
+
+	it('launches with its own log folder and keeps the agent memory on', () => {
+		const env = native(claudeAdapter).launch(ctx()).env;
+		expect(env).not.toHaveProperty('CLAUDE_CODE_DISABLE_AUTO_MEMORY');
+		expect(env.CLAUDE_AGENT_LOGS).toBe(path.join(storage, 'ahp', 'logs'));
+	});
+
+	it('drops the key, sets the tool timeouts and keeps the user ones', () => {
+		const adapter = native(claudeAdapter);
+		const day = String(24 * 60 * 60_000);
+		expect(adapter.mergeConfig?.({}, { ANTHROPIC_API_KEY: 'k' })).toEqual({ MCP_TOOL_TIMEOUT: day, CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: day });
+		expect(adapter.mergeConfig?.({}, { MCP_TOOL_TIMEOUT: '5', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '6' })).toEqual({ MCP_TOOL_TIMEOUT: '5', CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '6' });
+	});
+
+	it('has no default mode and keeps the built-in tools', () => {
+		const adapter = native(claudeAdapter);
+		expect(adapter.defaultSessionMode).toBeUndefined();
+		expect(adapter.disableBuiltInTools?.({})).toBe(false);
+	});
+});
+
+describe('native Codex profile', () => {
+	it('launches with its home and no initial mode', () => {
+		const env = native(codexAdapter).launch(ctx()).env;
+		expect(env.CODEX_HOME).toBe(ensureCodexHome(storage));
+		expect(env.DISABLE_MCP_CONFIG_FILTERING).toBe('true');
+		expect(env).not.toHaveProperty('INITIAL_AGENT_MODE');
+	});
+
+	it('adds only the reasoning summary to the user config', () => {
+		const merged = native(codexAdapter).mergeConfig?.({}, { CODEX_CONFIG: '{"a":1}', OPENAI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_X: '1' });
+		expect(merged).toEqual({ CODEX_CONFIG: '{"a":1,"model_reasoning_summary":"concise"}' });
+	});
+
+	it('refuses a CODEX_CONFIG that is not JSON with the chat path message', () => {
+		const env = { CODEX_CONFIG: 'nope' };
+		let expected = '';
+		try {
+			codexAdapter.mergeConfig?.({}, env);
+		} catch (error) {
+			expected = (error as Error).message;
+		}
+		expect(expected).not.toBe('');
+		expect(() => native(codexAdapter).mergeConfig?.({}, env)).toThrow(expected);
+	});
+
+	it('sends the system prompt only for a new session', () => {
+		const adapter = native(codexAdapter);
+		expect(adapter.sessionParams?.({ ...input, systemPromptAppend: 'S' })).toEqual({ systemPrompt: { mode: 'append', content: [{ type: 'text', text: 'S' }] } });
+		expect(adapter.sessionParams?.({ ...input, systemPromptAppend: 'S', isNewSession: false })).toEqual({});
+		expect(adapter.sessionParams?.(input)).toEqual({});
+		expect(adapter.defaultSessionMode).toBeUndefined();
+	});
+});
+
+describe('native profile of an account and of other agents', () => {
+	it('keeps the account folder, id and live name', () => {
+		let name = 'Work';
+		const account = accountAdapter(claudeAdapter, 'claude-2', () => ({ id: 'claude-2', name, prefix: 'claude-2', aliases: [] }));
+		const adapter = native(account);
+		const spec = adapter.launch(ctx());
+		expect(spec.env.CLAUDE_CONFIG_DIR).toBe(path.join(storage, 'claude-config'));
+		expect(spec.unsetEnv).toEqual(expect.arrayContaining(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']));
+		expect(adapter.id).toBe('claude-2');
+		const before = adapter.displayName;
+		name = 'Other';
+		expect(adapter.displayName).not.toBe(before);
+	});
+
+	it('has no profile for Google', () => {
+		expect(nativeAdapterOf(googleAdapter)).toBeUndefined();
+	});
+});
