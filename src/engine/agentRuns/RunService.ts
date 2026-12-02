@@ -197,6 +197,7 @@ export class RunService {
 
 	private readonly runs = new Map<string, Run>();
 	private readonly sweeper: NodeJS.Timeout;
+	private readonly idleWaiters: Array<{ readonly agentKey: string; readonly resolve: () => void }> = [];
 	/** The subagent tools of every run, served for the runs they belong to. */
 	readonly subagents: SubagentService;
 
@@ -434,6 +435,31 @@ export class RunService {
 		return 'error' in target ? undefined : target.key;
 	}
 
+	/** Resolves at once when no run of the agent has a turn in progress, else when the last such turn ends. */
+	whenAgentIdle(agentKey: string): Promise<void> {
+		if (!this.isBusy(agentKey)) {
+			return Promise.resolve();
+		}
+		return new Promise(resolve => {
+			this.idleWaiters.push({ agentKey, resolve });
+		});
+	}
+
+	private isBusy(agentKey: string): boolean {
+		return [...this.runs.values()].some(run => run.turn !== undefined && run.target.key === agentKey);
+	}
+
+	private releaseIdleWaiters(): void {
+		const waiting = this.idleWaiters.splice(0);
+		for (const waiter of waiting) {
+			if (this.isBusy(waiter.agentKey)) {
+				this.idleWaiters.push(waiter);
+			} else {
+				waiter.resolve();
+			}
+		}
+	}
+
 	dispose(): void {
 		clearInterval(this.sweeper);
 		for (const run of this.runs.values()) {
@@ -447,6 +473,7 @@ export class RunService {
 			}
 		}
 		this.runs.clear();
+		this.releaseIdleWaiters();
 	}
 
 	private async runTurn(run: Run, turn: Turn, input: RunPromptWire, signal: AbortSignal): Promise<void> {
@@ -510,6 +537,7 @@ export class RunService {
 			this.settleAll(turn, CLIENT_WENT_AWAY);
 			run.turn = undefined;
 			run.lastActive = this.now();
+			this.releaseIdleWaiters();
 		}
 	}
 

@@ -1,0 +1,170 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) NeoMetric. All rights reserved.
+ *  Licensed under the MIT License. See LICENSE in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import { describe, expect, it, vi } from 'vitest';
+import type { ScannedApp } from '../../../src/adapters/native';
+import { AgentHostTools } from '../../../src/engine/agentRuns/agentHostTools';
+import { catalogueOf } from '../../../src/engine/agentRuns/toolCatalogue';
+import type { StateStore } from '../../../src/engine/ports/state';
+
+function memoryState(): StateStore & { values: Map<string, unknown> } {
+	const values = new Map<string, unknown>();
+	return {
+		values,
+		get: <T>(key: string) => values.get(key) as T | undefined,
+		update: async (key, value) => { values.set(key, value); },
+		keys: () => [...values.keys()],
+	};
+}
+
+const gmail: ScannedApp = { id: 'gmail', name: 'Gmail', tools: 3 };
+const drive: ScannedApp = { id: 'drive', name: 'Drive', tools: 2 };
+
+function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () => Promise<void>; accounts?: Array<{ id: string; typeId: string; title: string }> } = {}) {
+	const state = memoryState();
+	const restart = vi.fn(async (_id: string) => undefined);
+	const whenIdle = vi.fn(options.whenIdle ?? (async () => undefined));
+	const apps = { current: options.apps ?? (async () => []) };
+	const tools = new AgentHostTools({
+		accounts: () => options.accounts ?? [{ id: 'codex', typeId: 'codex', title: 'Codex' }],
+		state,
+		launchOf: async () => ({}) as never,
+		restart,
+		whenIdle,
+		log: () => undefined,
+		scanAppsOf: typeId => typeId === 'codex' ? () => apps.current() : undefined,
+	});
+	return { tools, state, restart, whenIdle, apps };
+}
+
+const imageOff = catalogueOf('codex')!.groups.find(group => group.id === 'image-generation')!.off;
+
+describe('AgentHostTools', () => {
+	it('lists one panel per account with its catalogue', () => {
+		const { tools } = toolsOf({ accounts: [{ id: 'codex', typeId: 'codex', title: 'Codex · work' }, { id: 'codex-2', typeId: 'codex', title: 'Codex · home' }] });
+
+		const panels = tools.view().panels;
+
+		expect(panels.map(panel => panel.title)).toEqual(['Codex · work', 'Codex · home']);
+		expect(panels[0].groups.map(group => group.id)).toEqual(catalogueOf('codex')!.groups.map(group => group.id));
+		expect(panels[0].offCount).toBe(0);
+	});
+
+	it('switching a group off stores it, merges its fragment and restarts once', async () => {
+		const { tools, state, restart } = toolsOf();
+
+		await tools.setGroup('codex', 'image-generation', false);
+
+		expect(tools.toolConfigOf('codex')).toEqual(imageOff);
+		expect(state.get('ahp.tools.codex')).toMatchObject({ offGroups: ['image-generation'] });
+		expect(restart).toHaveBeenCalledTimes(1);
+		expect(tools.view().panels[0].offCount).toBe(1);
+
+		await tools.setGroup('codex', 'image-generation', true);
+		expect(tools.toolConfigOf('codex')).toEqual({});
+	});
+
+	it('a flip during a running turn waits for it, and several flips give one restart', async () => {
+		let finish!: () => void;
+		const { tools, restart } = toolsOf({ whenIdle: () => new Promise<void>(resolve => { finish = resolve; }) });
+
+		const first = tools.setGroup('codex', 'image-generation', false);
+		const second = tools.setGroup('codex', 'web-search', false);
+		await vi.waitFor(() => expect(finish).toBeTypeOf('function'));
+		expect(restart).not.toHaveBeenCalled();
+		expect(tools.toolConfigOf('codex')).toMatchObject({ web_search: 'disabled' });
+
+		finish();
+		await Promise.all([first, second]);
+
+		expect(restart).toHaveBeenCalledTimes(1);
+		expect(restart).toHaveBeenCalledWith('codex');
+	});
+
+	it('required and read-only groups, and unknown ids, can\'t be switched off', async () => {
+		const { tools, restart } = toolsOf();
+
+		await tools.setGroup('codex', 'shell', false);
+		await tools.setGroup('codex', 'nope', false);
+
+		expect(tools.toolConfigOf('codex')).toEqual({});
+		expect(tools.view().panels[0].groups.find(group => group.id === 'shell')?.on).toBe(true);
+		expect(restart).not.toHaveBeenCalled();
+
+		const google = toolsOf({ accounts: [{ id: 'google', typeId: 'google', title: 'Google' }] });
+		await google.tools.setGroup('google', 'files', false);
+		expect(google.tools.toolConfigOf('google')).toEqual({});
+		expect(google.restart).not.toHaveBeenCalled();
+	});
+
+	it('the first scan is the baseline; a later new app is new, and switching an app off applies', async () => {
+		const { tools, apps, restart } = toolsOf({ apps: async () => [gmail] });
+		await tools.scan();
+		expect(tools.newApps()).toEqual([]);
+		expect(tools.view().panels[0].apps?.items).toEqual([{ id: 'gmail', name: 'Gmail', tools: 3, on: true, isNew: false }]);
+
+		apps.current = async () => [gmail, drive];
+		await tools.scan('codex');
+
+		expect(tools.newApps()).toEqual([{ accountId: 'codex', title: 'Codex', names: ['Drive'] }]);
+		const panel = tools.view().panels[0];
+		expect(panel.apps?.items.find(item => item.id === 'drive')?.isNew).toBe(true);
+		expect(panel.total).toBe(catalogueOf('codex')!.groups.reduce((count, group) => count + group.names.length, 0) + 5);
+
+		await tools.setApp('codex', 'drive', false);
+		expect(tools.toolConfigOf('codex')).toEqual(expect.objectContaining({ apps: expect.anything() }));
+		expect(tools.view().panels[0].offCount).toBe(2);
+		expect(restart).toHaveBeenCalledTimes(1);
+	});
+
+	it('an empty scan sets no baseline, so apps found after a sign-in are not all new', async () => {
+		const { tools, apps, state } = toolsOf({ apps: async () => [] });
+
+		await tools.scan();
+		expect(state.get('ahp.tools.codex')).toBeUndefined();
+		expect(tools.view().panels[0].apps).toBeUndefined();
+
+		apps.current = async () => [gmail, drive];
+		await tools.scan();
+
+		expect(tools.newApps()).toEqual([]);
+	});
+
+	it('markSeen clears new apps', async () => {
+		const { tools, apps } = toolsOf({ apps: async () => [gmail] });
+		await tools.scan();
+		apps.current = async () => [gmail, drive];
+		await tools.scan();
+		const changed = vi.fn();
+		tools.onDidChange(changed);
+
+		await tools.markSeen();
+
+		expect(tools.newApps()).toEqual([]);
+		expect(changed).toHaveBeenCalled();
+	});
+
+	it('a failed scan keeps the last result and shows its reason', async () => {
+		const { tools, apps } = toolsOf({ apps: async () => [gmail] });
+		await tools.scan();
+		apps.current = async () => { throw new Error('timed out'); };
+
+		await tools.scan();
+
+		const panel = tools.view().panels[0];
+		expect(panel.scanError).toBe('timed out');
+		expect(panel.apps?.items.map(item => item.id)).toEqual(['gmail']);
+		expect(panel.scanning).toBe(false);
+	});
+
+	it('skips an account whose agent has no app scan', async () => {
+		const { tools } = toolsOf({ accounts: [{ id: 'claude', typeId: 'claude', title: 'Claude' }] });
+
+		await tools.scan();
+
+		expect(tools.view().panels[0].scans).toBe(false);
+		expect(tools.view().panels[0].scanning).toBe(false);
+	});
+});

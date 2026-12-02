@@ -206,6 +206,29 @@ describe('RunService', () => {
 		expect(server.runs.cancel('00000000-0000-4000-8000-000000000000')).toBe(false);
 	});
 
+	it('whenAgentIdle waits for the agent\'s running turn', async () => {
+		const { server, runId } = await open(mockAdapter({ env: { MOCK_ACP_MODE: 'slow' } }));
+		const turn = turnOf(server.runs, runId, 'go');
+		await until(() => messageOf(turn.events) === 'working' ? true : undefined, 'the agent to start');
+
+		let idle = false;
+		const waiting = server.runs.whenAgentIdle('mock').then(() => { idle = true; });
+		await new Promise(resolve => setTimeout(resolve, 30));
+		expect(idle).toBe(false);
+
+		server.runs.cancel(runId);
+		await turn.done;
+		await waiting;
+		expect(idle).toBe(true);
+	});
+
+	it('whenAgentIdle resolves at once when no turn runs', async () => {
+		const { server } = await open();
+
+		await expect(server.runs.whenAgentIdle('mock')).resolves.toBeUndefined();
+		await expect(server.runs.whenAgentIdle('nobody')).resolves.toBeUndefined();
+	});
+
 	it('settles a pending permission when the client goes away, and takes the next prompt', async () => {
 		const { server, runId } = await open();
 

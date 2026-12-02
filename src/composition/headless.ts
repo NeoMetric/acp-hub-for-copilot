@@ -22,7 +22,9 @@ import { modelsStateKey, type ModelEntry } from '../core/modelInfo';
 import { ClientFolders } from '../core/clientFolders';
 import { RunService } from '../engine/agentRuns/RunService';
 import { RunLogStore } from '../engine/agentRuns/runLog';
+import { AgentHostTools } from '../engine/agentRuns/agentHostTools';
 import { NativeAgents } from '../engine/agentRuns/nativeAgents';
+import { catalogueOf } from '../engine/agentRuns/toolCatalogue';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
 import { ChatService } from '../engine/chat/ChatService';
 import { readHandoffOptions } from '../engine/agentRuns/handoffOptions';
@@ -134,6 +136,8 @@ export interface HeadlessGateways extends HeadlessComposition {
 	readonly host: HeadlessHost;
 	/** The agent processes of the AHP runs, apart from the chat services'. */
 	readonly nativeAgents: NativeAgents;
+	/** What the user switched off for each account's AHP agent, and the apps found. */
+	readonly agentHostTools: AgentHostTools;
 	readonly control: ControlSurface;
 	/** The dashboard's operations on the key-based providers. */
 	readonly providerControl: ProviderControl;
@@ -496,6 +500,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		adapterOf: id => services.get(id)?.adapter,
 		isEnabled: adapter => isServing(adapter, host.settings),
 		resolveLaunch,
+		toolConfigOf: id => agentHostTools.toolConfigOf(id),
 		log,
 	});
 	const targets: RunTargetSource = { adapters, prefixOwners, agentOf: agentId => nativeAgents.agentOf(agentId) };
@@ -517,12 +522,39 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}),
 	});
 
+	const agentHostTools: AgentHostTools = new AgentHostTools({
+		accounts: () => {
+			const owners = prefixOwners().filter(owner => owner.kind === 'agent');
+			return owners.flatMap(owner => {
+				if (!nativeAgents.agentOf(owner.key)?.enabled || !catalogueOf(owner.base)) {
+					return [];
+				}
+				const typeName = bases.find(base => typeIdOf(base) === owner.base)?.displayName ?? owner.displayName;
+				const title = owners.filter(other => other.base === owner.base).length > 1 ? owner.displayName : typeName;
+				return [{ id: owner.key, typeId: owner.base, title }];
+			});
+		},
+		state: host.state,
+		launchOf: async accountId => {
+			const adapter = services.get(accountId)?.adapter;
+			return adapter ? resolveLaunch(adapter) : undefined;
+		},
+		restart: accountId => nativeAgents.restart(accountId),
+		whenIdle: accountId => runs.whenAgentIdle(accountId),
+		log,
+	});
+	// The app scan runs once the startup work is done, and never holds it up.
+	void Promise.all(startup)
+		.then(() => agentHostTools.scan())
+		.catch(error => log(`Could not scan the agent apps: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
+
 	return {
 		host,
 		adapters,
 		providers,
 		runs,
 		nativeAgents,
+		agentHostTools,
 		clientFolders: new ClientFolders(),
 		serviceOf: agentId => services.get(agentId),
 		prefixOwners,
