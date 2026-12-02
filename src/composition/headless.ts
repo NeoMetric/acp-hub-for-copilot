@@ -22,6 +22,7 @@ import { modelsStateKey, type ModelEntry } from '../core/modelInfo';
 import { ClientFolders } from '../core/clientFolders';
 import { RunService } from '../engine/agentRuns/RunService';
 import { RunLogStore } from '../engine/agentRuns/runLog';
+import { NativeAgents } from '../engine/agentRuns/nativeAgents';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
 import { ChatService } from '../engine/chat/ChatService';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
@@ -130,6 +131,8 @@ export interface HeadlessComposition {
 export interface HeadlessGateways extends HeadlessComposition {
 	/** The host the gateway runs in, which also writes the settings the control page changes. */
 	readonly host: HeadlessHost;
+	/** The agent processes of the AHP runs, apart from the chat services'. */
+	readonly nativeAgents: NativeAgents;
 	readonly control: ControlSurface;
 	/** The dashboard's operations on the key-based providers. */
 	readonly providerControl: ProviderControl;
@@ -481,7 +484,14 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}
 	})().catch(error => log(`Could not remove the saved agent API keys: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 
-	const targets: RunTargetSource = { adapters, prefixOwners, serviceOf: agentId => services.get(agentId) };
+	// The AHP runs have processes of their own; the account-wrapped adapter is the one the chat service uses.
+	const nativeAgents = new NativeAgents({
+		adapterOf: id => services.get(id)?.adapter,
+		isEnabled: adapter => isServing(adapter, host.settings),
+		resolveLaunch,
+		log,
+	});
+	const targets: RunTargetSource = { adapters, prefixOwners, agentOf: agentId => nativeAgents.agentOf(agentId) };
 	const runs = new RunService({
 		resolve: (model, account) => resolveRunTarget(targets, model, account),
 		bridge: options.bridge,
@@ -490,7 +500,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		allTargets: () => runTargetsOf(targets),
 		// The saved model lists: a run's tool description reads them without starting an agent.
 		models: () => prefixOwners().flatMap(owner => {
-			const saved = owner.kind === 'agent' && services.get(owner.key)?.enabled ? host.state.get<unknown>(modelsStateKey(owner.key)) : undefined;
+			const saved = owner.kind === 'agent' && nativeAgents.agentOf(owner.key)?.enabled ? host.state.get<unknown>(modelsStateKey(owner.key)) : undefined;
 			return Array.isArray(saved) ? saved.flatMap((entry: Partial<ModelEntry>) => typeof entry?.value === 'string' && typeof entry.info?.name === 'string' ? [{ id: `${owner.prefix}/${entry.value}`, agent: owner.key, name: entry.info.name }] : []) : [];
 		}),
 	});
@@ -500,6 +510,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		adapters,
 		providers,
 		runs,
+		nativeAgents,
 		clientFolders: new ClientFolders(),
 		serviceOf: agentId => services.get(agentId),
 		prefixOwners,
@@ -517,6 +528,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		close: async () => {
 			await Promise.all(startup);
 			runs.dispose();
+			await nativeAgents.dispose();
 			await Promise.all([...services.values()].map(service => service.close()));
 			// The turns of the last couple of seconds are still in memory; they reach the folder before the process goes.
 			await ledger.close();

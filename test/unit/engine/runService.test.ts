@@ -79,14 +79,41 @@ describe('RunService', () => {
 		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
 	});
 
-	it('refuses a preset the agent does not offer, and names the ones it does', async () => {
+	it('does not check the preset of the input', async () => {
 		const server = await start([{ adapter: mockAdapter() }]);
 
-		const failure = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [] }).catch((error: unknown) => error);
+		const created = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'nope', clientTools: [] });
+
+		expect(created.runId).toBeTruthy();
+	});
+
+	it('refuses an agent that is turned off, with a clear message', async () => {
+		const server = await start([{ adapter: mockAdapter(), enabled: false }]);
+
+		const failure = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] }).catch((error: unknown) => error);
 
 		expect(failure).toBeInstanceOf(RunError);
-		expect((failure as RunError).status).toBe(400);
-		expect((failure as RunError).message).toContain('client-tools');
+		expect((failure as RunError).status).toBe(404);
+		expect((failure as RunError).message).toContain('turned off or has no account');
+		expect(server.holds.taken).toBe(0);
+	});
+
+	it('holds the agent process once while a run is open and lets go once when it closes', async () => {
+		const { server, runId } = await open();
+
+		expect(server.holds).toEqual({ taken: 1, released: 0 });
+		await server.runs.close(runId);
+		await server.runs.close(runId);
+
+		expect(server.holds).toEqual({ taken: 1, released: 1 });
+	});
+
+	it('lets go of the agent process when the run fails to open', async () => {
+		const server = await start([{ adapter: mockAdapter(), launch: () => Promise.resolve(undefined) }]);
+
+		await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'client-tools', clientTools: [] }).catch(() => undefined);
+
+		expect(server.holds).toEqual({ taken: 1, released: 1 });
 	});
 
 	it('refuses a model no agent has', async () => {
@@ -329,7 +356,7 @@ describe('RunService', () => {
 		expect(messageOf(turn.events)).toContain('X1');
 	});
 
-	it('create passes the agent\'s shell group when the client offers no live tool', async () => {
+	it('create leaves the agent\'s built-in tools alone and offers every client tool, an execute one too', async () => {
 		const seen: Array<readonly string[] | undefined> = [];
 		const grouped: AgentAdapter = {
 			...mockAdapter(),
@@ -337,11 +364,15 @@ describe('RunService', () => {
 			sessionParams: input => { seen.push(input.builtInTools); return {}; },
 		};
 		const server = await start([{ adapter: grouped }]);
+		const execute: RunClientToolWire = { ...TOOL, name: 'run_it', category: 'execute', liveExecute: true };
 
-		await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [{ ...TOOL, category: 'execute' }] });
-		await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [{ ...TOOL, category: 'execute', liveExecute: true }] });
+		const { runId } = await server.runs.create({ model: 'mock/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [TOOL, execute] });
+		const turn = turnOf(server.runs, runId, 'tools');
+		await turn.done;
 
-		expect(seen).toEqual([['read', 'shell'], ['read']]);
+		expect(seen).toEqual([undefined]);
+		expect(messageOf(turn.events)).toContain('do_a_thing');
+		expect(messageOf(turn.events)).toContain('run_it');
 	});
 
 	it('update events of a client tool call carry clientTool', async () => {

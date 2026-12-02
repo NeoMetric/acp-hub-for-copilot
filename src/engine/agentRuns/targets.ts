@@ -5,15 +5,15 @@
 
 import { resolveModel, type PrefixOwner } from '../../core/accountNames';
 import type { AgentAdapter } from '../../core/adapter';
-import { acpModelValue } from '../chat/modelOptions';
-import type { ChatService } from '../chat/ChatService';
+import { acpModelValue } from '../../core/models';
 import type { RunServiceDeps, RunTarget } from './RunService';
+import type { RunAgent } from './nativeAgents';
 
-/** What a composition offers a run: the account prefixes and the chat service of each agent. */
+/** What a composition offers a run: the account prefixes and the AHP process of each agent. */
 export interface RunTargetSource {
 	readonly adapters: readonly AgentAdapter[];
 	prefixOwners(): PrefixOwner[];
-	serviceOf(agentId: string): ChatService | undefined;
+	agentOf(agentId: string): RunAgent | undefined;
 }
 
 /** The target a model id (and the account it names) stands for. A key-based provider is no agent, so it is refused. */
@@ -25,11 +25,11 @@ export function resolveRunTarget(source: RunTargetSource, model: string, account
 	if (hit.owner.kind !== 'agent') {
 		return { error: 'Runs need an agent, not a key-based provider.' };
 	}
-	const service = source.serviceOf(hit.owner.key);
-	if (!service) {
+	const agent = source.agentOf(hit.owner.key);
+	if (!agent) {
 		return { error: `Unknown agent "${hit.owner.key}" in model "${model}".` };
 	}
-	return { service, agentModel: acpModelValue(hit.model), key: hit.owner.key };
+	return { agent, agentModel: acpModelValue(hit.model), key: hit.owner.key };
 }
 
 /** The agents a run can be opened on, with the presets each offers. */
@@ -37,7 +37,7 @@ export function runTargetsOf(source: RunTargetSource): ReturnType<RunServiceDeps
 	return source.prefixOwners()
 		.filter(owner => owner.kind === 'agent')
 		.flatMap(owner => {
-			const service = source.serviceOf(owner.key);
-			return service ? [{ key: owner.key, displayName: owner.displayName, adapter: service.adapter }] : [];
+			const agent = source.agentOf(owner.key);
+			return agent ? [{ key: owner.key, displayName: owner.displayName, adapter: agent.adapter }] : [];
 		});
 }

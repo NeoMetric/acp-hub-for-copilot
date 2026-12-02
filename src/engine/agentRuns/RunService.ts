@@ -5,17 +5,15 @@
 
 import { randomUUID } from 'node:crypto';
 import type { AgentAdapter } from '../../core/adapter';
-import { BUILT_IN_PRESETS, clientToolsFor, enabledGroupsOf, presetsOf } from '../../core/presets';
+import { findEffortOption, findModelOption } from '../../core/models';
+import { BUILT_IN_PRESETS, presetsOf } from '../../core/presets';
 import { registryAgentOf } from '../../core/registry';
 import { RUN_CLOSED_CODE, type RunClientToolWire, type RunContentBlockWire, type RunCreatedWire, type RunCreateWire, type RunEventWire, type RunLogWire, type RunOptionsWire, type RunPermissionOptionWire, type RunPromptWire, type RunReplyWire } from '../../hosts/http/wire';
 import { AdapterNotInstalledError, type CreateSessionOptions, type PermissionAnswer, type PermissionAsk } from '../acp/agentClient';
 import type { CancellationToken } from '../acp/emitter';
 import type { AcpConfigOption, AcpContentBlock, AgentSession } from '../acp/protocol';
-import type { ChatService } from '../chat/ChatService';
-import { findEffortOption, findModelOption } from '../chat/modelOptions';
-import { openingPromptOf } from '../chat/promptSections';
-import { bridgeServer } from '../chat/warmSession';
-import type { AgentApi, BridgeEndpoint, ToolBridge } from '../chat/types';
+import { bridgeServer, openingPromptOf, type AgentApi, type BridgeEndpoint, type ToolBridge } from './agentApi';
+import type { RunAgent } from './nativeAgents';
 import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
@@ -27,7 +25,7 @@ import { subagentToolsOf, type SubagentModel } from './subagentTools';
 
 /** The agent a run is for, as the model id and account name it. */
 export interface RunTarget {
-	readonly service: ChatService;
+	readonly agent: RunAgent;
 	/** The model value the agent itself knows. */
 	readonly agentModel: string;
 	/** The key of the account the model belongs to. */
@@ -144,6 +142,8 @@ interface Run {
 	readonly session: AgentSession;
 	readonly endpoint: BridgeEndpoint;
 	readonly changes: { dispose(): void };
+	/** Lets the agent process go idle; safe to call twice. */
+	readonly release: () => void;
 	/** What the run was opened with, which a child it starts inherits. */
 	readonly preset: string;
 	readonly clientTools: RunClientToolWire[];
@@ -195,37 +195,36 @@ export class RunService {
 		if ('error' in target) {
 			throw new RunError(target.error, 404);
 		}
-		const { service } = target;
-		if (!service.enabled) {
+		const { agent: runAgent } = target;
+		if (!runAgent.enabled) {
 			throw new RunError(`The agent of model "${input.model}" is turned off or has no account; turn it on or add an account to use it.`, 404);
 		}
-		const adapter = service.adapter;
-		// A child runs its parent's preset by name with its own agent's contents; an agent without that preset has none of its own tools to switch on.
-		const enabled = enabledGroupsOf(input.preset, adapter, input.clientTools) ?? (options.parentId === undefined ? undefined : []);
-		if (!enabled) {
-			throw new RunError(`The agent does not offer the preset "${input.preset}"; it offers ${presetsOf(adapter).join(', ')}.`, 400);
-		}
+		const adapter = runAgent.adapter;
 		const depth = options.depth ?? 0;
 		const models = this.deps.models?.() ?? [];
 		const hubTools = depth < MAX_SUBAGENT_DEPTH
 			? subagentToolsOf(models, adapter.nativeSubagents ? models.filter(model => model.agent === target.key).map(model => model.id) : [])
 			: [];
 		// A hub tool wins over a client tool of the same name.
-		const clientDefs = clientToolsFor(enabled, input.clientTools).map(toolDefOf).filter(tool => !hubTools.some(hub => hub.name === tool.name));
+		const clientDefs = input.clientTools.map(toolDefOf).filter(tool => !hubTools.some(hub => hub.name === tool.name));
 		const tools = [...hubTools, ...clientDefs];
 
+		// Held before the process starts, which is when its idle timer is armed.
+		const release = runAgent.retain();
 		let agent: AgentApi;
-		try {
-			agent = await service.client();
-		} catch (error) {
-			throw error instanceof AdapterNotInstalledError ? new RunError(error.message, 404) : error;
-		}
+		let endpoint: BridgeEndpoint;
 		const id = randomUUID();
 		let run: Run | undefined;
-		const endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => run && run.hubToolNames.includes(name) ? this.callSubagentTool(run, name, toolInput, signal) : this.callClientTool(run, name, toolInput, signal), {
-			maxResultChars: adapter.maxToolResultChars,
-			toolPresentation: adapter.toolPresentation?.(service.adapterSettings ?? {}),
-		});
+		try {
+			agent = await runAgent.client();
+			endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => run && run.hubToolNames.includes(name) ? this.callSubagentTool(run, name, toolInput, signal) : this.callClientTool(run, name, toolInput, signal), {
+				maxResultChars: adapter.maxToolResultChars,
+				toolPresentation: adapter.toolPresentation?.(runAgent.settings ?? {}),
+			});
+		} catch (error) {
+			release();
+			throw error instanceof AdapterNotInstalledError ? new RunError(error.message, 404) : error;
+		}
 		let changes: { dispose(): void } | undefined;
 		let opened: AgentSession | undefined;
 		try {
@@ -233,7 +232,7 @@ export class RunService {
 				cwd: input.cwd,
 				mcpServers: [bridgeServer(endpoint)],
 				model: target.agentModel,
-				builtInTools: enabled.map(group => group.id),
+				builtInTools: undefined,
 				replaceSystemPrompt: false,
 				systemPromptAppend: openingPromptOf(input.instructions),
 				plugins: options.plugins,
@@ -263,6 +262,7 @@ export class RunService {
 			const created: Run = {
 				id, target, account: input.account, cwd: input.cwd, agent, session, endpoint,
 				changes: { dispose: () => changes?.dispose() },
+				release,
 				preset: input.preset, clientTools: input.clientTools, instructions: input.instructions, depth, parentId: options.parentId,
 				clientToolNames: clientDefs.map(tool => tool.name),
 				hubToolNames: hubTools.map(tool => tool.name),
@@ -279,6 +279,7 @@ export class RunService {
 		} catch (error) {
 			changes?.dispose();
 			this.deps.bridge.unregisterSession(endpoint.token);
+			release();
 			if (opened) {
 				await agent.closeSession(opened.sessionId).catch(() => undefined);
 			}
@@ -362,6 +363,7 @@ export class RunService {
 		await this.subagents.closeChildren(runId);
 		run.changes.dispose();
 		this.deps.bridge.unregisterSession(run.endpoint.token);
+		run.release();
 		this.deps.log(`Run ${runId} closed.`);
 		try {
 			await run.agent.closeSession(run.session.sessionId);
@@ -404,6 +406,7 @@ export class RunService {
 			if (!run.closed) {
 				run.changes.dispose();
 				this.deps.bridge.unregisterSession(run.endpoint.token);
+				run.release();
 			}
 		}
 		this.runs.clear();
@@ -418,7 +421,6 @@ export class RunService {
 			if (signal.aborted) {
 				return;
 			}
-			run.target.service.touch();
 			if (input.model !== undefined && input.model !== run.model) {
 				await this.switchModel(run, input.model);
 			}
@@ -506,7 +508,7 @@ export class RunService {
 		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
 			return {};
 		}
-		const adapter = run.target.service.adapter;
+		const adapter = run.target.agent.adapter;
 		if (!turn.parents.has(id)) {
 			const parent = adapter.parentToolCallOf?.(update);
 			if (parent !== undefined) {
@@ -539,7 +541,7 @@ export class RunService {
 		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
 			return;
 		}
-		const toolName = agentToolNameOf(run.target.service.adapter, update);
+		const toolName = agentToolNameOf(run.target.agent.adapter, update);
 		if (toolName !== undefined && !turn.toolNames.has(id)) {
 			turn.toolNames.set(id, toolName);
 		}
@@ -559,7 +561,7 @@ export class RunService {
 			return undefined;
 		}
 		if (!turn.clientTools.has(id)) {
-			const toolName = agentToolNameOf(run.target.service.adapter, update);
+			const toolName = agentToolNameOf(run.target.agent.adapter, update);
 			const clientTool = clientToolOf(toolName, run.toolTemplate, run.clientToolNames, update.rawInput);
 			// A catalog call names its tool in its input, which may arrive after the call: wait for it.
 			if (clientTool !== undefined || update.rawInput !== undefined || !isCatalogCall(toolName, run.toolTemplate)) {
@@ -577,7 +579,7 @@ export class RunService {
 			return undefined;
 		}
 		if (!turn.hubTools.has(id)) {
-			const toolName = agentToolNameOf(run.target.service.adapter, update);
+			const toolName = agentToolNameOf(run.target.agent.adapter, update);
 			const hubTool = clientToolOf(toolName, run.toolTemplate, run.hubToolNames, update.rawInput);
 			// A catalog call names its tool in its input, which may arrive after the call: wait for it.
 			if (hubTool !== undefined || update.rawInput !== undefined || !isCatalogCall(toolName, run.toolTemplate)) {

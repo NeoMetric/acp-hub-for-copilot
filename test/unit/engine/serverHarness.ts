@@ -16,7 +16,8 @@ import type { SubagentModel } from '../../../src/engine/agentRuns/subagentTools'
 import type { AhpHost } from '../../../src/hosts/ahp/host';
 import { RunService } from '../../../src/engine/agentRuns/RunService';
 import { RunLogStore } from '../../../src/engine/agentRuns/runLog';
-import { resolveRunTarget, runTargetsOf } from '../../../src/engine/agentRuns/targets';
+import type { RunAgent } from '../../../src/engine/agentRuns/nativeAgents';
+import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../../../src/engine/agentRuns/targets';
 import { ChatService } from '../../../src/engine/chat/ChatService';
 import type { ToolBridge } from '../../../src/engine/chat/types';
 import { McpBridge } from '../../../src/engine/mcp/bridge';
@@ -126,6 +127,8 @@ export interface HarnessAgent {
 	readonly adapter: AgentAdapter;
 	/** The launch context the host resolves; `undefined` says the agent is not installed. */
 	readonly launch?: () => Promise<LaunchContext | undefined>;
+	/** Whether runs may use the agent; true by default. */
+	readonly enabled?: boolean;
 }
 
 /** The key-based providers a test serves beside its agents. */
@@ -166,6 +169,8 @@ export interface RunningServer {
 	readonly server: http.Server;
 	/** The chat service of each agent, by id. */
 	readonly services: ReadonlyMap<string, ChatService>;
+	/** How often runs took and gave back their hold on an agent process. */
+	readonly holds: { taken: number; released: number };
 	/** Records a context window as the engine does when a turn reports one. */
 	reportWindow(agentId: string, model: string, size: number): void;
 }
@@ -214,12 +219,39 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 			recordTurn: () => undefined,
 		};
 	}
+	// The mock agent has no native profile, so a run drives the harness's own process through a RunAgent.
+	const holds = { taken: 0, released: 0 };
+	const runAgents = new Map<string, RunAgent>();
+	for (const { adapter, enabled } of agents) {
+		const service = services.get(adapter.id)!;
+		runAgents.set(adapter.id, {
+			adapter,
+			enabled: enabled ?? true,
+			get settings() { return service.adapterSettings; },
+			client: () => service.client(),
+			retain: () => {
+				holds.taken++;
+				let released = false;
+				return () => {
+					if (!released) {
+						released = true;
+						holds.released++;
+					}
+				};
+			},
+		});
+	}
+	const targets: RunTargetSource = {
+		adapters: agents.map(agent => agent.adapter),
+		prefixOwners: () => composition.prefixOwners(),
+		agentOf: id => runAgents.get(id),
+	};
 	const runs = new RunService({
-		resolve: (model, account) => resolveRunTarget(composition, model, account),
+		resolve: (model, account) => resolveRunTarget(targets, model, account),
 		bridge: toolsOver(loopback),
 		store: new RunLogStore(path.join(root, 'runs')),
 		log: NO_LOG,
-		allTargets: () => runTargetsOf(composition),
+		allTargets: () => runTargetsOf(targets),
 		now: options.runClock?.now,
 		idleMs: options.runClock?.idleMs,
 		models: options.models && (() => options.models ?? []),
@@ -263,6 +295,7 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		ahpUrl: `ws://127.0.0.1:${address.port}/ahp`,
 		server,
 		services,
+		holds,
 		reportWindow: (agentId, model, size) => { windowsOf(agentId).set(model, size); },
 	};
 }

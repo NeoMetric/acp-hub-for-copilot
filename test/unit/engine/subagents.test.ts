@@ -392,10 +392,10 @@ describe('limits, other agents and closing', () => {
 		const [child] = server.runs.subagents.childrenOf(parent.runId);
 		expect(child.model).toBe('other/mock-2');
 		expect(server.runs.read(child.id)).toMatchObject({ agent: 'other', model: 'other/mock-2', preset: 'agent-tools' });
-		expect(seen).toEqual([{ agent: 'mock', groups: ['read-a'] }, { agent: 'other', groups: ['read-b'] }]);
+		expect(seen).toEqual([{ agent: 'mock', groups: undefined }, { agent: 'other', groups: undefined }]);
 	});
 
-	it('a child on an agent with no tool groups opens with the parent\'s preset name', async () => {
+	it('a child on an agent with no tool groups opens with the parent\'s preset name, and so may a run of its own', async () => {
 		const seen: Array<{ agent: string; groups: readonly string[] | undefined }> = [];
 		const parentAdapter: AgentAdapter = {
 			...mockAdapter({ id: 'mock' }),
@@ -412,8 +412,7 @@ describe('limits, other agents and closing', () => {
 		expect(textOf(result)).toBe('hello');
 		const [child] = server.runs.subagents.childrenOf(parent.runId);
 		expect(server.runs.read(child.id)).toMatchObject({ agent: 'plain', preset: 'agent-tools' });
-		expect(seen).toEqual([{ agent: 'mock', groups: ['read-a'] }, { agent: 'plain', groups: [] }]);
-		await expect(server.runs.create({ model: 'plain/mock-1', cwd: server.root, preset: 'agent-tools', clientTools: [] })).rejects.toMatchObject({ status: 400 });
+		expect(seen).toEqual([{ agent: 'mock', groups: undefined }, { agent: 'plain', groups: undefined }]);
 	});
 	it('an unknown model is a tool error', async () => {
 		const { server, runId } = await open();

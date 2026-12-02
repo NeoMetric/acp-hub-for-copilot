@@ -276,16 +276,6 @@ describe('the runs routes', () => {
 		expect(textOf(events)).toContain('X1');
 	});
 
-	it('refuse a preset the agent does not offer, and name the ones it does', async () => {
-		const url = await boot();
-
-		const response = await call(`${url}/v1/runs`, 'POST', { model: 'mock/mock-1', cwd: process.cwd(), preset: 'agent-tools', clientTools: [] });
-		const body = await response.json() as { error: { message: string } };
-
-		expect(response.status).toBe(400);
-		expect(body.error.message).toContain('client-tools');
-	});
-
 	it('refuse a body that lacks what a run needs', async () => {
 		const url = await boot();
 
