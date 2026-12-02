@@ -694,9 +694,12 @@ export class RunService {
 		const toolCallId = ask.toolCall?.toolCallId;
 		// The agent may name the tool call only by its id, so what it showed earlier fills in the rest.
 		const call = this.withSeen(turn, ask.toolCall);
+		// The hub answers Allow all, and its own hidden completion tool at any level. allow_once comes first: allow_always
+		// would be remembered by agents with no allow-all mode, so Manual would not ask again.
 		// Without an allow option there is nothing to approve with, so the user decides as under Manual.
-		const allow = turn.policy.approval() === 'allowAll'
-			? ask.options.find(option => option.kind === 'allow_always') ?? ask.options.find(option => option.kind === 'allow_once')
+		const hidden = typeof toolCallId === 'string' && turn.hubTools.get(toolCallId) === TASK_COMPLETE;
+		const allow = turn.policy.approval() === 'allowAll' || hidden
+			? ask.options.find(option => option.kind === 'allow_once') ?? ask.options.find(option => option.kind === 'allow_always')
 			: undefined;
 		if (allow) {
 			return { optionId: allow.optionId };

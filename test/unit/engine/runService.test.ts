@@ -607,8 +607,8 @@ class ScriptedAgent {
 		},
 	} as unknown as AgentApi;
 
-	async ask(handlers: PromptHandlers, kinds: string[]): Promise<void> {
-		const ask: PermissionAsk = { sessionId: 's', toolCall: { toolCallId: 'c' }, options: kinds.map(kind => ({ optionId: kind, name: kind, kind })) };
+	async ask(handlers: PromptHandlers, kinds: string[], toolCallId = 'c'): Promise<void> {
+		const ask: PermissionAsk = { sessionId: 's', toolCall: { toolCallId }, options: kinds.map(kind => ({ optionId: kind, name: kind, kind })) };
 		this.answers.push(await (handlers.onPermission as (ask: PermissionAsk) => Promise<PermissionAnswer>)(ask));
 	}
 }
@@ -693,17 +693,17 @@ describe('turn policy', () => {
 		expect(agent.sets).toEqual([]);
 	});
 
-	it('answers a permission itself under Allow all, preferring allow_always', async () => {
+	it('answers a permission itself under Allow all, preferring allow_once', async () => {
 		const { runs, agent } = scripted('mock');
 		agent.script = async (_session, handlers) => {
 			await agent.ask(handlers, ['allow_once', 'allow_always', 'reject_once']);
-			await agent.ask(handlers, ['reject_once', 'allow_once']);
+			await agent.ask(handlers, ['reject_once', 'allow_always']);
 		};
 
 		const turn = turnWith(runs, (await create(runs)).runId, policyOf('allowAll'));
 		await turn.done;
 
-		expect(agent.answers).toEqual([{ optionId: 'allow_always' }, { optionId: 'allow_once' }]);
+		expect(agent.answers).toEqual([{ optionId: 'allow_once' }, { optionId: 'allow_always' }]);
 		expect(turn.events.some(event => event.type === 'request')).toBe(false);
 	});
 
@@ -870,6 +870,21 @@ describe('Autopilot', () => {
 		expect(promptsOf(agent)).toEqual(['go']);
 		expect(updatesOf(turn.events, 'done1')).toEqual([]);
 		expect(messageOf(turn.events)).toBe('after');
+	});
+
+	it('approves a permission for the hidden task_complete call itself, even under Manual', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (_session, handlers) => {
+			emit(handlers, toolCall('done1', { name: TASK_COMPLETE, title: TASK_COMPLETE }));
+			await agent.ask(handlers, ['allow_once', 'reject_once'], 'done1');
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId);
+		await turn.done;
+
+		expect(agent.answers).toEqual([{ optionId: 'allow_once' }]);
+		expect(turn.events.some(event => event.type === 'request')).toBe(false);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
 	});
 
 	it('never nudges a child run, though its parent is in Autopilot', async () => {

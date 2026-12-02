@@ -185,8 +185,9 @@ be in server code.
      options on the agent's session.
   2. The hub's own policy then applies to every permission request the agent still sends:
      - Manual: forwarded to the user, as today.
-     - Allow all: answered by the hub with the agent's allow option (`allow_always`, else
-       `allow_once`), never shown.
+     - Allow all: answered by the hub with the agent's allow option (`allow_once`, else
+       `allow_always`), never shown. `allow_once` first because agents with no allow-all mode
+       remember `allow_always`, so Manual would not ask again.
 - Client tools the client runs itself are approved by the client, which reads the same config
   value. The hub does nothing extra for them.
 - **A change mid-turn** applies to the hub's policy at once: the hub reads the chat's current value
