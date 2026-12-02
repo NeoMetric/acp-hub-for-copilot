@@ -71,7 +71,7 @@ Two demands shape all of it:
 - **No cross imports** between the AHP path (`src/hosts/ahp`, `src/engine/agentRuns`,
   `src/adapters/native`) and the chat path (`src/engine/chat`, `src/hosts/http/server.ts`);
   `test/unit/pathBoundary.test.ts` must stay green with its allow-list unchanged.
-- **Client neutrality** (`.github/copilot-instructions.md`): no client names, text or parsing in
+- **Client neutrality** (`AGENTS.md`): no client names, text or parsing in
   server code. See "Text the hub writes" for the one deliberate, neutral exception.
 - **Everything under `~/.acp-hub`**; AHP processes keep their records, logs and workspace under
   `<account folder>/ahp`.
@@ -313,7 +313,7 @@ The server rule says the client owns the prompt and the server writes no text of
 design adds three neutral texts the hub writes for the model, as a deliberate exception that names
 no client: the `task_complete` tool description, the Autopilot nudge, and the handoff framing line.
 They exist because the hub, not the client, drives Autopilot and the agent switch. They are written
-in the hub's own words, not copied from Copilot. `AGENTS.md` and `.github/copilot-instructions.md`
+in the hub's own words, not copied from Copilot. `AGENTS.md`
 gain one line naming these as the only hub-written model text on the AHP path.
 
 ### Every agent on the AHP path

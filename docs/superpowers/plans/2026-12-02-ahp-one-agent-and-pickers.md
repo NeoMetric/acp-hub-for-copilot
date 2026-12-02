@@ -361,7 +361,7 @@ Run: `npx vitest run test/unit/native test/unit/agentRuns test/unit/googleCli.te
 **Files:**
 - Modify: `test/unit/pathBoundary.test.ts`
 - Create: `test/unit/ahp/anyClient.test.ts`
-- Modify: `AGENTS.md`, `.github/copilot-instructions.md`
+- Modify: `AGENTS.md`
 
 **Interfaces:**
 - Consumes: everything above, through the AHP endpoint only.
@@ -378,7 +378,7 @@ Run: `npx vitest run test/unit/native test/unit/agentRuns test/unit/googleCli.te
 Run: `npx vitest run test/unit/pathBoundary.test.ts test/unit/ahp/anyClient.test.ts`
 Expected: PASS (both pin behaviour already built; a failure here is a real defect to fix in the owning file).
 
-- [ ] **Step 3: Rules files.** Under "Two paths, kept apart" in `AGENTS.md`, and the matching place in `.github/copilot-instructions.md`, add:
+- [ ] **Step 3: Rules files.** Under "Two paths, kept apart" in `AGENTS.md`, add:
   - an agent's AHP permission behaviour is data in `registry/agents.json` (`sessionModes`), never code per agent; Autopilot is the hub's own loop, the same for every agent;
   - the only model text the hub writes on the AHP path is the `task_complete` description, the Autopilot nudge and the handoff framing line, all neutral.
 
