@@ -15,6 +15,7 @@ Rules:
 - Keep the code of the two paths separate, so it is always clear which path a file serves. A path's code never reaches into the other path's code.
 - Share code only when you are certain it will never need to differ between the paths. When in doubt, keep a copy per path.
 - A change for one path must leave the other path's behaviour byte-for-byte the same, and its tests must prove that.
+- The AHP path is `src/hosts/ahp`, `src/engine/agentRuns` and `src/adapters/native`. `test/unit/pathBoundary.test.ts` fails if either path imports the other.
 - `/v1/runs` is dormant. It is not a client of either path; do not build on it.
 
 ## The server stays client-neutral

@@ -6,9 +6,9 @@
 import type * as http from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
-import { carriesToken, sameToken } from '../http/server';
 import { Host, type AhpDeps, type AhpHost } from './host';
 import { AHP_PATH } from './protocol';
+import { carriesToken, sameToken } from './token';
 
 /** Serves the Agent Host Protocol over WebSocket on the server's own port. */
 export function attachAhp(server: http.Server, deps: AhpDeps): AhpHost {
