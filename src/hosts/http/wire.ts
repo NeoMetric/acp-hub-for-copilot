@@ -263,6 +263,11 @@ export const CLIENT_FOLDERS_ROUTE = '/v1/client/folders';
 export interface ClientFoldersWire {
 	clientId: string;
 	folders: string[];
+	/** What the client calls its approval and mode pickers; sessions keep these names. */
+	pickers?: {
+		approval: { key: string; manual: string; allowAll: string };
+		mode: { key: string; interactive: string; autopilot: string };
+	};
 }
 
 /** The WebSocket path of the Agent Host Protocol endpoint. */

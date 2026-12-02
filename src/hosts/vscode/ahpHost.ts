@@ -6,6 +6,12 @@ import type { ServerEndpoint } from './serverLink';
 
 const HOST_NAME = 'ACP Hub';
 
+/** The names of the window's approval and mode pickers, which the server's sessions use for theirs. */
+const PICKERS: NonNullable<ClientFoldersWire['pickers']> = {
+	approval: { key: 'autoApprove', manual: 'default', allowAll: 'autoApprove' },
+	mode: { key: 'mode', interactive: 'interactive', autopilot: 'autopilot' },
+};
+
 /** The WebSocket address of the server's Agent Host Protocol endpoint. */
 export function ahpAddressOf(endpoint: ServerEndpoint): string {
 	const url = new URL(endpoint.baseUrl);
@@ -34,7 +40,7 @@ export function registerAhpHost(deps: AhpHostDeps): vscode.Disposable {
 	let disposed = false;
 
 	const report = (endpoint: ServerEndpoint, folders: string[]): void => {
-		const body: ClientFoldersWire = { clientId: vscode.env.sessionId, folders };
+		const body: ClientFoldersWire = { clientId: vscode.env.sessionId, folders, ...(folders.length > 0 ? { pickers: PICKERS } : {}) };
 		putClientFolders(endpoint, body).catch(error => {
 			services.log(`Could not report the window's folders: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		});

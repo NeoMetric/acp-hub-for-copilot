@@ -49,6 +49,11 @@ async function restart(server: RunningServer, before?: (storeDir: string) => voi
 	(server as { ahp: unknown }).ahp = attachAhp(server.server, { runs: server.runs, token: 't', storeDir, clientFolders: server.clientFolders, log: () => undefined });
 }
 
+const vscodeNames = {
+	approval: { key: 'autoApprove', manual: 'default', allowAll: 'autoApprove' },
+	mode: { key: 'mode', interactive: 'interactive', autopilot: 'autopilot' },
+};
+
 describe('AHP sessions', () => {
 	it('offers folder chips with the focused folder first', async () => {
 		const server = await started();
@@ -66,6 +71,66 @@ describe('AHP sessions', () => {
 		expect(config.values.folder).toBe('file:///C:/b');
 		expect(config.schema.properties).not.toHaveProperty('preset');
 		expect(config.values).not.toHaveProperty('preset');
+	});
+
+	it('offers the approval and mode pickers, under neutral keys or the names a client reported', async () => {
+		const server = await started();
+		const client = await open(server);
+		expect(Object.keys((await resolve(client)).schema.properties)).toEqual(['approval', 'agentMode']);
+		expect((await resolve(client)).values).toMatchObject({ approval: 'manual', agentMode: 'interactive' });
+
+		server.clientFolders.report('1', ['C:/a'], 1);
+		server.clientFolders.setPickers('1', vscodeNames);
+		const config = await resolve(client);
+		expect(Object.keys(config.schema.properties)).toEqual(['folder', 'autoApprove', 'mode']);
+		expect(config.values).toMatchObject({ autoApprove: 'default', mode: 'interactive' });
+	});
+
+	it('stores a chosen picker value and falls back to the default for an invalid one', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'], config: { approval: 'allowAll', agentMode: 'nonsense' } });
+
+		const session = await snapshotOf<SessionState>(client, 'ahp-session:/s1');
+		expect(session.config?.values).toMatchObject({ approval: 'allowAll', agentMode: 'interactive' });
+		expect(server.ahp.sessions.approvalOf(session.defaultChat as string)).toBe('allowAll');
+		expect(server.ahp.sessions.modeOf(session.defaultChat as string)).toBe('interactive');
+	});
+
+	it('keeps the names a session was created under after another client reports others', async () => {
+		const server = await started();
+		const client = await open(server);
+		server.clientFolders.report('a', ['C:/a'], 1);
+		server.clientFolders.setPickers('a', vscodeNames);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'], config: { autoApprove: 'autoApprove' } });
+		const chatUri = (await snapshotOf<SessionState>(client, 'ahp-session:/s1')).defaultChat as string;
+		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('allowAll');
+
+		server.clientFolders.report('b', ['C:/b'], 2);
+		server.clientFolders.setPickers('b', { approval: { key: 'tools', manual: 'ask', allowAll: 'free' }, mode: { key: 'drive', interactive: 'with-me', autopilot: 'alone' } });
+		await snapshotOf<ChatState>(client, chatUri);
+		client.dispatch(chatUri, { type: 'chat/configChanged', config: { mode: 'autopilot', autoApprove: 'default' } } as never);
+		await client.waitFor(actions => actions.some(e => e.action.type === 'chat/configChanged'));
+
+		expect(server.ahp.sessions.modeOf(chatUri)).toBe('autopilot');
+		expect(server.ahp.sessions.approvalOf(chatUri)).toBe('manual');
+		await restart(server);
+		expect(server.ahp.sessions.modeOf(chatUri)).toBe('autopilot');
+	});
+
+	it('restores a stored session without picker names under the neutral ones', async () => {
+		const server = await started();
+		const at = '2026-01-01T00:00:00.000Z';
+		await restart(server, storeDir => {
+			const record: StoredSession = {
+				resource: 'ahp-session:/old', createdAt: at,
+				session: { provider: 'mock', title: 't', status: 1, lifecycle: 'ready', activeClients: [], workingDirectories: ['file:///C:/w'], chats: [], defaultChat: 'ahp-chat:/old', config: { schema: { type: 'object', properties: {} }, values: { approval: 'allowAll' } } } as unknown as SessionState,
+				chats: [{ resource: 'ahp-chat:/old', title: 't', status: 1, modifiedAt: at, origin: { kind: 'user' }, turns: [] } as unknown as ChatState],
+				terminals: {}, runs: {}, contents: {},
+			};
+			new AhpSessionStore(storeDir).save(record);
+		});
+		expect(server.ahp.sessions.approvalOf('ahp-chat:/old')).toBe('allowAll');
 	});
 
 	it('accepts and ignores a preset in the client config', async () => {

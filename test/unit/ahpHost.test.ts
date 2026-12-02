@@ -88,7 +88,13 @@ describe('ahpHost', () => {
 		emit({ baseUrl: 'http://127.0.0.1:8445', token: 't1' });
 		await flush();
 		expect(registered).toEqual([{ name: 'ACP Hub', address: 'ws://127.0.0.1:8445/ahp', connectionToken: 't1' }]);
-		expect(mocks.puts[0].body).toEqual({ clientId: 'session-1', folders: ['C:\\work\\a'] });
+		expect(mocks.puts[0].body).toEqual({
+			clientId: 'session-1', folders: ['C:\\work\\a'],
+			pickers: {
+				approval: { key: 'autoApprove', manual: 'default', allowAll: 'autoApprove' },
+				mode: { key: 'mode', interactive: 'interactive', autopilot: 'autopilot' },
+			},
+		});
 	});
 
 	it('registers again when the token changes', async () => {

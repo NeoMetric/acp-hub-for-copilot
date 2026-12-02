@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { ClientFolders } from '../../core/clientFolders';
+import type { ClientFolders, PickerNames } from '../../core/clientFolders';
 import type { RunService } from '../../engine/agentRuns/RunService';
 import type { ChannelStore } from './channels';
 import { INVALID_PARAMS, NOT_FOUND, RpcError, type AhpConnection } from './connection';
@@ -15,6 +15,7 @@ import {
 } from './protocol';
 import { CONTENT_SCHEME } from './edits';
 import { PluginLoader, type LoadedPlugins } from './plugins';
+import { approvalOf, modeOf, NEUTRAL_PICKERS, pickerProperties, type AgentMode, type ApprovalLevel } from './pickers';
 import { AhpSessionStore, type StoredRun, type StoredSession } from './sessionStore';
 
 type Log = (message: string, level?: 'debug' | 'info' | 'warn' | 'error') => void;
@@ -25,7 +26,7 @@ const NO_AGENT_FOR_PROVIDER = -32002;
 const HOST_ONLY = 'Only the host sends this action.';
 
 /** The chat actions after which a session is written to the store; deltas and the like are left out. */
-const PERSISTED_CHAT_ACTIONS = new Set(['chat/turnStarted', 'chat/turnComplete', 'chat/turnCancelled', 'chat/error', 'chat/turnsLoaded']);
+const PERSISTED_CHAT_ACTIONS = new Set(['chat/turnStarted', 'chat/turnComplete', 'chat/turnCancelled', 'chat/error', 'chat/turnsLoaded', 'chat/configChanged']);
 
 // SessionStatus is a bit field (a const enum in the package, so its values are repeated here).
 const STATUS_ERROR = 2;
@@ -197,6 +198,27 @@ interface Entry {
 	readonly runs: Record<string, StoredRun>;
 	/** The hash of each edit text, by the URI it is served under; the texts are files in the store. */
 	readonly contents: Record<string, string>;
+	/** The names of the approval and mode pickers, fixed when the session is created. */
+	readonly pickers: PickerNames;
+}
+
+/** Adds the two pickers, under `names`, to a session config with their defaults chosen. */
+function withPickers(config: { schema: SessionConfigSchema; values: Record<string, unknown> }, names: PickerNames): { schema: SessionConfigSchema; values: Record<string, unknown> } {
+	const properties = pickerProperties(names);
+	Object.assign(config.schema.properties, properties);
+	for (const [key, property] of Object.entries(properties)) {
+		config.values[key] = property.default;
+	}
+	return config;
+}
+
+/** Takes the chosen values of `keys` that the config's enums allow. */
+function applyChosen(config: { schema: SessionConfigSchema; values: Record<string, unknown> }, chosen: Record<string, unknown>, keys: string[]): void {
+	for (const key of keys) {
+		if (key in chosen && config.schema.properties[key]?.enum?.includes(chosen[key] as never)) {
+			config.values[key] = chosen[key];
+		}
+	}
 }
 
 /** The AHP sessions: their channels, the store behind them, and the methods that create and read them. */
@@ -347,6 +369,7 @@ export class Sessions {
 			runs: entry.runs,
 			contents: {},
 			blobs: entry.contents,
+			pickers: entry.pickers,
 		};
 		try {
 			this.store.save(record);
@@ -416,7 +439,7 @@ export class Sessions {
 		this.entries.set(record.resource, {
 			resource: record.resource, createdAt: record.createdAt, order: this.order++,
 			chats: record.chats.map(chat => chat.resource), terminals: Object.keys(record.terminals),
-			runs: record.runs, contents,
+			runs: record.runs, contents, pickers: record.pickers ?? NEUTRAL_PICKERS,
 		});
 		this.persist(record.resource);
 	}
@@ -443,15 +466,31 @@ export class Sessions {
 
 	private resolveConfig(params: Record<string, unknown>): { schema: SessionConfigSchema; values: Record<string, unknown> } {
 		const [recent] = this.deps.clientFolders.recent();
-		const resolved = sessionConfigOf(this.folderChoices(), recent);
+		const resolved = withPickers(sessionConfigOf(this.folderChoices(), recent), this.deps.clientFolders.latestPickers() ?? NEUTRAL_PICKERS);
 		const chosen = typeof params.config === 'object' && params.config !== null ? params.config as Record<string, unknown> : {};
-		for (const key of Object.keys(resolved.schema.properties)) {
-			const allowed = resolved.schema.properties[key].enum;
-			if (key in chosen && allowed?.includes(chosen[key] as never)) {
-				resolved.values[key] = chosen[key];
-			}
-		}
+		applyChosen(resolved, chosen, Object.keys(resolved.schema.properties));
 		return resolved;
+	}
+
+	/** The approval the chat's config, else its session's, calls for. */
+	approvalOf(chat: string): ApprovalLevel {
+		const { names, chatValues, sessionValues } = this.pickerValuesOf(chat);
+		return approvalOf(names, chatValues, sessionValues);
+	}
+
+	/** The mode the chat's config, else its session's, calls for. */
+	modeOf(chat: string): AgentMode {
+		const { names, chatValues, sessionValues } = this.pickerValuesOf(chat);
+		return modeOf(names, chatValues, sessionValues);
+	}
+
+	private pickerValuesOf(chat: string): { names: PickerNames; chatValues?: Record<string, unknown>; sessionValues?: Record<string, unknown> } {
+		const session = this.sessionOfChat.get(chat);
+		return {
+			names: (session === undefined ? undefined : this.entries.get(session)?.pickers) ?? NEUTRAL_PICKERS,
+			chatValues: this.host.channels.state<ChatState>(chat)?.config?.values,
+			sessionValues: session === undefined ? undefined : this.host.channels.state<SessionState>(session)?.config?.values,
+		};
 	}
 
 	private create(params: Record<string, unknown>): null {
@@ -478,12 +517,15 @@ export class Sessions {
 		}
 
 		const folderPath = folderOf(folder);
-		const resolved = sessionConfigOf([...(folderPath === undefined ? [] : [folderPath]), ...this.folderChoices()], folderPath);
+		// The session keeps the names it is created under.
+		const pickers = this.deps.clientFolders.latestPickers() ?? NEUTRAL_PICKERS;
+		const resolved = withPickers(sessionConfigOf([...(folderPath === undefined ? [] : [folderPath]), ...this.folderChoices()], folderPath), pickers);
+		applyChosen(resolved, config, [pickers.approval.key, pickers.mode.key]);
 		const now = new Date().toISOString();
 		const chatUri = `ahp-chat:/${randomUUID()}`;
 		const chat = {
 			resource: chatUri, title: 'New chat', status: 1, modifiedAt: now, origin: { kind: 'user' }, provider,
-			workingDirectories: [folder], turns: [],
+			workingDirectories: [folder], turns: [], config: { values: {} },
 		} as unknown as ChatState;
 		const activeClient = typeof params.activeClient === 'object' && params.activeClient !== null ? [params.activeClient] : [];
 		const session = {
@@ -494,7 +536,7 @@ export class Sessions {
 
 		channels.create(chatUri, 'chat', chat);
 		channels.create(resource, 'session', session);
-		this.entries.set(resource, { resource, createdAt: now, order: this.order++, chats: [chatUri], terminals: [], runs: {}, contents: {} });
+		this.entries.set(resource, { resource, createdAt: now, order: this.order++, chats: [chatUri], terminals: [], runs: {}, contents: {}, pickers });
 		this.sessionOfChat.set(chatUri, resource);
 		this.persist(resource);
 		this.notify('root/sessionAdded', { channel: ROOT, summary: this.summaryOf(this.entries.get(resource) as Entry) });

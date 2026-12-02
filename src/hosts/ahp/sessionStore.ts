@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import type { PickerNames } from '../../core/clientFolders';
 import type { ChatState, SessionState, TerminalState } from './protocol';
 
 /** The run a chat uses, and the agent's own session id once it has one. */
@@ -27,6 +28,8 @@ export interface StoredSession {
 	contents: Record<string, string>;
 	/** The hash of each edit text, by the URI it is served under; the text lives in a file beside the record. */
 	blobs?: Record<string, string>;
+	/** The names of the approval and mode pickers the session was created under; absent means the neutral names. */
+	pickers?: PickerNames;
 }
 
 /** One JSON file per session under `<dir>/sessions`, written whole and swapped in by a rename. */

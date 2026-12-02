@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClientFolders } from '../../src/core/clientFolders';
+import { ClientFolders, pickerNamesOf } from '../../src/core/clientFolders';
 import { closeServers, start } from './engine/serverHarness';
 
 afterEach(closeServers);
@@ -26,7 +26,50 @@ describe('ClientFolders', () => {
 	});
 });
 
+const names = {
+	approval: { key: 'a', manual: 'm', allowAll: 'all' },
+	mode: { key: 'b', interactive: 'i', autopilot: 'p' },
+};
+
+describe('pickerNamesOf', () => {
+	it('accepts complete names', () => {
+		expect(pickerNamesOf(names)).toEqual(names);
+	});
+
+	it('refuses a missing value, equal keys, the key folder and equal values', () => {
+		expect(pickerNamesOf({ ...names, mode: { ...names.mode, autopilot: '' } })).toBeUndefined();
+		expect(pickerNamesOf({ approval: names.approval })).toBeUndefined();
+		expect(pickerNamesOf({ ...names, mode: { ...names.mode, key: 'a' } })).toBeUndefined();
+		expect(pickerNamesOf({ ...names, approval: { ...names.approval, key: 'folder' } })).toBeUndefined();
+		expect(pickerNamesOf({ ...names, approval: { ...names.approval, allowAll: 'm' } })).toBeUndefined();
+	});
+});
+
+describe('ClientFolders pickers', () => {
+	it('gives the latest report\'s names and forgets them with the client', () => {
+		const folders = new ClientFolders();
+		const other = { ...names, mode: { ...names.mode, key: 'c' } };
+		folders.report('a', ['/one'], 100);
+		folders.setPickers('a', names);
+		folders.report('b', ['/two'], 200);
+		folders.setPickers('b', other);
+		expect(folders.latestPickers()).toEqual(other);
+		folders.report('b', []);
+		expect(folders.latestPickers()).toEqual(names);
+	});
+});
+
 describe('PUT /v1/client/folders', () => {
+	it('keeps valid pickers and answers 400 to invalid ones', async () => {
+		const server = await start();
+		const put = (body: unknown) => fetch(`${server.url}/v1/client/folders`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+		expect((await put({ clientId: 'c', folders: ['/a'], pickers: names })).status).toBe(204);
+		expect(server.clientFolders.latestPickers()).toEqual(names);
+		const refused = await put({ clientId: 'c', folders: ['/a'], pickers: { ...names, mode: { ...names.mode, key: 'folder' } } });
+		expect(refused.status).toBe(400);
+		expect((await refused.json()).error.message).toBe('The pickers field is not valid.');
+	});
+
 	async function put(url: string, body: unknown): Promise<Response> {
 		return fetch(`${url}/v1/client/folders`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 	}

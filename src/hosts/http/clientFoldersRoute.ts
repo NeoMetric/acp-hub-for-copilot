@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type * as http from 'node:http';
-import type { ClientFolders } from '../../core/clientFolders';
+import { pickerNamesOf, type ClientFolders } from '../../core/clientFolders';
 import { readJsonBody } from './server';
 import { CLIENT_FOLDERS_ROUTE, type ClientFoldersWire } from './wire';
 
@@ -28,8 +28,14 @@ export async function handleClientFolders(folders: ClientFolders, route: string,
 		sendError(response, 400, 'The body must be { clientId: string, folders: string[] }.');
 		return true;
 	}
+	const pickers = body.pickers === undefined ? undefined : pickerNamesOf(body.pickers);
+	if (body.pickers !== undefined && !pickers) {
+		sendError(response, 400, 'The pickers field is not valid.');
+		return true;
+	}
 	const wire = body as unknown as ClientFoldersWire;
 	folders.report(wire.clientId, wire.folders);
+	folders.setPickers(wire.clientId, pickers);
 	response.writeHead(204);
 	response.end();
 	return true;
