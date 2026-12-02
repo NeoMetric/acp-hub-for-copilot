@@ -17,6 +17,7 @@ import type { RunAgent } from './nativeAgents';
 import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
+import { NUDGE_NOTICE, NUDGE_TEXT, shouldNudge, TASK_COMPLETE, TASK_COMPLETE_TOOL } from './autopilot';
 import { agentToolNameOf, clientToolOf, isCatalogCall, isHubCall } from './clientToolCalls';
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
@@ -133,6 +134,14 @@ interface Turn {
 	readonly parents: Map<string, string>;
 	/** What each tool call that starts a subagent is known to be, by tool call id. */
 	readonly subagents: Map<string, { name?: string; model?: string }>;
+	/** Whether the agent called `task_complete` in this turn. */
+	completed: boolean;
+	/** How many nudges Autopilot has sent in this turn. */
+	nudges: number;
+	/** How many tool calls the turn has sent on. */
+	toolCalls: number;
+	/** The tool calls whose updates were sent on; a later update of one is sent whatever the call turns out to be. */
+	readonly shown: Set<string>;
 }
 
 interface Run {
@@ -155,7 +164,7 @@ interface Run {
 	readonly parentId: string | undefined;
 	/** The names of the client tools the run offers. */
 	readonly clientToolNames: readonly string[];
-	/** The names of the subagent tools the run offers; empty at the depth limit. */
+	/** The names of the hub's own tools the run offers: `task_complete`, and the subagent tools except at the depth limit. */
 	readonly hubToolNames: readonly string[];
 	/** How the agent names a tool of an MCP server, with `{server}` and `{tool}`. */
 	readonly toolTemplate: string | undefined;
@@ -206,9 +215,12 @@ export class RunService {
 		const adapter = runAgent.adapter;
 		const depth = options.depth ?? 0;
 		const models = this.deps.models?.() ?? [];
-		const hubTools = depth < MAX_SUBAGENT_DEPTH
-			? subagentToolsOf(models, adapter.nativeSubagents ? models.filter(model => model.agent === target.key).map(model => model.id) : [])
-			: [];
+		const hubTools = [
+			TASK_COMPLETE_TOOL,
+			...(depth < MAX_SUBAGENT_DEPTH
+				? subagentToolsOf(models, adapter.nativeSubagents ? models.filter(model => model.agent === target.key).map(model => model.id) : [])
+				: []),
+		];
 		// A hub tool wins over a client tool of the same name.
 		const clientDefs = input.clientTools.map(toolDefOf).filter(tool => !hubTools.some(hub => hub.name === tool.name));
 		const tools = [...hubTools, ...clientDefs];
@@ -324,7 +336,7 @@ export class RunService {
 				throw new RunError('Switching agents within a run comes later.', 400);
 			}
 		}
-		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), policy: policy ?? this.defaultPolicyOf(run), clientTools: new Map(), hubTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map() };
+		const turn: Turn = { number: ++run.turns, runId: run.id, emit, pending: new Map(), cancellation: new TurnCancellation(), policy: policy ?? this.defaultPolicyOf(run), clientTools: new Map(), hubTools: new Map(), edits: new EditTracker(run.cwd, readEditable), calls: new Map(), toolNames: new Map(), matched: new Set(), parents: new Map(), subagents: new Map(), completed: false, nudges: 0, toolCalls: 0, shown: new Set() };
 		run.turn = turn;
 		return () => this.runTurn(run, turn, input, signal);
 	}
@@ -454,15 +466,23 @@ export class RunService {
 			if (turn.cancellation.isCancellationRequested) {
 				stopped.abort();
 			}
+			let callsAtNudge = turn.toolCalls;
 			while (stopReason !== 'cancelled' && !stopped.signal.aborted) {
 				const finished = await this.subagents.nextNotice(run.id, stopped.signal);
-				if (!finished) {
+				let followUp: RunContentBlockWire[];
+				if (finished) {
+					followUp = [{ type: 'text', text: noticeOf(finished) }];
+				} else if (!stopped.signal.aborted && shouldNudge({ mode: turn.policy.mode(), isChild: run.parentId !== undefined, completed: turn.completed, stopReason, nudges: turn.nudges, toolCallsSinceNudge: turn.toolCalls - callsAtNudge })) {
+					this.push(run, turn, { type: 'notice', text: NUDGE_NOTICE });
+					followUp = [{ type: 'text', text: NUDGE_TEXT }];
+					turn.nudges++;
+					callsAtNudge = turn.toolCalls;
+				} else {
 					stopReason = stopped.signal.aborted ? 'cancelled' : stopReason;
 					break;
 				}
-				const notice: RunContentBlockWire[] = [{ type: 'text', text: noticeOf(finished) }];
-				this.record(run, turn, { type: 'prompt', prompt: notice });
-				stopReason = (await run.agent.prompt(run.session.sessionId, notice.map(blockOf), callbacks)).stopReason;
+				this.record(run, turn, { type: 'prompt', prompt: followUp });
+				stopReason = (await run.agent.prompt(run.session.sessionId, followUp.map(blockOf), callbacks)).stopReason;
 			}
 			// A child's last events come before the end of the turn.
 			await this.subagents.stopChildren(run.id);
@@ -500,6 +520,17 @@ export class RunService {
 		const clientTool = this.clientToolOfCall(run, turn, update);
 		const hubTool = this.hubToolOfCall(run, turn, update);
 		this.noteCall(run, turn, update);
+		const callId = update.toolCallId;
+		if ((update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') && typeof callId === 'string') {
+			// The agent's call to finish is the hub's business; but a card already shown must be able to complete.
+			if (hubTool === TASK_COMPLETE && !turn.shown.has(callId)) {
+				return;
+			}
+			turn.shown.add(callId);
+			if (update.sessionUpdate === 'tool_call') {
+				turn.toolCalls++;
+			}
+		}
 		try {
 			for (const edit of turn.edits.observe(update)) {
 				this.push(run, turn, { type: 'edit', edit });
@@ -761,6 +792,10 @@ export class RunService {
 		const turn = run.turn;
 		if (!turn) {
 			return errorResult('No turn is running.');
+		}
+		if (name === TASK_COMPLETE) {
+			turn.completed = true;
+			return { content: [{ type: 'text', text: 'Marked complete.' }] };
 		}
 		let toolCallId: string | undefined;
 		if (name === 'task') {

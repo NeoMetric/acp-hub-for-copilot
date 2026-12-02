@@ -224,6 +224,7 @@ export type RunEventWire =
 	| { type: 'child'; agentId: string; toolCallId?: string; event: RunEventWire }
 	| { type: 'edit'; edit: RunEditWire }
 	| { type: 'request'; request: RunRequestWire }
+	| { type: 'notice'; text: string }
 	| { type: 'end'; stopReason: string }
 	| { type: 'error'; message: string };
 

@@ -57,6 +57,17 @@ describe('AHP turn translation', () => {
 		expect(actions.filter(action => action.type === 'chat/responsePart')).toHaveLength(2);
 	});
 
+	it('shows a notice as a system notification and starts a new part after it', () => {
+		const { turn, actions } = translator();
+		turn.event(text('a'));
+		turn.event({ type: 'notice', text: 'Heads up' });
+		turn.event(text('b'));
+
+		const parts = actions.filter(action => action.type === 'chat/responsePart').map(action => action.part);
+		expect(parts[1]).toEqual({ kind: 'systemNotification', content: 'Heads up' });
+		expect(parts).toHaveLength(3);
+	});
+
 	it('streams thoughts as reasoning', () => {
 		const { turn, actions } = translator();
 		turn.event(update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'hm' } }));

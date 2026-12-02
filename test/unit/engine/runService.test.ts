@@ -12,7 +12,10 @@ import { permissionDetailOf, permissionKindOf } from '../../../src/engine/agentR
 import type { AgentApi } from '../../../src/engine/agentRuns/agentApi';
 import type { PermissionAnswer, PermissionAsk, PromptHandlers } from '../../../src/engine/acp/agentClient';
 import type { AcpConfigOption } from '../../../src/engine/acp/protocol';
-import { RunError, RunService } from '../../../src/engine/agentRuns/RunService';
+import { MAX_NUDGES, NUDGE_NOTICE, NUDGE_TEXT, TASK_COMPLETE } from '../../../src/engine/agentRuns/autopilot';
+import { RunError, RunService, type RunServiceDeps } from '../../../src/engine/agentRuns/RunService';
+import { MAX_SUBAGENT_DEPTH } from '../../../src/engine/agentRuns/SubagentService';
+import type { ToolDef } from '../../../src/engine/model/chat';
 import type { RunLogStore } from '../../../src/engine/agentRuns/runLog';
 import type { ApprovalLevel, TurnPolicy } from '../../../src/engine/agentRuns/turnPolicy';
 import type { RunClientToolWire, RunContentBlockWire, RunEventWire, RunReplyWire, RunRequestWire } from '../../../src/hosts/http/wire';
@@ -568,6 +571,12 @@ describe('permission requests', () => {
 class ScriptedAgent {
 	readonly sets: Array<[string, string]> = [];
 	readonly answers: PermissionAnswer[] = [];
+	/** Every prompt sent, with the session it went to. */
+	readonly prompted: Array<{ session: string; text: string }> = [];
+	/** What the run log stored. */
+	readonly logged: Array<Record<string, unknown>> = [];
+	/** The tools each run registered on the bridge, with the executor the agent calls them through, in order of creation. */
+	readonly bridges: Array<{ tools: ToolDef[]; call: (name: string, input: unknown, signal: AbortSignal) => Promise<unknown> }> = [];
 	script: (sessionId: string, handlers: PromptHandlers) => Promise<void> = () => Promise.resolve();
 	private opened = 0;
 
@@ -581,9 +590,10 @@ class ScriptedAgent {
 			this.sets.push([id, value]);
 			return Promise.resolve(undefined);
 		},
-		prompt: async (sessionId: string, _blocks: unknown, handlers: PromptHandlers) => {
+		prompt: async (sessionId: string, blocks: Array<{ text?: string }>, handlers: PromptHandlers) => {
+			this.prompted.push({ session: sessionId, text: blocks.map(block => block.text ?? '').join('') });
 			await this.script(sessionId, handlers);
-			return { stopReason: 'end_turn' };
+			return { stopReason: handlers.token?.isCancellationRequested ? 'cancelled' : 'end_turn' };
 		},
 	} as unknown as AgentApi;
 
@@ -609,8 +619,14 @@ function scripted(key: string, offered: readonly AcpConfigOption[] = [MODE_OPTIO
 	const target = { agent: { adapter: mockAdapter({ id: key }), enabled: true, settings: undefined, client: () => Promise.resolve(agent.api), retain: () => () => undefined }, agentModel: 'm', key };
 	const runs = new RunService({
 		resolve: () => target,
-		bridge: { registerSession: () => Promise.resolve({ url: 'http://127.0.0.1:1', token: 't' }), updateTools: () => undefined, unregisterSession: () => undefined },
-		store: { start: () => undefined, append: () => undefined, read: () => undefined } as unknown as RunLogStore,
+		bridge: {
+			registerSession: (tools: ToolDef[], call: (name: string, input: unknown, signal: AbortSignal) => Promise<unknown>) => {
+				agent.bridges.push({ tools, call });
+				return Promise.resolve({ url: 'http://127.0.0.1:1', token: 't' });
+			},
+			updateTools: () => undefined, unregisterSession: () => undefined,
+		} as unknown as RunServiceDeps['bridge'],
+		store: { start: () => undefined, append: (_id: string, entry: Record<string, unknown>) => { agent.logged.push(entry); }, read: () => undefined } as unknown as RunLogStore,
 		log: () => undefined,
 		allTargets: () => [],
 	});
@@ -744,5 +760,173 @@ describe('turn policy', () => {
 		runs.cancel(child);
 		release();
 		await Promise.all([asking.done, parentTurn.done]);
+	});
+});
+
+const AUTOPILOT: TurnPolicy = { approval: () => 'manual', mode: () => 'autopilot' };
+
+const emit = (handlers: PromptHandlers, update: Record<string, unknown>): void => handlers.onUpdate?.(update as never);
+const toolCall = (id: string, fields: Record<string, unknown> = {}): Record<string, unknown> => ({ sessionUpdate: 'tool_call', toolCallId: id, name: 'Bash', title: 'Bash', status: 'pending', ...fields });
+const promptsOf = (agent: ScriptedAgent, session = 's1'): string[] => agent.prompted.filter(prompt => prompt.session === session).map(prompt => prompt.text);
+const updatesOf = (events: readonly RunEventWire[], id: string): unknown[] => events.filter(event => event.type === 'update' && event.update.toolCallId === id);
+
+/** The agent calls the hub's `task_complete`, as its first run's bridge serves it. */
+const callTaskComplete = (agent: ScriptedAgent): Promise<unknown> => agent.bridges[0].call(TASK_COMPLETE, { summary: 'done' }, new AbortController().signal);
+
+describe('Autopilot', () => {
+	it('offers task_complete on every run, at the depth limit too', async () => {
+		const { runs, agent } = scripted('mock');
+		const { runId } = await create(runs);
+		await create(runs, { parentId: runId, depth: MAX_SUBAGENT_DEPTH });
+
+		expect(agent.bridges[0].tools.map(tool => tool.name)).toContain(TASK_COMPLETE);
+		expect(agent.bridges[1].tools.map(tool => tool.name)).toEqual([TASK_COMPLETE]);
+	});
+
+	it('sends a nudge, announced by a notice, when the agent stops without calling task_complete', async () => {
+		const { runs, agent } = scripted('mock');
+
+		const turn = turnWith(runs, (await create(runs)).runId, AUTOPILOT);
+		await turn.done;
+
+		expect(promptsOf(agent)).toEqual(['go', NUDGE_TEXT]);
+		const noticeAt = turn.events.findIndex(event => event.type === 'notice' && event.text === NUDGE_NOTICE);
+		expect(noticeAt).toBeGreaterThanOrEqual(0);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+		const prompts = agent.logged.filter(entry => entry.type === 'prompt');
+		expect(prompts.at(-1)).toMatchObject({ prompt: [{ type: 'text', text: NUDGE_TEXT }] });
+	});
+
+	it('ends the turn at task_complete, with no nudge and none of its updates sent', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (_session, handlers) => {
+			emit(handlers, toolCall('done1', { name: TASK_COMPLETE, title: TASK_COMPLETE }));
+			const result = await callTaskComplete(agent);
+			expect(result).toMatchObject({ content: [{ type: 'text', text: 'Marked complete.' }] });
+			emit(handlers, { sessionUpdate: 'tool_call_update', toolCallId: 'done1', name: TASK_COMPLETE, status: 'completed' });
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId, AUTOPILOT);
+		await turn.done;
+
+		expect(promptsOf(agent)).toEqual(['go']);
+		expect(updatesOf(turn.events, 'done1')).toEqual([]);
+		expect(turn.events.some(event => event.type === 'notice')).toBe(false);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('ends the turn at an answer to a nudge that made no tool calls', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (_session, handlers) => {
+			if (agent.prompted.length === 1) {
+				emit(handlers, toolCall('a'));
+			}
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId, AUTOPILOT);
+		await turn.done;
+
+		expect(promptsOf(agent)).toEqual(['go', NUDGE_TEXT]);
+		expect(turn.events.filter(event => event.type === 'notice')).toHaveLength(1);
+	});
+
+	it('nudges an agent that calls a tool on every answer exactly ten times, then ends the turn', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = (_session, handlers) => {
+			emit(handlers, toolCall(`t${agent.prompted.length}`));
+			return Promise.resolve();
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId, AUTOPILOT);
+		await turn.done;
+
+		expect(MAX_NUDGES).toBe(10);
+		expect(promptsOf(agent)).toHaveLength(1 + MAX_NUDGES);
+		expect(turn.events.filter(event => event.type === 'notice')).toHaveLength(MAX_NUDGES);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'end_turn' });
+	});
+
+	it('does not nudge an interactive turn, and hides a task_complete call that ends nothing', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (_session, handlers) => {
+			emit(handlers, toolCall('done1', { name: TASK_COMPLETE, title: TASK_COMPLETE }));
+			await callTaskComplete(agent);
+			emit(handlers, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after' } });
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId);
+		await turn.done;
+
+		expect(promptsOf(agent)).toEqual(['go']);
+		expect(updatesOf(turn.events, 'done1')).toEqual([]);
+		expect(messageOf(turn.events)).toBe('after');
+	});
+
+	it('never nudges a child run, though its parent is in Autopilot', async () => {
+		const { runs, agent } = scripted('mock');
+		const { runId: parent } = await create(runs);
+		const { runId: child } = await create(runs, { parentId: parent, depth: 1 });
+		let release = (): void => undefined;
+		agent.script = sessionId => sessionId === 's1' && promptsOf(agent).length === 1 ? new Promise<void>(resolve => { release = resolve; }) : Promise.resolve();
+
+		const parentTurn = turnWith(runs, parent, AUTOPILOT);
+		await turnWith(runs, child).done;
+
+		expect(promptsOf(agent, 's2')).toEqual(['go']);
+		release();
+		await parentTurn.done;
+	});
+
+	it('ends the turn as cancelled, with no further nudge, when it is cancelled while a nudge runs', async () => {
+		const { runs, agent } = scripted('mock');
+		agent.script = async (_session, handlers) => {
+			if (agent.prompted.length === 2) {
+				await new Promise<void>(resolve => handlers.token?.onCancellationRequested(resolve));
+			}
+		};
+
+		const { runId } = await create(runs);
+		const turn = turnWith(runs, runId, AUTOPILOT);
+		await until(() => agent.prompted.length === 2 ? true : undefined, 'the nudge prompt');
+		runs.cancel(runId);
+		await turn.done;
+
+		expect(promptsOf(agent)).toEqual(['go', NUDGE_TEXT]);
+		expect(turn.events.at(-1)).toEqual({ type: 'end', stopReason: 'cancelled' });
+		expect(turn.events.filter(event => event.type === 'notice')).toHaveLength(1);
+	});
+
+	describe('through a tool catalog', () => {
+		const catalogCall = { name: 'mcp__hub__call_tool', title: 'call_tool' };
+		const target = { rawInput: { name: TASK_COMPLETE, argumentsJson: '{}' } };
+
+		it('keeps sending the updates of a call already shown before it was known as task_complete, so its card completes', async () => {
+			const { runs, agent } = scripted('claude');
+			agent.script = (_session, handlers) => {
+				emit(handlers, toolCall('k1', catalogCall));
+				emit(handlers, { sessionUpdate: 'tool_call_update', toolCallId: 'k1', ...catalogCall, ...target });
+				emit(handlers, { sessionUpdate: 'tool_call_update', toolCallId: 'k1', ...catalogCall, status: 'completed' });
+				return Promise.resolve();
+			};
+
+			const turn = turnWith(runs, (await create(runs)).runId);
+			await turn.done;
+
+			expect(updatesOf(turn.events, 'k1')).toHaveLength(3);
+		});
+
+		it('hides a call known as task_complete from its first update, throughout', async () => {
+			const { runs, agent } = scripted('claude');
+			agent.script = (_session, handlers) => {
+				emit(handlers, toolCall('k2', { ...catalogCall, ...target }));
+				emit(handlers, { sessionUpdate: 'tool_call_update', toolCallId: 'k2', ...catalogCall, status: 'completed' });
+				return Promise.resolve();
+			};
+
+			const turn = turnWith(runs, (await create(runs)).runId);
+			await turn.done;
+
+			expect(updatesOf(turn.events, 'k2')).toEqual([]);
+		});
 	});
 });

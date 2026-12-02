@@ -174,6 +174,10 @@ export class TurnTranslator {
 				}
 				this.request(event.request);
 				break;
+			case 'notice':
+				this.part = undefined;
+				this.emit({ type: 'chat/responsePart', part: { kind: 'systemNotification', content: event.text } } as unknown as StateAction);
+				break;
 			case 'end':
 				this.end();
 				break;

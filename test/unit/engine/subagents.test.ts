@@ -112,8 +112,8 @@ describe('the task tool', () => {
 		const rootTools = JSON.parse(messageOf(await turnOf(root.server.runs, root.runId, 'tools'))) as Array<{ name: string }>;
 		const deepTools = JSON.parse(messageOf(await turnOf(deep.server.runs, deep.runId, 'tools'))) as Array<{ name: string }>;
 
-		expect(rootTools.map(tool => tool.name).sort()).toEqual(['list_agents', 'read_agent', 'stop_agent', 'task', 'write_agent']);
-		expect(deepTools).toEqual([]);
+		expect(rootTools.map(tool => tool.name).sort()).toEqual(['list_agents', 'read_agent', 'stop_agent', 'task', 'task_complete', 'write_agent']);
+		expect(deepTools.map(tool => tool.name)).toEqual(['task_complete']);
 	});
 
 	it('a client tool named like a hub tool is dropped', async () => {
@@ -123,7 +123,7 @@ describe('the task tool', () => {
 
 		const tools = JSON.parse(messageOf(await turnOf(server.runs, runId, 'tools'))) as Array<{ name: string; description: string }>;
 
-		expect(tools.map(tool => tool.name).sort()).toEqual(['do_a_thing', 'list_agents', 'read_agent', 'stop_agent', 'task', 'write_agent']);
+		expect(tools.map(tool => tool.name).sort()).toEqual(['do_a_thing', 'list_agents', 'read_agent', 'stop_agent', 'task', 'task_complete', 'write_agent']);
 		expect(tools.find(tool => tool.name === 'task')?.description).not.toContain('The client\'s own task');
 	});
 
