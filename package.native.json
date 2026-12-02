@@ -3,38 +3,8 @@
 		"vscode": "^1.148.0"
 	},
 	"enabledApiProposals": [
-		"chatSessionsProvider",
-		"chatParticipantAdditions",
-		"chatParticipantPrivate",
-		"chatProvider",
 		"remoteAgentHost"
 	],
-	"contributes": {
-		"chatSessions": [
-			{
-				"type": "acp-hub",
-				"name": "acphub",
-				"displayName": "ACP Hub",
-				"icon": "$(hubot)",
-				"welcomeTitle": "ACP Hub",
-				"welcomeMessage": "Agents run their own tools; VS Code shows what they did.",
-				"inputPlaceholder": "Ask an agent",
-				"description": "Agents running their own tools",
-				"order": 5,
-				"requiresCustomModels": true,
-				"canDelegate": true,
-				"capabilities": {
-					"supportsFileAttachments": true
-				}
-			}
-		],
-		"languageModelChatProviders": [
-			{
-				"vendor": "acp-hub-runs",
-				"displayName": "ACP Hub"
-			}
-		]
-	},
 	"scripts": {
 		"vscode:prepublish": "npm run compile:native"
 	}

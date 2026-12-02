@@ -93,11 +93,11 @@ describe('the native build', () => {
 		expect(text).not.toContain('createChatSessionItemController');
 	}, 60_000);
 
-	it('bundles the Agent Runs view into the native entry', async () => {
+	it('keeps the dormant Agent Runs view out of the native entry too', async () => {
 		const { inputs, text } = await bundleOf('src/extension.native.ts');
 
-		expect(inputs.some(input => input.replace(/\\/g, '/').endsWith('src/hosts/vscode/agentRuns/register.ts'))).toBe(true);
-		expect(text).toContain('createChatSessionItemController');
+		expect(inputs.filter(input => input.replace(/\\/g, '/').includes('hosts/vscode/agentRuns'))).toEqual([]);
+		expect(text).not.toContain('createChatSessionItemController');
 	}, 60_000);
 
 	it('merges the overlay over the manifest, keeping its identity', async () => {
@@ -105,12 +105,13 @@ describe('the native build', () => {
 		const merged = mergeNative(packageJson, nativeOverlay) as typeof packageJson & { enabledApiProposals: string[] };
 
 		expect(merged).toMatchObject({ name: packageJson.name, publisher: packageJson.publisher, version: packageJson.version, main: packageJson.main });
-		expect(merged.enabledApiProposals).toEqual(['chatSessionsProvider', 'chatParticipantAdditions', 'chatParticipantPrivate', 'chatProvider', 'remoteAgentHost']);
+		expect(merged.enabledApiProposals).toEqual(['remoteAgentHost']);
 		expect(merged.engines.vscode).toBe('^1.148.0');
 		expect(merged.scripts['vscode:prepublish']).toBe('npm run compile:native');
 		const vendors = merged.contributes.languageModelChatProviders.map(provider => provider.vendor);
-		expect(vendors).toEqual([...packageJson.contributes.languageModelChatProviders.map(provider => provider.vendor), 'acp-hub-runs']);
-		expect(merged.contributes).toHaveProperty('chatSessions');
+		expect(vendors).toEqual(packageJson.contributes.languageModelChatProviders.map(provider => provider.vendor));
+		expect(vendors).not.toContain('acp-hub-runs');
+		expect(merged.contributes).not.toHaveProperty('chatSessions');
 		expect(merged.contributes.commands).toEqual(packageJson.contributes.commands);
 	});
 
