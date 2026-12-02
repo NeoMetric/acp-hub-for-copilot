@@ -1,5 +1,6 @@
 // A stand-in for `codex app-server`: newline-delimited JSON-RPC on stdio, answering by FAKE_MODE.
 const readline = require('node:readline');
+const { setInterval } = require('node:timers');
 
 const mode = process.env.FAKE_MODE || 'ok';
 
@@ -33,12 +34,19 @@ const okStatus = {
 
 const installed = { apps: [{ id: 'connector_gh', runtimeName: 'github', enabled: true, callable: true }] };
 
+if (mode === 'stubborn') {
+	// Ignores a polite stop and never answers; only SIGKILL ends it.
+	process.on('SIGTERM', () => undefined);
+	process.stdin.resume();
+	setInterval(() => undefined, 1000);
+}
+
 readline.createInterface({ input: process.stdin }).on('line', line => {
 	if (!line.trim()) {
 		return;
 	}
 	const message = JSON.parse(line);
-	if (message.id === undefined || mode === 'hang') {
+	if (message.id === undefined || mode === 'hang' || mode === 'stubborn') {
 		return;
 	}
 	if (message.method === 'initialize') {

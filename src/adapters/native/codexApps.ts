@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
@@ -40,54 +40,46 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 		let exited = false;
 		let buffer = '';
 		let nextId = 1;
+		let stopTimer: NodeJS.Timeout | undefined;
 		const waiting = new Map<number, (message: RpcMessage) => void>();
-		let outcome: { apps: ScannedApp[] } | { error: Error } | undefined;
 
 		const timer = setTimeout(() => fail(new Error(`The Codex app scan timed out after ${options.timeoutMs} ms.`)), options.timeoutMs);
-		let killTimer: NodeJS.Timeout | undefined;
 
-		function settle(): void {
-			if (settled || !outcome) {
+		/** Settles at once; whether the process has gone is stop's business, so a process that ignores its signals cannot hold the scan. */
+		function settle(outcome: { apps: ScannedApp[] } | { error: Error }): void {
+			if (settled) {
 				return;
 			}
 			settled = true;
 			clearTimeout(timer);
-			clearTimeout(killTimer);
 			if ('error' in outcome) {
 				reject(outcome.error);
+				stop(false);
 			} else {
 				resolve(outcome.apps);
+				stop(true);
 			}
+		}
+
+		/** Closes stdin, then kills the process (after a grace when it may still exit by itself), then forces it and its children out. */
+		function stop(polite: boolean): void {
+			child.stdin.end();
+			if (exited || child.pid === undefined) {
+				return;
+			}
+			stopTimer = setTimeout(() => {
+				child.kill();
+				stopTimer = setTimeout(() => forceKill(child), EXIT_GRACE_MS);
+			}, polite ? EXIT_GRACE_MS : 0);
 		}
 
 		function fail(error: Error): void {
-			if (outcome) {
-				return;
-			}
-			outcome = { error };
-			if (exited) {
-				settle();
-				return;
-			}
-			child.kill();
-			// A spawn failure never emits `exit`, so the failure is not held back for it.
-			if (child.pid === undefined) {
-				settle();
-			}
+			settle({ error });
 		}
 
 		function finish(apps: ScannedApp[]): void {
-			if (outcome) {
-				return;
-			}
-			outcome = { apps };
-			child.stdin.end();
-			killTimer = setTimeout(() => child.kill(), EXIT_GRACE_MS);
-			if (exited) {
-				settle();
-			}
+			settle({ apps });
 		}
-
 		function write(message: Record<string, unknown>): void {
 			child.stdin.write(`${JSON.stringify(message)}\n`);
 		}
@@ -103,10 +95,8 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 		child.on('error', error => fail(new Error(`The Codex app scan could not start: ${error.message}`)));
 		child.on('exit', code => {
 			exited = true;
-			if (!outcome) {
-				outcome = { error: new Error(`Codex exited (code ${code ?? 'none'}) before it listed the apps.`) };
-			}
-			settle();
+			clearTimeout(stopTimer);
+			fail(new Error(`Codex exited (code ${code ?? 'none'}) before it listed the apps.`));
 		});
 		child.stdin.on('error', () => undefined);
 		child.stdout.setEncoding('utf8');
@@ -141,6 +131,15 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 			finish(groupApps(installed, status));
 		})().catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))));
 	});
+}
+
+function forceKill(child: ChildProcess): void {
+	if (process.platform === 'win32' && child.pid !== undefined) {
+		// Kills the whole tree, so a stdio server the app-server started goes too.
+		spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'));
+		return;
+	}
+	child.kill('SIGKILL');
 }
 
 function groupApps(installed: Record<string, unknown>, status: Record<string, unknown>): ScannedApp[] {

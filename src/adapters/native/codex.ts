@@ -64,7 +64,7 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 }
 
 /** Asks `codex app-server` of the account's home, so no turn is started. */
-function scanApps(ctx: LaunchContext, timeoutMs: number): Promise<ScannedApp[]> {
+async function scanApps(ctx: LaunchContext, timeoutMs: number): Promise<ScannedApp[]> {
 	const env: Record<string, string> = {};
 	for (const [name, value] of Object.entries(process.env)) {
 		if (value !== undefined && !KEY_VARIABLES.includes(name)) {
