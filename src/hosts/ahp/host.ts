@@ -15,6 +15,7 @@ import {
 } from './connection';
 import { loadReducers, negotiateVersion, ROOT, SUPPORTED_VERSIONS, type ActionEnvelope, type Reducers, type RootState } from './protocol';
 import { Resources } from './resources';
+import { ContextWindows } from './contextWindows';
 import { initialRootState, rootAgentsOf } from './rootState';
 import { Sessions } from './sessions';
 import { TurnFlow } from './turnFlow';
@@ -60,6 +61,7 @@ export class Host implements AhpHost {
 	private readonly ready: Promise<void>;
 	private readonly timer: NodeJS.Timeout;
 	private loaded: Reducers | undefined;
+	private readonly windows = new ContextWindows();
 
 	constructor(private readonly deps: AhpDeps) {
 		// The store wants its reducers at construction, and they come from an ESM package that loads
@@ -75,12 +77,21 @@ export class Host implements AhpHost {
 			undefined,
 			message => deps.log(message, 'debug')
 		);
-		this.channels.create(ROOT, 'root', initialRootState(deps.runs));
+		this.channels.create(ROOT, 'root', initialRootState(deps.runs, this.windows));
 		this.channels.onEnvelope(envelope => this.broadcast(envelope));
 		this.sessions = new Sessions(this, deps);
 		this.sessions.register();
 		new Resources(this.sessions).register(this.handlers);
-		this.turns = new TurnFlow(this.sessions, this.channels, deps.runs, deps.log);
+		this.turns = new TurnFlow(this.sessions, this.channels, deps.runs, deps.log, (model, size) => {
+			// A size that is already known changes nothing, so a repeating agent does not refresh the root again.
+			if (this.windows.learn(model, size)) {
+				try {
+					this.refreshRoot();
+				} catch (error) {
+					deps.log(`Could not refresh the agents: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+				}
+			}
+		});
 		this.turns.install();
 		// Stored sessions come back as soon as the reducers are there, so no frame sees a half-restored host.
 		this.ready = loadReducers().then(reducers => {
@@ -185,7 +196,7 @@ export class Host implements AhpHost {
 
 	/** Re-reads the agents and their models; a change reaches the clients as `root/agentsChanged`. */
 	private refreshRoot(): void {
-		const agents = rootAgentsOf(this.deps.runs);
+		const agents = rootAgentsOf(this.deps.runs, this.windows);
 		if (JSON.stringify(agents) !== JSON.stringify(this.channels.state<RootState>(ROOT)?.agents)) {
 			this.channels.apply(ROOT, { type: 'root/agentsChanged', agents } as never);
 		}

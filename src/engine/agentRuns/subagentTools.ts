@@ -17,6 +17,8 @@ export interface SubagentModel {
 	readonly id: string;
 	readonly agent: string;
 	readonly name: string;
+	readonly maxInputTokens?: number;
+	readonly maxOutputTokens?: number;
 }
 
 function modelLines(models: ReadonlyArray<SubagentModel>, nativeReach: readonly string[]): string {

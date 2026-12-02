@@ -48,6 +48,34 @@ describe('AHP turn translation', () => {
 		expect(actions.every(action => action.turnId === 't1')).toBe(true);
 	});
 
+	it('sends the context use as chat/usage', () => {
+		const actions: Array<Record<string, unknown>> = [];
+		const sizes: Array<[string, number]> = [];
+		const turn = new TurnTranslator('ahp-chat:/c', 't1', action => { actions.push(action as unknown as Record<string, unknown>); }, { reply: () => undefined, usage: (model, size) => { sizes.push([model, size]); } }, 'codex/gpt');
+		turn.event(update({ sessionUpdate: 'usage_update', used: 29835, size: 475000 }));
+
+		expect(actions).toEqual([{ type: 'chat/usage', turnId: 't1', usage: { inputTokens: 29835, outputTokens: 0, model: 'codex/gpt' } }]);
+		expect(sizes).toEqual([['codex/gpt', 475000]]);
+	});
+
+	it('ignores a usage update without numbers', () => {
+		const actions: Array<Record<string, unknown>> = [];
+		const turn = new TurnTranslator('ahp-chat:/c', 't1', action => { actions.push(action as unknown as Record<string, unknown>); }, { reply: () => undefined }, 'codex/gpt');
+		turn.event(update({ sessionUpdate: 'usage_update' }));
+
+		expect(actions).toEqual([]);
+	});
+
+	it('still sends chat/usage for a model nobody listed, and tells the hook once per update', () => {
+		const actions: Array<Record<string, unknown>> = [];
+		let hooked = 0;
+		const turn = new TurnTranslator('ahp-chat:/c', 't1', action => { actions.push(action as unknown as Record<string, unknown>); }, { reply: () => undefined, usage: () => { hooked++; } }, 'unlisted/model');
+		turn.event(update({ sessionUpdate: 'usage_update', used: 1, size: 10 }));
+
+		expect(types(actions)).toEqual(['chat/usage']);
+		expect(hooked).toBe(1);
+	});
+
 	it('opens a new markdown part after a tool call', () => {
 		const { turn, actions } = translator();
 		turn.event(text('a'));

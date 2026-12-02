@@ -17,6 +17,8 @@ export interface TurnContext {
 	readonly turnId: string;
 	/** The run the turn's events come from, once it is known. */
 	readonly runId?: string;
+	/** The model the turn runs on, when it is known. */
+	readonly model?: string;
 	/** Applies an action to the chat; the turn id is the caller's to set. */
 	apply(action: StateAction): void;
 }
@@ -27,6 +29,8 @@ export interface TurnContext {
  */
 export interface TranslatorHooks {
 	reply(runId: string, reply: RunReplyWire): void;
+	/** The agent reported the size of the context window of the model the turn runs on. */
+	usage?(model: string, size: number): void;
 	/** The client that provides the tool of that name, when one is active in the session. */
 	clientOf?(toolName: string, context: TurnContext): string | undefined;
 	/** Takes a `child` event, or an update that belongs to a subagent (`parentToolCallId`, `subagent`, `hubTool`); true when it has handled the event. */
@@ -112,10 +116,11 @@ export class TurnTranslator {
 		readonly chat: string,
 		readonly turnId: string,
 		private readonly applyAction: (action: StateAction) => void,
-		private readonly hooks: TranslatorHooks
+		private readonly hooks: TranslatorHooks,
+		model?: string
 	) {
 		const runId = (): string | undefined => this.runId;
-		this.context = { chat, turnId, get runId() { return runId(); }, apply: action => this.applyAction(action) };
+		this.context = { chat, turnId, model, get runId() { return runId(); }, apply: action => this.applyAction(action) };
 	}
 
 	/** Whether the tool call waits for a confirmation. */
@@ -257,7 +262,20 @@ export class TurnTranslator {
 			case 'tool_call_update':
 				this.toolCallUpdate(update, clientTool);
 				break;
+			case 'usage_update':
+				this.usage(update);
+				break;
 		}
+	}
+
+	private usage(update: Record<string, unknown>): void {
+		const { used, size } = update;
+		const model = this.context.model;
+		if (model === undefined || typeof used !== 'number' || typeof size !== 'number') {
+			return;
+		}
+		this.emit({ type: 'chat/usage', usage: { inputTokens: used, outputTokens: 0, model } } as unknown as StateAction);
+		this.hooks.usage?.(model, size);
 	}
 
 	private chunk(kind: 'markdown' | 'reasoning', content: unknown): void {

@@ -509,7 +509,11 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		// The saved model lists: a run's tool description reads them without starting an agent.
 		models: () => prefixOwners().flatMap(owner => {
 			const saved = owner.kind === 'agent' && nativeAgents.agentOf(owner.key)?.enabled ? host.state.get<unknown>(modelsStateKey(owner.key)) : undefined;
-			return Array.isArray(saved) ? saved.flatMap((entry: Partial<ModelEntry>) => typeof entry?.value === 'string' && typeof entry.info?.name === 'string' ? [{ id: `${owner.prefix}/${entry.value}`, agent: owner.key, name: entry.info.name }] : []) : [];
+			return Array.isArray(saved) ? saved.flatMap((entry: Partial<ModelEntry>) => typeof entry?.value === 'string' && typeof entry.info?.name === 'string' ? [{
+				id: `${owner.prefix}/${entry.value}`, agent: owner.key, name: entry.info.name,
+				...(typeof entry.info.maxInputTokens === 'number' ? { maxInputTokens: entry.info.maxInputTokens } : {}),
+				...(typeof entry.info.maxOutputTokens === 'number' ? { maxOutputTokens: entry.info.maxOutputTokens } : {}),
+			}] : []) : [];
 		}),
 	});
 

@@ -61,7 +61,8 @@ export class TurnFlow {
 		private readonly sessions: Sessions,
 		private readonly channels: ChannelStore,
 		private readonly runs: RunService,
-		private readonly log: Log
+		private readonly log: Log,
+		usage?: TranslatorHooks['usage']
 	) {
 		this.terminals = new TerminalRecorder(channels, sessions);
 		this.edits = new EditRecorder(sessions);
@@ -80,6 +81,7 @@ export class TurnFlow {
 		});
 		this.translatorHooks = {
 			reply: (runId, reply) => { this.runs.reply(runId, reply); },
+			usage,
 			clientOf: (name, context) => ownerOfTool(this.sessionStateOf(context.chat), name),
 			terminals: this.terminals,
 			edits: this.edits,
@@ -206,7 +208,8 @@ export class TurnFlow {
 		const { chat, session } = event;
 		const { turnId, message } = event.action as unknown as TurnAction;
 		const previous = this.flows.get(chat);
-		const translator = new TurnTranslator(chat, turnId, action => this.apply(chat, action), this.translatorHooks);
+		const model = message.model?.id ?? this.runs.models()[0]?.id;
+		const translator = new TurnTranslator(chat, turnId, action => this.apply(chat, action), this.translatorHooks, model);
 		const flow: Flow = { turnId, translator, controller: new AbortController(), runId: undefined, cancelled: false, done: Promise.resolve() };
 		this.flows.set(chat, flow);
 		const first = (this.channels.state<ChatState>(chat)?.turns.length ?? 0) === 0;
