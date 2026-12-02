@@ -455,10 +455,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				await services.get(agentId)?.restart();
 				await nativeAgents.restart(agentId);
 			},
-			refreshAgent: agentId => {
-				services.get(agentId)?.invalidateLaunch();
-				void nativeAgents.restart(agentId).catch(() => { });
-			},
+			refreshAgent: agentId => { services.get(agentId)?.invalidateLaunch(); },
 			prepareAgent: async agentId => {
 				const service = services.get(agentId);
 				if (!service) {
