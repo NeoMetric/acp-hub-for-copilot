@@ -52,6 +52,18 @@ describe('scanCodexApps', () => {
 		expect(await gone(run.pid())).toBe(true);
 	});
 
+	it('an aborted scan rejects at once and leaves no process', async () => {
+		const aborter = new AbortController();
+		let pid = 0;
+		const result = scanCodexApps({ command: process.execPath, args: [fixture], env: { ...(process.env as Record<string, string>), FAKE_MODE: 'hang' }, timeoutMs: 30_000, signal: aborter.signal, onSpawn: id => (pid = id) });
+		await new Promise(resolve => setTimeout(resolve, 200));
+
+		aborter.abort();
+
+		await expect(result).rejects.toThrow(/cancelled/);
+		expect(await gone(pid)).toBe(true);
+	});
+
 	it('a process that ignores a polite stop still times out promptly and is removed', async () => {
 		const run = scan('stubborn', 300);
 		const started = Date.now();

@@ -60,7 +60,7 @@ describe('AgentHostTools', () => {
 
 		expect(tools.toolConfigOf('codex')).toEqual(imageOff);
 		expect(state.get('ahp.tools.codex')).toMatchObject({ offGroups: ['image-generation'] });
-		expect(restart).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 		expect(tools.view().panels[0].offCount).toBe(1);
 
 		await tools.setGroup('codex', 'image-generation', true);
@@ -77,11 +77,90 @@ describe('AgentHostTools', () => {
 		expect(restart).not.toHaveBeenCalled();
 		expect(tools.toolConfigOf('codex')).toMatchObject({ web_search: 'disabled' });
 
-		finish();
 		await Promise.all([first, second]);
+		finish();
 
-		expect(restart).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 		expect(restart).toHaveBeenCalledWith('codex');
+	});
+
+	it('setGroup resolves while the turn is still running', async () => {
+		const { tools, restart, state } = toolsOf({ whenIdle: () => new Promise<void>(() => undefined) });
+		const changed = vi.fn();
+		tools.onDidChange(changed);
+
+		await tools.setGroup('codex', 'image-generation', false);
+
+		expect(state.get('ahp.tools.codex')).toMatchObject({ offGroups: ['image-generation'] });
+		expect(changed).toHaveBeenCalled();
+		expect(restart).not.toHaveBeenCalled();
+	});
+
+	it('a failed restart is logged, not thrown', async () => {
+		const log = vi.fn();
+		const state = memoryState();
+		const tools = new AgentHostTools({
+			accounts: () => [{ id: 'codex', typeId: 'codex', title: 'Codex' }],
+			state,
+			launchOf: async () => undefined,
+			restart: async () => { throw new Error('boom'); },
+			whenIdle: async () => undefined,
+			log,
+		});
+
+		await tools.setGroup('codex', 'image-generation', false);
+
+		await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringContaining('boom'), 'warn'));
+	});
+
+	it('starts no scan for an account whose agent is not installed', async () => {
+		const scanner = vi.fn(async () => [gmail]);
+		const tools = new AgentHostTools({
+			accounts: () => [{ id: 'codex', typeId: 'codex', title: 'Codex' }],
+			state: memoryState(),
+			launchOf: async () => undefined,
+			restart: async () => undefined,
+			whenIdle: async () => undefined,
+			log: () => undefined,
+			scanAppsOf: () => scanner,
+		});
+
+		await tools.scan();
+
+		expect(scanner).not.toHaveBeenCalled();
+		expect(tools.view().panels[0].scanning).toBe(false);
+	});
+
+	it('dispose cancels a running scan', async () => {
+		let seen: AbortSignal | undefined;
+		const tools = new AgentHostTools({
+			accounts: () => [{ id: 'codex', typeId: 'codex', title: 'Codex' }],
+			state: memoryState(),
+			launchOf: async () => ({}) as never,
+			restart: async () => undefined,
+			whenIdle: async () => undefined,
+			log: () => undefined,
+			scanAppsOf: () => (_ctx, _timeout, signal) => new Promise<ScannedApp[]>((_resolve, reject) => {
+				seen = signal;
+				signal?.addEventListener('abort', () => reject(new Error('cancelled')));
+			}),
+		});
+		const scanning = tools.scan();
+		await vi.waitFor(() => expect(seen).toBeDefined());
+
+		tools.dispose();
+
+		await scanning;
+		expect(seen?.aborted).toBe(true);
+		expect(tools.view().panels[0].scanning).toBe(false);
+	});
+
+	it('names the app group by the catalogue when a scan failed before finding any app', async () => {
+		const { tools } = toolsOf({ apps: async () => { throw new Error('timed out'); } });
+
+		await tools.scan();
+
+		expect(tools.view().panels[0].apps).toEqual({ label: catalogueOf('codex')!.apps!.label, items: [] });
 	});
 
 	it('a turn that starts right after the first idle still finishes before the single restart', async () => {
@@ -102,8 +181,8 @@ describe('AgentHostTools', () => {
 
 		await tools.setGroup('codex', 'image-generation', false);
 
+		await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 		expect(whenIdle).toHaveBeenCalledTimes(2);
-		expect(restart).toHaveBeenCalledTimes(1);
 		expect(busy).toBe(false);
 	});
 
@@ -120,7 +199,7 @@ describe('AgentHostTools', () => {
 		await tools.setApp('codex', 'gmail', true);
 
 		expect(tools.toolConfigOf('codex')).toEqual({});
-		expect(restart).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 	});
 
 	it('required and read-only groups, and unknown ids, can\'t be switched off', async () => {
@@ -156,7 +235,7 @@ describe('AgentHostTools', () => {
 		await tools.setApp('codex', 'drive', false);
 		expect(tools.toolConfigOf('codex')).toEqual(expect.objectContaining({ apps: expect.anything() }));
 		expect(tools.view().panels[0].offCount).toBe(2);
-		expect(restart).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1));
 	});
 
 	it('an empty scan sets no baseline, so apps found after a sign-in are not all new', async () => {
@@ -164,7 +243,7 @@ describe('AgentHostTools', () => {
 
 		await tools.scan();
 		expect(state.get('ahp.tools.codex')).toBeUndefined();
-		expect(tools.view().panels[0].apps).toBeUndefined();
+		expect(tools.view().panels[0].apps?.items).toEqual([]);
 
 		apps.current = async () => [gmail, drive];
 		await tools.scan();

@@ -15,7 +15,7 @@ const HOOKS: Record<string, NativeHooks> = {
 export type { ScannedApp } from './codexApps';
 
 /** How to list the apps of an account of this agent with no model call; undefined for an agent that has none. */
-export function scanAppsOf(typeId: string): ((ctx: LaunchContext, timeoutMs: number) => Promise<ScannedApp[]>) | undefined {
+export function scanAppsOf(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined {
 	return HOOKS[typeId]?.scanApps;
 }
 

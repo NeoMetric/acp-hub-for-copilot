@@ -102,6 +102,8 @@ export interface HeadlessCompositionOptions {
 	readonly adapters?: readonly AgentAdapter[];
 	/** The platform the extra accounts are checked against; this process's by default. */
 	readonly platform?: NodeJS.Platform;
+	/** Whether the agents' apps are scanned once the hub has started; on by default. */
+	readonly scanAppsAtStart?: boolean;
 }
 
 /** One host, the adapters it can drive, and the chat use case of each. */
@@ -546,9 +548,12 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		log,
 	});
 	// The app scan runs once the startup work is done, and never holds it up.
-	void Promise.all(startup)
-		.then(() => agentHostTools.scan())
-		.catch(error => log(`Could not scan the agent apps: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
+	// An account whose agent isn't installed has no launch context, so its scan starts no process.
+	if (options.scanAppsAtStart !== false) {
+		void Promise.allSettled(startup)
+			.then(() => agentHostTools.scan())
+			.catch(error => log(`Could not scan the agent apps: ${error instanceof Error ? error.message : String(error)}`, 'warn'));
+	}
 
 	return {
 		host,
@@ -573,6 +578,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => {
 			await Promise.all(startup);
+			agentHostTools.dispose();
 			runs.dispose();
 			await nativeAgents.dispose();
 			await Promise.all([...services.values()].map(service => service.close()));

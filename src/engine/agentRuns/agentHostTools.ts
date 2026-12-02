@@ -41,7 +41,7 @@ export interface AgentHostToolsDeps {
 	/** How long a scan may take; 20 seconds when absent. */
 	scanTimeoutMs?: number;
 	/** How an agent's apps are listed; the native adapters' by default. */
-	scanAppsOf?(typeId: string): ((ctx: LaunchContext, timeoutMs: number) => Promise<ScannedApp[]>) | undefined;
+	scanAppsOf?(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined;
 }
 
 interface StoredTools {
@@ -71,6 +71,8 @@ export class AgentHostTools {
 	private readonly running = new Map<string, Promise<void>>();
 	private readonly restarts = new Map<string, Promise<void>>();
 	private readonly listeners = new Set<() => void>();
+	private readonly aborter = new AbortController();
+	private disposed = false;
 
 	constructor(private readonly deps: AgentHostToolsDeps) { }
 
@@ -106,7 +108,7 @@ export class AgentHostTools {
 			return;
 		}
 		await this.save(accountId, { ...stored, offGroups });
-		await this.applyChange(accountId);
+		this.applyChange(accountId);
 	}
 
 	async setApp(accountId: string, appId: string, on: boolean): Promise<void> {
@@ -121,7 +123,7 @@ export class AgentHostTools {
 			return;
 		}
 		await this.save(accountId, { ...stored, offApps });
-		await this.applyChange(accountId);
+		this.applyChange(accountId);
 	}
 
 	/** Scans the apps of one account, or of every account that can be scanned. */
@@ -178,11 +180,16 @@ export class AgentHostTools {
 		}
 	}
 
-	/** Restarts the account's process once no turn runs; flips that land while that wait lasts share it. */
-	private applyChange(accountId: string): Promise<void> {
-		const waiting = this.restarts.get(accountId);
-		if (waiting) {
-			return waiting;
+	/** Cancels the running scans, so no process outlives the hub. */
+	dispose(): void {
+		this.disposed = true;
+		this.aborter.abort();
+	}
+
+	/** Restarts the account's process in the background once no turn runs; flips that land while that wait lasts share it. */
+	private applyChange(accountId: string): void {
+		if (this.restarts.has(accountId)) {
+			return;
 		}
 		const restart = (async () => {
 			try {
@@ -192,12 +199,13 @@ export class AgentHostTools {
 			} finally {
 				this.restarts.delete(accountId);
 			}
-			await this.deps.restart(accountId);
+			if (!this.disposed) {
+				await this.deps.restart(accountId);
+			}
 		})().catch(error => {
 			this.deps.log(`Could not restart ${accountId} for the tool change: ${error instanceof Error ? error.message : String(error)}`, 'warn');
 		});
 		this.restarts.set(accountId, restart);
-		return restart;
 	}
 
 	private scanOne(account: { id: string; typeId: string }): Promise<void> {
@@ -216,7 +224,7 @@ export class AgentHostTools {
 					this.scans.set(account.id, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: previous?.error, scanning: false });
 					return;
 				}
-				const apps = await scanner(ctx, this.deps.scanTimeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS);
+				const apps = await scanner(ctx, this.deps.scanTimeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS, this.aborter.signal);
 				this.scans.set(account.id, { apps, foundAt: this.deps.now?.() ?? Date.now(), scanning: false });
 				const stored = this.read(account.id);
 				// An account that is not signed in lists no apps; no baseline, so signing in later marks none new.
@@ -226,7 +234,9 @@ export class AgentHostTools {
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				this.scans.set(account.id, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: message, scanning: false });
-				this.deps.log(`Could not scan the apps of ${account.id}: ${message}`, 'warn');
+				if (!this.disposed) {
+					this.deps.log(`Could not scan the apps of ${account.id}: ${message}`, 'warn');
+				}
 			} finally {
 				this.running.delete(account.id);
 				this.fire();
@@ -263,7 +273,7 @@ export class AgentHostTools {
 			scanning: scanned?.scanning ?? false,
 			...(scanned?.error === undefined ? {} : { scanError: scanned.error }),
 			groups,
-			...(catalogue.apps && items.length > 0 ? { apps: { label: catalogue.apps.label, items } } : {}),
+			...(catalogue.apps ? { apps: { label: catalogue.apps.label, items } } : {}),
 			offCount: offNames + offTools,
 		};
 	}

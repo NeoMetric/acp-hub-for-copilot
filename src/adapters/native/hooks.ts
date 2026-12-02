@@ -9,5 +9,5 @@ export interface NativeHooks extends Pick<AgentAdapter, 'launch'> {
 	mergeConfig?(settings: AgentSettings, env: Record<string, string>, tools?: Record<string, unknown>): Record<string, string>;
 	sessionParams?(options: SessionParamsInput, tools?: Record<string, unknown>): Record<string, unknown>;
 	/** Lists the account's apps with no model call; only an agent that has apps takes it. */
-	scanApps?(ctx: LaunchContext, timeoutMs: number): Promise<ScannedApp[]>;
+	scanApps?(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]>;
 }

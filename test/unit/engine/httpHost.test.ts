@@ -191,7 +191,7 @@ describe('the headless host', () => {
 describe('the headless composition', () => {
 	it('drives every registered adapter from one store root', async () => {
 		const root = storeRoot();
-		const composition = createHeadlessComposition({ root, log: NO_LOG, bridge: noTools });
+		const composition = createHeadlessComposition({ root, log: NO_LOG, bridge: noTools, scanAppsAtStart: false });
 
 		expect(composition.host.storageRoot).toBe(path.resolve(root));
 		for (const adapter of composition.adapters) {

@@ -15,6 +15,8 @@ export interface ScanOptions {
 	readonly env: Record<string, string>;
 	readonly cwd?: string;
 	readonly timeoutMs: number;
+	/** Aborting ends the scan at once and removes the process. */
+	readonly signal?: AbortSignal;
 	/** Called with the process id once the process has started. */
 	readonly onSpawn?: (pid: number) => void;
 	/** Removes a process and its children on Windows; `fallback` kills the process alone. A seam for tests. */
@@ -46,6 +48,8 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 		const waiting = new Map<number, (message: RpcMessage) => void>();
 
 		const timer = setTimeout(() => fail(new Error(`The Codex app scan timed out after ${options.timeoutMs} ms.`)), options.timeoutMs);
+		timer.unref();
+		const onAbort = (): void => fail(new Error('The Codex app scan was cancelled.'));
 
 		/** Settles at once; whether the process has gone is stop's business, so a process that ignores its signals cannot hold the scan. */
 		function settle(outcome: { apps: ScannedApp[] } | { error: Error }): void {
@@ -54,6 +58,7 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 			}
 			settled = true;
 			clearTimeout(timer);
+			options.signal?.removeEventListener('abort', onAbort);
 			if ('error' in outcome) {
 				reject(outcome.error);
 				stop(false);
@@ -77,9 +82,11 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 				}
 				child.kill();
 				stopTimer = setTimeout(() => child.kill('SIGKILL'), EXIT_GRACE_MS);
+				stopTimer.unref();
 			};
 			if (polite) {
 				stopTimer = setTimeout(kill, EXIT_GRACE_MS);
+				stopTimer.unref();
 			} else {
 				kill();
 			}
@@ -134,6 +141,11 @@ export function scanCodexApps(options: ScanOptions): Promise<ScannedApp[]> {
 		});
 		if (child.pid !== undefined) {
 			options.onSpawn?.(child.pid);
+		}
+		if (options.signal?.aborted) {
+			onAbort();
+		} else {
+			options.signal?.addEventListener('abort', onAbort, { once: true });
 		}
 
 		void (async () => {

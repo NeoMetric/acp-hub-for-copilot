@@ -64,7 +64,7 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 }
 
 /** Asks `codex app-server` of the account's home, so no turn is started. */
-async function scanApps(ctx: LaunchContext, timeoutMs: number): Promise<ScannedApp[]> {
+async function scanApps(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]> {
 	const env: Record<string, string> = {};
 	for (const [name, value] of Object.entries(process.env)) {
 		if (value !== undefined && !KEY_VARIABLES.includes(name)) {
@@ -72,7 +72,7 @@ async function scanApps(ctx: LaunchContext, timeoutMs: number): Promise<ScannedA
 		}
 	}
 	env.CODEX_HOME = ensureCodexHome(ctx.storageDir);
-	return scanCodexApps({ command: findCodexBinary(ctx.entryPath), args: ['app-server'], env, timeoutMs });
+	return scanCodexApps({ command: findCodexBinary(ctx.entryPath), args: ['app-server'], env, timeoutMs, signal });
 }
 
 export const codexNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams, scanApps };

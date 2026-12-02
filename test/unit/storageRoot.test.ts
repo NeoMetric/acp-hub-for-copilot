@@ -157,7 +157,7 @@ describe('the agent storage root', () => {
 		}
 
 		mocks.installed = true;
-		const composition = createHeadlessComposition({ root, bridge: noTools, log: NO_LOG, extensionDir });
+		const composition = createHeadlessComposition({ root, bridge: noTools, log: NO_LOG, extensionDir, scanAppsAtStart: false });
 		for (const adapter of composition.adapters) {
 			const service = mocks.services.get(adapter.id);
 			expect(service, adapter.id).toBeDefined();
