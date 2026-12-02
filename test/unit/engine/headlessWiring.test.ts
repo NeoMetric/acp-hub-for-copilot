@@ -210,6 +210,15 @@ describe('headless composition wiring', () => {
 		expect(second?.adapter.displayName).toContain('Second');
 	});
 
+	it('restarts the AHP process when the control page refreshes an agent', async () => {
+		const composition = gateway();
+		const restart = vi.spyOn(composition.nativeAgents, 'restart').mockResolvedValue();
+
+		await composition.control.setEnabled('mock', false);
+
+		expect(restart).toHaveBeenCalledWith('mock');
+	});
+
 	it('records a finished turn in the usage the page shows', async () => {
 		const composition = gateway();
 

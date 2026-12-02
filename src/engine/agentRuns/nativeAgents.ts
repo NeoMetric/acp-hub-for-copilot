@@ -66,6 +66,14 @@ export class NativeAgents {
 		this.agents.delete(id);
 	}
 
+	/**
+	 * Restarts the running process of an agent, as the control page does for the chat-completions one. The
+	 * client stays, so open runs see the change and reopen their sessions; nothing starts when none runs.
+	 */
+	async restart(id: string): Promise<void> {
+		await this.agents.get(id)?.restart();
+	}
+
 	async dispose(): Promise<void> {
 		for (const agent of this.agents.values()) {
 			agent.dispose();
@@ -122,6 +130,10 @@ class NativeAgent implements RunAgent {
 			this.retains--;
 			this.scheduleIdleStop();
 		};
+	}
+
+	async restart(): Promise<void> {
+		await this.current?.restart();
 	}
 
 	/** Stops the process now. */

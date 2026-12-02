@@ -150,6 +150,28 @@ describe('NativeAgents', () => {
 		}
 	});
 
+	it('restarts the running process and keeps the same client', async () => {
+		const { agents, created } = setup();
+		const agent = agents.agentOf('claude')!;
+		const client = await agent.client();
+		const restart = vi.fn(async () => { created[0].change('restarted'); });
+		(client as unknown as { restart: typeof restart }).restart = restart;
+		await agents.restart('claude');
+		expect(restart).toHaveBeenCalledTimes(1);
+		expect(created[0].dispose).not.toHaveBeenCalled();
+		expect(await agent.client()).toBe(client);
+		expect(created).toHaveLength(1);
+	});
+
+	it('restarts nothing, and starts nothing, when no process runs', async () => {
+		const { agents, created } = setup();
+		await agents.restart('claude');
+		agents.agentOf('claude');
+		await agents.restart('claude');
+		await agents.restart('nope');
+		expect(created).toHaveLength(0);
+	});
+
 	it('starts a new process after the client reports that it exited', async () => {
 		const { agents, created } = setup();
 		const agent = agents.agentOf('claude')!;

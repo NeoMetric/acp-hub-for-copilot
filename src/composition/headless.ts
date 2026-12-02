@@ -423,6 +423,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 							const result = await login.done;
 							if (result.ok) {
 								await service.restart();
+								await nativeAgents.restart(adapter.id);
 							}
 							return result;
 						} finally {
@@ -450,8 +451,14 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			launchOf: adapter => resolveLaunch(adapter),
 			confirmUninstall: async () => true,
 			closeSessions: async agentId => { await services.get(agentId)?.closeAllSessions(); },
-			restartAgent: async agentId => { await services.get(agentId)?.restart(); },
-			refreshAgent: agentId => { services.get(agentId)?.invalidateLaunch(); },
+			restartAgent: async agentId => {
+				await services.get(agentId)?.restart();
+				await nativeAgents.restart(agentId);
+			},
+			refreshAgent: agentId => {
+				services.get(agentId)?.invalidateLaunch();
+				void nativeAgents.restart(agentId).catch(() => { });
+			},
 			prepareAgent: async agentId => {
 				const service = services.get(agentId);
 				if (!service) {
@@ -471,6 +478,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				logins.get(agentId)?.cancel();
 				// A browser sign-in waits inside the agent; a restart ends the wait.
 				await services.get(agentId)?.restart();
+				await nativeAgents.restart(agentId);
 			},
 		},
 	});
