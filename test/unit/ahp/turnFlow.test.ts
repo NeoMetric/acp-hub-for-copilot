@@ -587,4 +587,22 @@ describe('switching agents mid-chat', () => {
 		expect(prompt.startsWith(FRAMING)).toBe(true);
 		expect(prompt).toContain('User: first words');
 	});
+
+	it('shows the context use, and refreshes the root once per changed window size', async () => {
+		const server = await started();
+		const client = await open(server);
+		await client.call('subscribe', { channel: ROOT });
+		const chat = await chatIn(server, client);
+		const usage = (used: number, size: number) => ({ sessionUpdate: 'usage_update', used, size });
+		const turnId = ask(client, chat, `emit:${JSON.stringify([usage(10, 1000), usage(20, 1000), usage(30, 2000)])}`);
+		await client.waitFor(has('chat/turnComplete', turnId));
+
+		const usages = client.actions().filter(({ action }) => action.type === 'chat/usage').map(({ action }) => (action as unknown as { usage: unknown }).usage);
+		expect(usages).toEqual([10, 20, 30].map(inputTokens => ({ inputTokens, outputTokens: 0, model: 'mock/mock-1' })));
+		const refreshed = client.actions().filter(({ action }) => action.type === 'root/agentsChanged');
+		expect(refreshed).toHaveLength(2);
+		const windowOf = (envelope: { action: StateAction }): unknown =>
+			(envelope.action as unknown as { agents: Array<{ models: Array<{ maxContextWindow?: number }> }> }).agents[0].models[0].maxContextWindow;
+		expect(refreshed.map(windowOf)).toEqual([1000, 2000]);
+	});
 });
