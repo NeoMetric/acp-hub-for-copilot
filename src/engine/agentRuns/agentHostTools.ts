@@ -34,6 +34,8 @@ export interface AgentHostToolsDeps {
 	restart(accountId: string): Promise<void>;
 	/** Resolves once no turn of the account runs. */
 	whenIdle(accountId: string): Promise<void>;
+	/** Whether a turn of the account runs right now; checked again just before a restart, so a turn that began after the wait is not cut. */
+	isBusy?(accountId: string): boolean;
 	log: Log;
 	now?(): number;
 	/** How long a scan may take; 20 seconds when absent. */
@@ -108,10 +110,12 @@ export class AgentHostTools {
 	}
 
 	async setApp(accountId: string, appId: string, on: boolean): Promise<void> {
-		if (!this.scans.get(accountId)?.apps.some(app => app.id === appId)) {
+		const stored = this.read(accountId);
+		// An app that is off may be switched on though a scan no longer lists it; switching off needs a listed app.
+		const known = on ? stored.offApps.includes(appId) : this.scans.get(accountId)?.apps.some(app => app.id === appId);
+		if (!known) {
 			return;
 		}
-		const stored = this.read(accountId);
 		const offApps = withMembership(stored.offApps, appId, !on);
 		if (offApps.length === stored.offApps.length) {
 			return;
@@ -182,7 +186,9 @@ export class AgentHostTools {
 		}
 		const restart = (async () => {
 			try {
-				await this.deps.whenIdle(accountId);
+				do {
+					await this.deps.whenIdle(accountId);
+				} while (this.deps.isBusy?.(accountId));
 			} finally {
 				this.restarts.delete(accountId);
 			}

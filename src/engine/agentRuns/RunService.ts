@@ -445,6 +445,11 @@ export class RunService {
 		});
 	}
 
+	/** Whether a run of the agent has a turn in progress right now. */
+	isAgentBusy(agentKey: string): boolean {
+		return this.isBusy(agentKey);
+	}
+
 	private isBusy(agentKey: string): boolean {
 		return [...this.runs.values()].some(run => run.turn !== undefined && run.target.key === agentKey);
 	}

@@ -22,7 +22,7 @@ function memoryState(): StateStore & { values: Map<string, unknown> } {
 const gmail: ScannedApp = { id: 'gmail', name: 'Gmail', tools: 3 };
 const drive: ScannedApp = { id: 'drive', name: 'Drive', tools: 2 };
 
-function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () => Promise<void>; accounts?: Array<{ id: string; typeId: string; title: string }> } = {}) {
+function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () => Promise<void>; isBusy?: () => boolean; accounts?: Array<{ id: string; typeId: string; title: string }> } = {}) {
 	const state = memoryState();
 	const restart = vi.fn(async (_id: string) => undefined);
 	const whenIdle = vi.fn(options.whenIdle ?? (async () => undefined));
@@ -33,6 +33,7 @@ function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () =>
 		launchOf: async () => ({}) as never,
 		restart,
 		whenIdle,
+		isBusy: options.isBusy,
 		log: () => undefined,
 		scanAppsOf: typeId => typeId === 'codex' ? () => apps.current() : undefined,
 	});
@@ -81,6 +82,45 @@ describe('AgentHostTools', () => {
 
 		expect(restart).toHaveBeenCalledTimes(1);
 		expect(restart).toHaveBeenCalledWith('codex');
+	});
+
+	it('a turn that starts right after the first idle still finishes before the single restart', async () => {
+		let busy = false;
+		let waits = 0;
+		const { tools, restart, whenIdle } = toolsOf({
+			isBusy: () => busy,
+			whenIdle: async () => {
+				waits++;
+				if (waits === 1) {
+					busy = true;
+					setTimeout(() => { busy = false; }, 0);
+				} else {
+					await new Promise(resolve => setTimeout(resolve, 5));
+				}
+			},
+		});
+
+		await tools.setGroup('codex', 'image-generation', false);
+
+		expect(whenIdle).toHaveBeenCalledTimes(2);
+		expect(restart).toHaveBeenCalledTimes(1);
+		expect(busy).toBe(false);
+	});
+
+	it('an app that is off can be switched on though a scan no longer lists it', async () => {
+		const { tools, apps, restart } = toolsOf({ apps: async () => [gmail] });
+		await tools.scan();
+		await tools.setApp('codex', 'gmail', false);
+		apps.current = async () => [];
+		await tools.scan();
+		restart.mockClear();
+
+		await tools.setApp('codex', 'drive', false);
+		expect(restart).not.toHaveBeenCalled();
+		await tools.setApp('codex', 'gmail', true);
+
+		expect(tools.toolConfigOf('codex')).toEqual({});
+		expect(restart).toHaveBeenCalledTimes(1);
 	});
 
 	it('required and read-only groups, and unknown ids, can\'t be switched off', async () => {

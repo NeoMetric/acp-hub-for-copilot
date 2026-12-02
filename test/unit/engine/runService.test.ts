@@ -222,6 +222,30 @@ describe('RunService', () => {
 		expect(idle).toBe(true);
 	});
 
+	it('whenAgentIdle resolves when the turn ends in an error', async () => {
+		const { server, runId } = await open(mockAdapter({ env: { MOCK_ACP_MODE: 'crash-mid-request' } }));
+		const turn = turnOf(server.runs, runId, 'go');
+		const waiting = server.runs.whenAgentIdle('mock');
+
+		await turn.done;
+		await waiting;
+
+		expect(turn.events.some(event => event.type === 'error')).toBe(true);
+		expect(server.runs.isAgentBusy('mock')).toBe(false);
+	});
+
+	it('dispose releases whoever waits for the agent to be idle', async () => {
+		const { server, runId } = await open(mockAdapter({ env: { MOCK_ACP_MODE: 'slow' } }));
+		const turn = turnOf(server.runs, runId, 'go');
+		await until(() => messageOf(turn.events) === 'working' ? true : undefined, 'the agent to start');
+		const waiting = server.runs.whenAgentIdle('mock');
+
+		server.runs.dispose();
+
+		await expect(waiting).resolves.toBeUndefined();
+		await turn.done.catch(() => undefined);
+	});
+
 	it('whenAgentIdle resolves at once when no turn runs', async () => {
 		const { server } = await open();
 
