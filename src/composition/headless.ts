@@ -25,6 +25,7 @@ import { RunLogStore } from '../engine/agentRuns/runLog';
 import { NativeAgents } from '../engine/agentRuns/nativeAgents';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
 import { ChatService } from '../engine/chat/ChatService';
+import { readHandoffOptions } from '../engine/agentRuns/handoffOptions';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
 import type { ToolBridge } from '../engine/chat/types';
 import { UsageStore } from '../engine/chat/usage';
@@ -504,6 +505,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		store: new RunLogStore(path.join(root, 'runs')),
 		log,
 		allTargets: () => runTargetsOf(targets),
+		handoffOptions: () => readHandoffOptions(key => host.settings.get(key)),
 		// The saved model lists: a run's tool description reads them without starting an agent.
 		models: () => prefixOwners().flatMap(owner => {
 			const saved = owner.kind === 'agent' && nativeAgents.agentOf(owner.key)?.enabled ? host.state.get<unknown>(modelsStateKey(owner.key)) : undefined;

@@ -10,6 +10,7 @@ import type { ChannelStore } from './channels';
 import { ChildChats } from './children';
 import { activeToolsOf, clientToolsOf, ownerOfTool } from './clientTools';
 import { EditRecorder } from './edits';
+import { handoffOf } from './handoff';
 import { promptOf } from './promptOf';
 import type { ChatState, Message, SessionState, StateAction } from './protocol';
 import type { ClientActionEvent, Sessions } from './sessions';
@@ -269,13 +270,26 @@ export class TurnFlow {
 
 	/** Reserves the chat's run for the turn, opening or reopening the run when there is none that can take it. */
 	private async begin(flow: Flow, chat: string, session: string, message: Message): Promise<{ runId: string; start: () => Promise<void> }> {
-		const stored = this.sessions.runOf(chat);
+		let stored = this.sessions.runOf(chat);
+		const wanted = message.model === undefined ? undefined : this.runs.agentKeyOf(message.model.id);
+		if (stored?.agent !== undefined && wanted !== undefined && wanted !== stored.agent) {
+			// The chat goes on with another agent: the old run is let go before the new one opens, so a failure to open leaves none behind.
+			this.sessions.setRun(chat, undefined);
+			await this.runs.close(stored.runId).catch((error: unknown) => this.log(`Could not close the run ${stored?.runId}: ${errorText(error)}`, 'debug'));
+			stored = undefined;
+		}
 		let runId = stored?.runId;
+		let handoff: string | undefined;
 		let reopened = false;
 		for (; ;) {
-			runId ??= await this.open(flow, chat, session, message, stored?.agentSessionId);
+			if (runId === undefined) {
+				runId = await this.open(flow, chat, session, message, stored?.agentSessionId);
+				// A run with no agent session to continue knows nothing of the chat so far.
+				handoff = stored?.agentSessionId === undefined ? handoffOf(this.channels.state<ChatState>(chat)?.turns ?? [], this.runs.handoffOptions()) : undefined;
+			}
 			try {
-				const start = this.runs.begin(runId, { prompt: promptOf(message), model: message.model?.id, requestId: flow.turnId }, event => flow.translator.event(event), flow.controller.signal, { approval: () => this.sessions.approvalOf(chat), mode: () => this.sessions.modeOf(chat) });
+				const prompt = handoff === undefined ? promptOf(message) : [{ type: 'text' as const, text: handoff }, ...promptOf(message)];
+				const start = this.runs.begin(runId, { prompt, model: message.model?.id, requestId: flow.turnId }, event => flow.translator.event(event), flow.controller.signal, { approval: () => this.sessions.approvalOf(chat), mode: () => this.sessions.modeOf(chat) });
 				return { runId, start };
 			} catch (error) {
 				if (reopened || !(error instanceof RunError) || (error.code !== RUN_CLOSED_CODE && error.status !== 404)) {
@@ -308,7 +322,7 @@ export class TurnFlow {
 			await this.runs.close(created.runId).catch((error: unknown) => this.log(`Could not close the run ${created.runId}: ${errorText(error)}`, 'debug'));
 			throw new Error('The session was disposed.');
 		}
-		this.sessions.setRun(chat, { runId: created.runId, agentSessionId: this.runs.sessionIdOf(created.runId) });
+		this.sessions.setRun(chat, { runId: created.runId, agentSessionId: this.runs.sessionIdOf(created.runId), agent: created.agent });
 		return created.runId;
 	}
 }

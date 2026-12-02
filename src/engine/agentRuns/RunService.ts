@@ -18,6 +18,7 @@ import type { Part, ToolDef, ToolResult } from '../model/chat';
 import type { Log } from '../ports/host';
 import { permissionDetailOf, permissionKindOf } from './permissionKind';
 import { NUDGE_NOTICE, NUDGE_TEXT, shouldNudge, TASK_COMPLETE, TASK_COMPLETE_TOOL } from './autopilot';
+import { DEFAULT_HANDOFF_OPTIONS, type HandoffOptions } from './handoffOptions';
 import { agentToolNameOf, clientToolOf, isCatalogCall, isHubCall } from './clientToolCalls';
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
@@ -46,6 +47,8 @@ export interface RunServiceDeps {
 	readonly idleMs?: number;
 	/** The models a subagent may run on, for the description of the `task` tool. */
 	models?(): ReadonlyArray<SubagentModel>;
+	/** How much of an earlier conversation a chat hands to the agent it switches to; the defaults when absent. */
+	handoffOptions?(): HandoffOptions;
 }
 
 /** How a run is opened beyond what a client sends: the run it is a child of, and what the child is told. */
@@ -419,6 +422,16 @@ export class RunService {
 	/** The saved models a run may use, by the id a run is created with. */
 	models(): ReadonlyArray<SubagentModel> {
 		return this.deps.models?.() ?? [];
+	}
+
+	handoffOptions(): HandoffOptions {
+		return this.deps.handoffOptions?.() ?? DEFAULT_HANDOFF_OPTIONS;
+	}
+
+	/** The key of the agent a model belongs to, or `undefined` when no agent can be found for it. */
+	agentKeyOf(model: string, account?: string): string | undefined {
+		const target = this.deps.resolve(model, account);
+		return 'error' in target ? undefined : target.key;
 	}
 
 	dispose(): void {

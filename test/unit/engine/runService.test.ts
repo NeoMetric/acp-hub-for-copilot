@@ -106,6 +106,14 @@ describe('RunService', () => {
 		expect(server.holds.taken).toBe(0);
 	});
 
+	it('names the agent of a model, and none for a model no agent has', async () => {
+		const server = await start([{ adapter: mockAdapter() }, { adapter: mockAdapter({ id: 'other' }) }]);
+
+		expect(server.runs.agentKeyOf('other/mock-1')).toBe('other');
+		expect(server.runs.agentKeyOf('nobody/mock-1')).toBeUndefined();
+		expect(server.runs.handoffOptions()).toEqual({ detail: 'full', maxCharacters: 40000, maxToolResultCharacters: 4000 });
+	});
+
 	it('holds the agent process once while a run is open and lets go once when it closes', async () => {
 		const { server, runId } = await open();
 

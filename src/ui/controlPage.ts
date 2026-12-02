@@ -65,7 +65,7 @@ const GLOBAL_SETTINGS: Array<Omit<SettingView, 'value'> & { default: SettingValu
 	{
 		key: 'resume.transcriptDetail',
 		label: 'Restored chat detail',
-		description: 'How an earlier chat is restored when it has no saved agent session.',
+		description: 'How an earlier chat is restored when it has no saved agent session, or when a chat switches to another agent.',
 		type: 'enum',
 		default: 'full',
 		options: ['compact', 'full'],

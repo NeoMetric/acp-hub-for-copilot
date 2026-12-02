@@ -13,6 +13,8 @@ import type { ChatState, SessionState, TerminalState } from './protocol';
 export interface StoredRun {
 	runId: string;
 	agentSessionId?: string;
+	/** The key of the agent the run is on; a run stored without it matches any agent. */
+	agent?: string;
 }
 
 /** Everything the host keeps of a session so it can be read, and continued, after a restart. */
