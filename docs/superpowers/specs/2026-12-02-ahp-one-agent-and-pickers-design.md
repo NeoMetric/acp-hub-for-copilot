@@ -27,10 +27,11 @@ Antigravity, which the AHP path leaves out today, is the test of that.
 - **Switching agents mid-chat works.** Picking a model of another agent continues the same chat on
   that agent. The new agent gets the conversation so far as text on its first message, built by
   the existing "Restored chat detail" settings (see Handoff).
-- **Permissions picker** with Manual, Assisted and Allow all, on every agent. Manual is the default.
+- **Permissions picker** with Manual and Allow all, on every agent. Manual is the default (user's
+  choice: those two are enough).
 - **Agent mode picker** with Interactive and Plan.
-- **Codex is fast by default.** Manual on Codex means its ask-first mode, not Auto review. Auto
-  review is what Assisted means on Codex, chosen on purpose.
+- **Codex is fast.** Manual on Codex means its ask-first mode, not Auto review, which the hub never
+  selects.
 - **Antigravity on the AHP path**, running with its CLI defaults like Claude and Codex.
 - **Any ACP agent works with no code.** An agent added to `registry/agents.json` (built-in or
   manifest) runs on the AHP path with its CLI defaults, and the permissions picker works on it.
@@ -38,9 +39,14 @@ Antigravity, which the AHP path leaves out today, is the test of that.
 
 ## Non-goals
 
-- **Autopilot.** It means "works on its own until done". No ACP agent has such a mode, and the hub
-  would have to invent one. It is not offered; it can come later.
-- **The Sandbox toggle.** Only Codex has a sandbox the hub could drive. Later, if wanted.
+- **Autopilot.** In VS Code it exists only for the Copilot harness, where the Copilot runtime keeps
+  the agent working until it calls a "task complete" tool and nudges it to continue otherwise, and
+  the host auto-answers the agent's questions instead of asking the user. VS Code itself leaves
+  Autopilot out for Codex, because Codex has only plan and default. No ACP agent has such a mode, and
+  the hub would have to write its own continue prompt, which it must not. Not offered.
+- **Assisted permissions.** Not offered (user's choice). Codex's "Auto review" is therefore never
+  selected.
+- **The Sandbox toggle.** Not offered (user's choice).
 - **Per-tool allow and deny lists** (VS Code's `permissions` key). Later.
 - **The chat-completions path.** Unchanged in every way, as before.
 - **A separate setting for the switch handoff.** It shares the restore settings (user's choice).
@@ -75,12 +81,18 @@ Antigravity, which the AHP path leaves out today, is the test of that.
    N-agents goal.
 2. **Generic hub policy only.** The hub answers the agent's permission requests itself (Allow all
    approves, Manual forwards to the user) and never touches the agent's own modes. Works for any
-   agent with no data, but cannot fix Codex's Auto review (that mode reviews before it asks), cannot
-   do Plan, and cannot do Assisted.
+   agent with no data, but cannot fix Codex's Auto review (that mode reviews before it asks) and
+   cannot do Plan.
 3. **Generic hub policy plus a mode map as data (chosen).** The hub policy of 2 is the floor every
    agent gets. An agent whose registry entry has a mode map also has its own modes set to match the
-   pickers, which fixes Codex, gives Plan and Assisted where the agent has them, and costs a few
-   lines of JSON per agent. Chosen because it meets the N-agents goal and covers every case.
+   pickers, which fixes Codex, gives Plan where the agent has it, and costs a few lines of JSON per
+   agent. Chosen because it meets the N-agents goal and covers every case.
+
+**Modes are the agent's own prompts.** A plan mode is mostly instructions to the model plus tool
+rules. Each agent that has one carries its own: Claude Code adds its plan-mode reminder itself when
+its `mode` is `plan`, Codex has built-in plan instructions for its `plan` collaboration mode, and
+VS Code's own harnesses only flip those switches. The hub does the same: it selects the agent's own
+mode and writes no mode prompt, so an agent with no plan mode simply has no Plan.
 
 For the mid-chat switch: the user chose to allow it, with the handoff text built by the existing
 "Restored chat detail" option rather than verbatim, and one setting for both paths.
@@ -129,9 +141,9 @@ For the mid-chat switch: the user chose to allow it, with the handoff text built
 
 ### Permissions picker
 
-- **Session config property `autoApprove`**, values `default` (Manual), `assisted` (Assisted),
-  `autoApprove` (Allow all), default `default`, `sessionMutable` and `chatMutable`. Labels and
-  descriptions are neutral text written by the hub.
+- **Session config property `autoApprove`**, values `default` (Manual) and `autoApprove` (Allow
+  all), default `default`, `sessionMutable` and `chatMutable`. Labels and descriptions are neutral
+  text written by the hub.
 - These key names are the Agent Host Protocol's own well-known config keys (declared in the
   protocol's common `sessionConfigKeys`, "names that the platform itself consumes"), alongside
   messages like `chat/toolCallReady` that the host already speaks. They are protocol vocabulary,
@@ -140,12 +152,9 @@ For the mid-chat switch: the user chose to allow it, with the handoff text built
   1. If the agent's registry entry maps the level (see Mode map), the hub sets those config
      options on the agent's session.
   2. The hub's own policy then applies to every permission request the agent still sends:
-     - Manual and Assisted: forwarded to the user, as today.
+     - Manual: forwarded to the user, as today.
      - Allow all: answered by the hub with the agent's allow option (`allow_always`, else
        `allow_once`), never shown.
-  3. If the agent has no mapping for Assisted, Assisted behaves as Manual and the chat shows a
-     one-line notice once per chat and agent: "This agent has no assisted mode; it asks as in
-     Manual."
 - Client tools the client runs itself are approved by the client, which reads the same config
   value. The hub does nothing extra for them.
 - **A change mid-turn** applies to the hub's policy at once: the hub reads the chat's current value
@@ -180,7 +189,6 @@ session config options to set, as option id to value. Any level may be left out.
 ```json
 "sessionModes": {
 	"manual":   { "mode": "default" },
-	"assisted": { "mode": "auto" },
 	"allowAll": { "mode": "bypassPermissions" },
 	"plan":     { "mode": "plan" },
 	"interactive": { }
@@ -192,7 +200,6 @@ Values for the three built-in agents, from their ACP adapters:
 | Level | Claude (`mode`) | Codex | Antigravity (`mode`) |
 |---|---|---|---|
 | Manual | `default` | `mode`: `workspace-write` | `default` |
-| Assisted | `auto` | `mode`: `agent` (Auto review) | none: falls back to Manual |
 | Allow all | `bypassPermissions` | `mode`: `agent-full-access` | none: hub auto-approves |
 | Plan | `plan` | `collaboration_mode`: `plan` | `plan` |
 | Interactive | none | `collaboration_mode`: `default` | none |
@@ -200,7 +207,7 @@ Values for the three built-in agents, from their ACP adapters:
 - **When options are set:** when a run's session opens, and before a turn whose chat's
   `autoApprove` or `mode` value changed since the last turn. Set with `setConfigOption`, one call per
   option. An option or value the session does not offer is skipped with a debug log line, and the
-  level then behaves as if unmapped (notice included).
+  level then behaves as if unmapped (for Plan, with its notice).
 - The field is read only by the AHP path. `RegistryAgent` in `src/core/vendors.ts` gains the optional
   field; the chat path never reads it, so it is untouched.
 - *(Builder's call: confirm each value against the live adapter before writing it, as was done for
@@ -230,7 +237,7 @@ Values for the three built-in agents, from their ACP adapters:
 - Unit tests for: one root agent with every model and its name; the switch (close, fresh run,
   handoff on the first turn only, no handoff on same-agent model change); the handoff builder in
   compact and full with the size limits; each permission level with and without a mapping (hub
-  auto-approve on Allow all, notice on unmapped Assisted and Plan); options re-set only when the
+  auto-approve on Allow all, notice on unmapped Plan); options re-set only when the
   value changed; a manifest agent offered on the AHP path; the Antigravity profile writing no agent
   file; a child run taking the parent's level as Interactive; the picker following an agent that
   leaves Plan; Interactive undoing Codex's plan option; Allow all still forwarding while in Plan.
