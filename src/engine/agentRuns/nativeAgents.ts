@@ -62,7 +62,7 @@ export class NativeAgents {
 
 	async dispose(): Promise<void> {
 		for (const agent of this.agents.values()) {
-			agent.stop();
+			agent.dispose();
 		}
 	}
 }
@@ -73,6 +73,9 @@ class NativeAgent implements RunAgent {
 	private creation: Promise<AgentApi> | undefined;
 	private launch: LaunchContext | undefined;
 	private retains = 0;
+	private disposed = false;
+	/** Counts stops, so a start that was running while one happened knows not to go on. */
+	private generation = 0;
 	private timer: NodeJS.Timeout | undefined;
 	private readonly log: Log;
 
@@ -89,6 +92,9 @@ class NativeAgent implements RunAgent {
 	}
 
 	client(): Promise<AgentApi> {
+		if (this.disposed) {
+			return Promise.reject(new Error(`The ${this.adapter.displayName} agent was shut down.`));
+		}
 		if (this.current) {
 			return Promise.resolve(this.current);
 		}
@@ -114,16 +120,27 @@ class NativeAgent implements RunAgent {
 
 	/** Stops the process now. */
 	stop(): void {
+		this.generation++;
 		this.clearTimer();
 		const client = this.current;
 		this.current = undefined;
 		client?.dispose();
 	}
 
+	/** Stops the process for good; the agent starts no other. */
+	dispose(): void {
+		this.disposed = true;
+		this.stop();
+	}
+
 	private async start(): Promise<AgentApi> {
+		const generation = this.generation;
 		const resolved = await this.deps.resolveLaunch(this.adapter);
 		if (!resolved) {
 			throw new AdapterNotInstalledError(this.adapter.displayName);
+		}
+		if (generation !== this.generation) {
+			throw new Error(`The ${this.adapter.displayName} agent was stopped while it started.`);
 		}
 		this.launch = resolved;
 		// The account folder stays the storage of the launch, so the account's environment points at it; the

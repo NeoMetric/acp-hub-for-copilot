@@ -17,7 +17,14 @@ const adapters: Record<string, AgentAdapter> = {
 	google: { id: 'google', displayName: 'Google', vendor: 'google' } as unknown as AgentAdapter,
 };
 
-interface Created { readonly adapter: AgentAdapter; readonly ctx: LaunchContext; readonly deps: AgentClientDeps; readonly dispose: ReturnType<typeof vi.fn> }
+interface Created {
+	readonly adapter: AgentAdapter;
+	readonly ctx: LaunchContext;
+	readonly deps: AgentClientDeps;
+	readonly dispose: ReturnType<typeof vi.fn>;
+	/** Fires the client's change event. */
+	readonly change: (kind: string) => void;
+}
 
 let storage: string;
 
@@ -30,19 +37,23 @@ afterEach(() => {
 	fs.rmSync(storage, { recursive: true, force: true });
 });
 
-function setup(options: { launch?: boolean; idleMs?: number; enabled?: () => boolean } = {}) {
+function setup(options: { launch?: boolean; idleMs?: number; enabled?: () => boolean; resolve?: () => Promise<void> } = {}) {
 	const created: Created[] = [];
 	const settings = { effort: 'high' };
 	const agents = new NativeAgents({
 		adapterOf: id => adapters[id],
 		isEnabled: () => options.enabled?.() ?? true,
-		resolveLaunch: async () => options.launch === false ? undefined : { storageDir: storage, workspaceFolder: 'elsewhere', settings } as unknown as LaunchContext,
+		resolveLaunch: async () => {
+			await options.resolve?.();
+			return options.launch === false ? undefined : { storageDir: storage, workspaceFolder: 'elsewhere', settings } as unknown as LaunchContext;
+		},
 		log: () => undefined,
 		idleMs: options.idleMs,
 		createClient: (adapter, ctx, deps) => {
 			const dispose = vi.fn();
-			created.push({ adapter, ctx, deps, dispose });
-			return { dispose, isRunning: true, onDidChange: () => ({ dispose() { } }) } as unknown as AgentApi;
+			const listeners: Array<(kind: string) => void> = [];
+			created.push({ adapter, ctx, deps, dispose, change: kind => listeners.forEach(listener => listener(kind)) });
+			return { dispose, isRunning: true, onDidChange: (listener: (kind: string) => void) => { listeners.push(listener); return { dispose() { } }; } } as unknown as AgentApi;
 		},
 	});
 	return { agents, created, settings };
@@ -119,5 +130,62 @@ describe('NativeAgents', () => {
 		await agents.agentOf('claude')!.client();
 		await agents.dispose();
 		expect(created[0].dispose).toHaveBeenCalledTimes(1);
+	});
+
+	it('starts a new process after the client reports that it exited', async () => {
+		const { agents, created } = setup();
+		const agent = agents.agentOf('claude')!;
+		const first = await agent.client();
+		created[0].change('exited');
+		expect(created[0].dispose).toHaveBeenCalledTimes(1);
+		const second = await agent.client();
+		expect(second).not.toBe(first);
+		expect(created).toHaveLength(2);
+	});
+
+	it('keeps the client when it only restarted', async () => {
+		const { agents, created } = setup();
+		const agent = agents.agentOf('claude')!;
+		const first = await agent.client();
+		created[0].change('restarted');
+		expect(created[0].dispose).not.toHaveBeenCalled();
+		expect(await agent.client()).toBe(first);
+		expect(created).toHaveLength(1);
+	});
+
+	it('counts a release once however often it is called', async () => {
+		vi.useFakeTimers();
+		const { agents, created } = setup({ idleMs: 50 });
+		const agent = agents.agentOf('claude')!;
+		await agent.client();
+		const first = agent.retain();
+		const second = agent.retain();
+		first();
+		first();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(created[0].dispose).not.toHaveBeenCalled();
+		second();
+		await vi.advanceTimersByTimeAsync(50);
+		expect(created[0].dispose).toHaveBeenCalledTimes(1);
+	});
+
+	it('starts no process when disposed while the launch is being resolved', async () => {
+		let open!: () => void;
+		const gate = new Promise<void>(resolve => { open = resolve; });
+		const { agents, created } = setup({ resolve: () => gate });
+		const pending = agents.agentOf('claude')!.client();
+		const rejected = expect(pending).rejects.toThrow();
+		await agents.dispose();
+		open();
+		await rejected;
+		expect(created).toHaveLength(0);
+	});
+
+	it('refuses to start a process after dispose', async () => {
+		const { agents, created } = setup();
+		const agent = agents.agentOf('claude')!;
+		await agents.dispose();
+		await expect(agent.client()).rejects.toThrow();
+		expect(created).toHaveLength(0);
 	});
 });
