@@ -260,7 +260,8 @@ AHP client (VS Code, own frontend, app)  ──WebSocket /ahp──►  src/host
   - In the spike, none of VS Code's 16 tools carried annotations.
   - VS Code already leaves out tools that overlap an agent's own: no read, edit or terminal tools
     were sent.
-- Every AHP client tool is `liveExecute`, because the client runs it.
+- No AHP client tool is `liveExecute`. That flag marks a client terminal and switches off the
+  agent's own shell, and VS Code sends no terminal tool (live check).
 - `session/activeClientSet` updates the tools for the next turn.
 
 ### Customizations: plugins and instructions

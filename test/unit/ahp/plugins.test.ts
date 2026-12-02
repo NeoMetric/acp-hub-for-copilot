@@ -132,7 +132,7 @@ it('respects manifest precedence and falls back to the customization name', asyn
 		return { data: manifests[key], encoding: 'utf-8' };
 	} } as unknown as AhpConnection;
 	const loader = new PluginLoader(dir);
-	for (const [nonce, expected] of [['1', 'first'], ['2', 'second'], ['3', 'third'], ['4', 'p:/manifest']]) {
+	for (const [nonce, expected] of [['1', 'first'], ['2', 'second'], ['3', 'third'], ['4', 'p-manifest']]) {
 		const result = await loader.load(conn, [plugin('p:/manifest', nonce)]);
 		expect(JSON.parse(fs.readFileSync(path.join(result.folders[0], '.claude-plugin', 'plugin.json'), 'utf8')).name).toBe(expected);
 		delete manifests[['.claude-plugin/plugin.json', '.plugin/plugin.json', 'plugin.json'][Number(nonce) - 1]];
@@ -227,4 +227,13 @@ it('does not retry publication after a blocked rename fails after the deadline',
 	const parent = path.join(dir, 'plugins', fs.readdirSync(path.join(dir, 'plugins'))[0]);
 	await vi.waitFor(() => expect(fs.readdirSync(parent)).toEqual([]));
 	expect(attempts).toBe(1);
+});
+
+it('writes a kebab-case manifest name, since agents reject names with spaces', async () => {
+	const conn = { request: async (method: string, params: { uri: string }) => {
+		if (method === 'resourceRead' && params.uri.endsWith('/plugin.json')) { return { data: JSON.stringify({ name: 'My Synced  Data!' }), encoding: 'utf-8' }; }
+		throw new RpcError(-32008, 'missing');
+	} } as unknown as AhpConnection;
+	const result = await new PluginLoader(dir).load(conn, [plugin('opaque:/p')]);
+	expect(JSON.parse(fs.readFileSync(path.join(result.folders[0], '.claude-plugin', 'plugin.json'), 'utf8')).name).toBe('my-synced-data');
 });

@@ -8,7 +8,10 @@ import type { SessionState, ToolDefinition } from './protocol';
 
 type ToolResult = Extract<RunReplyWire, { toolResult: unknown }>['toolResult'];
 
-/** The tools a client lists, as a run's client tools; the client runs each, so every one is live. */
+/**
+ * The tools a client lists, as a run's client tools. None is marked `liveExecute`: AHP tools carry
+ * no category, and that flag would switch off the agent's own shell.
+ */
 export function clientToolsOf(tools: readonly ToolDefinition[] | undefined): RunClientToolWire[] {
 	const seen = new Set<string>();
 	const wire: RunClientToolWire[] = [];
@@ -22,7 +25,6 @@ export function clientToolsOf(tools: readonly ToolDefinition[] | undefined): Run
 			description: tool.description ?? tool.title ?? tool.name,
 			inputSchema: tool.inputSchema ?? { type: 'object' },
 			category: 'other',
-			liveExecute: true,
 		});
 	}
 	return wire;

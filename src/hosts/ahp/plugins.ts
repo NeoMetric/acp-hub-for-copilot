@@ -19,6 +19,11 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 const resource = (uri: string, relative: string): string => `${uri.replace(/\/$/, '')}/${relative.split('/').map(encodeURIComponent).join('/')}`;
 const safe = (name: string): boolean => name !== '.' && name !== '..' && name.length > 0 && !/[\\/:]/.test(name) && !path.isAbsolute(name) && !path.win32.isAbsolute(name);
 
+/** A plugin name in kebab-case, since agents reject manifest names with spaces. */
+function kebab(name: string): string {
+	return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'plugin';
+}
+
 export class PluginLoader {
 	constructor(private readonly dir: string, private readonly deadlineMs = 20_000, private readonly rename: typeof fs.rename = fs.rename) {}
 
@@ -38,7 +43,8 @@ export class PluginLoader {
 			const timer = setTimeout(() => controller.abort(), this.deadlineMs);
 			try {
 				if (closed) { throw new Error('The connection is closed.'); }
-				const segment = plugin.nonce === undefined ? 'none' : `n-${hash(plugin.nonce)}`;
+				// The `v2-` prefix retires copies written before manifest names were made kebab-case.
+				const segment = plugin.nonce === undefined ? 'v2-none' : `v2-n-${hash(plugin.nonce)}`;
 				const folder = path.join(this.dir, 'plugins', hash(plugin.uri), segment);
 				const work = async (): Promise<{ cached: Cached; rules: AcpPromptSection[] }> => {
 				let cached: Cached;
@@ -113,7 +119,7 @@ export class PluginLoader {
 			for (const [root, type] of Object.entries(roots)) { await walk(root, 0, type); }
 			await fs.mkdir(path.join(temp, '.claude-plugin'), { recursive: true });
 			check();
-			await fs.writeFile(path.join(temp, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: typeof manifest.name === 'string' ? manifest.name : plugin.name, ...(typeof manifest.description === 'string' ? { description: manifest.description } : {}), ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}) }));
+			await fs.writeFile(path.join(temp, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: kebab(typeof manifest.name === 'string' ? manifest.name : plugin.name), ...(typeof manifest.description === 'string' ? { description: manifest.description } : {}), ...(typeof manifest.version === 'string' ? { version: manifest.version } : {}) }));
 			await fs.writeFile(path.join(temp, '.ahp-cache.json'), JSON.stringify(cached));
 			for (let attempt = 0; ; attempt++) {
 				check();
