@@ -13,6 +13,7 @@ import type { AgentApi } from '../../../src/engine/agentRuns/agentApi';
 import type { PermissionAnswer, PermissionAsk, PromptHandlers } from '../../../src/engine/acp/agentClient';
 import type { AcpConfigOption } from '../../../src/engine/acp/protocol';
 import { MAX_NUDGES, NUDGE_NOTICE, NUDGE_TEXT, TASK_COMPLETE } from '../../../src/engine/agentRuns/autopilot';
+import type { HubToolGroup } from '../../../src/engine/agentRuns/hubToolGroups';
 import { RunError, RunService, type RunServiceDeps } from '../../../src/engine/agentRuns/RunService';
 import { MAX_SUBAGENT_DEPTH } from '../../../src/engine/agentRuns/SubagentService';
 import type { ToolDef } from '../../../src/engine/model/chat';
@@ -715,7 +716,7 @@ function policyOf(level: ApprovalLevel): TurnPolicy & { level: ApprovalLevel } {
 }
 
 /** A run service over a scripted agent that the registry knows as `key`. */
-function scripted(key: string, offered: readonly AcpConfigOption[] = [MODE_OPTION]): { runs: RunService; agent: ScriptedAgent } {
+function scripted(key: string, offered: readonly AcpConfigOption[] = [MODE_OPTION], extra: Partial<RunServiceDeps> = {}): { runs: RunService; agent: ScriptedAgent } {
 	const agent = new ScriptedAgent(offered);
 	const target = { agent: { adapter: mockAdapter({ id: key }), enabled: true, settings: undefined, client: () => Promise.resolve(agent.api), retain: () => () => undefined }, agentModel: 'm', key };
 	const runs = new RunService({
@@ -730,6 +731,7 @@ function scripted(key: string, offered: readonly AcpConfigOption[] = [MODE_OPTIO
 		store: { start: () => undefined, append: (_id: string, entry: Record<string, unknown>) => { agent.logged.push(entry); }, read: () => undefined } as unknown as RunLogStore,
 		log: () => undefined,
 		allTargets: () => [],
+		...extra,
 	});
 	cleanupRuns.push(runs);
 	return { runs, agent };
@@ -1111,5 +1113,130 @@ describe('Autopilot', () => {
 
 			expect(updatesOf(turn.events, 'k2')).toEqual([]);
 		});
+	});
+});
+
+
+const textOf = (result: unknown): string => ((result as { content: Array<{ text: string }> }).content[0]).text;
+
+/** A switchable group of one tool, `ping`, that answers with its own name and the run. */
+function extraGroup(overrides: Partial<HubToolGroup> = {}): HubToolGroup {
+	return {
+		id: 'extra', label: 'Extra', required: false, names: ['ping'],
+		toolsFor: () => [{ name: 'ping', description: 'Pings', inputSchema: { type: 'object', properties: {} } }],
+		call: (_name, _input, call) => Promise.resolve({ content: [{ type: 'text', text: `pong:${call.runId}` }] }),
+		...overrides,
+	};
+}
+
+describe('hub tool groups', () => {
+	it('offers task_complete and the subagent tools exactly as before', async () => {
+		const { runs, agent } = scripted('mock');
+		await create(runs);
+
+		expect(agent.bridges[0].tools.map(tool => tool.name)).toEqual([TASK_COMPLETE, 'task', 'read_agent', 'write_agent', 'list_agents', 'stop_agent']);
+	});
+
+	it('offers a registered group\'s tools and routes its calls to it', async () => {
+		const { runs, agent } = scripted('mock');
+		runs.hubGroups.register(extraGroup());
+		const { runId } = await create(runs);
+		let result: unknown;
+		agent.script = async () => { result = await agent.bridges[0].call('ping', {}, new AbortController().signal); };
+
+		await turnWith(runs, runId).done;
+
+		expect(agent.bridges[0].tools.map(tool => tool.name)).toContain('ping');
+		expect(textOf(result)).toBe(`pong:${runId}`);
+	});
+
+	it('leaves out a switchable group the account switched off, on the next run only', async () => {
+		let off: string[] = [];
+		const { runs, agent } = scripted('mock', [MODE_OPTION], { hubGroupsOff: () => off });
+		runs.hubGroups.register(extraGroup());
+		await create(runs);
+		off = ['extra'];
+
+		await turnWith(runs, (await create(runs)).runId).done;
+		await create(runs);
+
+		expect(agent.bridges[0].tools.map(tool => tool.name)).toContain('ping');
+		expect(agent.bridges[2].tools.map(tool => tool.name)).not.toContain('ping');
+	});
+
+	it('still offers a required group the account lists as off', async () => {
+		const { runs, agent } = scripted('mock', [MODE_OPTION], { hubGroupsOff: () => ['extra', 'autopilot', 'subagents'] });
+		runs.hubGroups.register(extraGroup({ required: true }));
+		await create(runs);
+
+		expect(agent.bridges[0].tools.map(tool => tool.name)).toEqual([TASK_COMPLETE, 'task', 'read_agent', 'write_agent', 'list_agents', 'stop_agent', 'ping']);
+	});
+
+	it('a hub tool wins over a client tool of the same name', async () => {
+		const { runs, agent } = scripted('mock');
+		runs.hubGroups.register(extraGroup());
+		const { runId } = await runs.create({ model: 'm', cwd: '.', preset: '', clientTools: [{ ...TOOL, name: 'ping' }] });
+		let result: unknown;
+		agent.script = async () => { result = await agent.bridges[0].call('ping', {}, new AbortController().signal); };
+
+		await turnWith(runs, runId).done;
+
+		expect(agent.bridges[0].tools.filter(tool => tool.name === 'ping')).toHaveLength(1);
+		expect(textOf(result)).toBe(`pong:${runId}`);
+	});
+
+	it('asks once for a tool that confirms itself, whatever the approval', async () => {
+		const { runs, agent } = scripted('mock');
+		runs.hubGroups.register(extraGroup({
+			confirms: ['ping'],
+			call: async (_name, _input, call) => ({ content: [{ type: 'text', text: String(await call.confirm('Delete', 'x')) }] }),
+		}));
+		const answers: string[] = [];
+		const results: unknown[] = [];
+		agent.script = async () => { results.push(await agent.bridges.at(-1)!.call('ping', {}, new AbortController().signal)); };
+
+		for (const optionId of ['allow', 'reject']) {
+			const { runId } = await create(runs);
+			const turn = turnWith(runs, runId, policyOf('allowAll'));
+			const request = await requestOf(turn, 'permission');
+			if (request.kind !== 'permission') {
+				throw new Error('Expected a permission request.');
+			}
+			answers.push(request.options.map(option => option.optionId).join());
+			runs.reply(runId, { id: request.id, permission: { optionId } });
+			await turn.done;
+			expect(turn.events.filter(event => event.type === 'request')).toHaveLength(1);
+		}
+
+		expect(answers).toEqual(['allow,reject', 'allow,reject']);
+		expect(results.map(textOf)).toEqual(['true', 'false']);
+	});
+
+	it('answers the agent\'s own permission request for a confirming tool without an event', async () => {
+		const { runs, agent } = scripted('claude');
+		runs.hubGroups.register(extraGroup({ confirms: ['ping'] }));
+		agent.script = async (_session, handlers) => {
+			emit(handlers, toolCall('p1', { name: 'mcp__hub__ping', title: 'ping' }));
+			await agent.ask(handlers, ['allow_once', 'reject_once'], 'p1');
+		};
+
+		const turn = turnWith(runs, (await create(runs)).runId, policyOf('manual'));
+		await turn.done;
+
+		expect(agent.answers).toEqual([{ optionId: 'allow_once' }]);
+		expect(turn.events.some(event => event.type === 'request')).toBe(false);
+	});
+
+	it('a late call with no turn running returns an error result', async () => {
+		const { runs, agent } = scripted('mock');
+		let called = 0;
+		runs.hubGroups.register(extraGroup({ call: () => { called++; return Promise.resolve({ content: [] }); } }));
+		const { runId } = await create(runs);
+		await turnWith(runs, runId).done;
+
+		const result = await agent.bridges[0].call('ping', {}, new AbortController().signal);
+
+		expect(result).toMatchObject({ isError: true });
+		expect(called).toBe(0);
 	});
 });

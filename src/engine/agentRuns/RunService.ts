@@ -23,7 +23,8 @@ import { agentToolNameOf, clientToolOf, isCatalogCall, isHubCall } from './clien
 import { EditTracker, readEditable } from './editTracker';
 import type { RunLogStore } from './runLog';
 import { MAX_SUBAGENT_DEPTH, noticeOf, SubagentService, type ParentProfile } from './SubagentService';
-import { subagentToolsOf, type SubagentModel } from './subagentTools';
+import { HubToolGroups, type HubToolCall, type HubToolGroup } from './hubToolGroups';
+import { SUBAGENT_TOOL_NAMES, subagentToolsOf, type SubagentModel } from './subagentTools';
 import { DEFAULT_POLICY, type ApprovalLevel, type TurnPolicy } from './turnPolicy';
 
 /** The agent a run is for, as the model id and account name it. */
@@ -49,6 +50,8 @@ export interface RunServiceDeps {
 	models?(): ReadonlyArray<SubagentModel>;
 	/** How much of an earlier conversation a chat hands to the agent it switches to; the defaults when absent. */
 	handoffOptions?(): HandoffOptions;
+	/** The ids of the hub tool groups an account switched off; none when absent. A required group is offered regardless. */
+	hubGroupsOff?(accountKey: string): readonly string[];
 }
 
 /** How a run is opened beyond what a client sends: the run it is a child of, and what the child is told. */
@@ -167,7 +170,9 @@ interface Run {
 	readonly parentId: string | undefined;
 	/** The names of the client tools the run offers. */
 	readonly clientToolNames: readonly string[];
-	/** The names of the hub's own tools the run offers: `task_complete`, and the subagent tools except at the depth limit. */
+	/** The group of each of the hub's own tools the run offers, by tool name; fixed when the run opens. */
+	readonly hubGroupOf: ReadonlyMap<string, HubToolGroup>;
+	/** The names of the hub's own tools the run offers. */
 	readonly hubToolNames: readonly string[];
 	/** How the agent names a tool of an MCP server, with `{server}` and `{tool}`. */
 	readonly toolTemplate: string | undefined;
@@ -203,9 +208,31 @@ export class RunService {
 	private readonly titleListeners = new Set<(runId: string, title: string) => void>();
 	/** The subagent tools of every run, served for the runs they belong to. */
 	readonly subagents: SubagentService;
+	/** The groups of hub tools every run offers; Autopilot and Subagents are here from the start. */
+	readonly hubGroups = new HubToolGroups();
 
 	constructor(private readonly deps: RunServiceDeps) {
 		this.subagents = new SubagentService({ runs: this, now: () => this.now(), log: deps.log });
+		this.hubGroups.register({
+			id: 'autopilot', label: 'Autopilot', required: true,
+			names: [TASK_COMPLETE],
+			toolsFor: () => [TASK_COMPLETE_TOOL],
+			call: (_name, _input, call) => {
+				const turn = this.runs.get(call.runId)?.turn;
+				if (turn) {
+					turn.completed = true;
+				}
+				return Promise.resolve({ content: [{ type: 'text', text: 'Marked complete.' }] });
+			},
+		});
+		this.hubGroups.register({
+			id: 'subagents', label: 'Subagents', required: true,
+			names: SUBAGENT_TOOL_NAMES,
+			toolsFor: offer => offer.depth < MAX_SUBAGENT_DEPTH
+				? subagentToolsOf(offer.models, offer.nativeSubagents ? offer.models.filter(model => model.agent === offer.agentKey).map(model => model.id) : [])
+				: [],
+			call: (name, input, call) => this.callSubagentTool(name, input, call),
+		});
 		this.sweeper = setInterval(() => { void this.sweep(); }, SWEEP_MS);
 		this.sweeper.unref();
 	}
@@ -222,12 +249,18 @@ export class RunService {
 		const adapter = runAgent.adapter;
 		const depth = options.depth ?? 0;
 		const models = this.deps.models?.() ?? [];
-		const hubTools = [
-			TASK_COMPLETE_TOOL,
-			...(depth < MAX_SUBAGENT_DEPTH
-				? subagentToolsOf(models, adapter.nativeSubagents ? models.filter(model => model.agent === target.key).map(model => model.id) : [])
-				: []),
-		];
+		const off = this.deps.hubGroupsOff?.(target.key) ?? [];
+		const offer = { depth, agentKey: target.key, nativeSubagents: adapter.nativeSubagents === true, models };
+		const hubTools: ToolDef[] = [];
+		const hubGroupOf = new Map<string, HubToolGroup>();
+		for (const group of this.hubGroups.list()) {
+			if (group.required || !off.includes(group.id)) {
+				for (const tool of group.toolsFor(offer)) {
+					hubTools.push(tool);
+					hubGroupOf.set(tool.name, group);
+				}
+			}
+		}
 		// A hub tool wins over a client tool of the same name.
 		const clientDefs = input.clientTools.map(toolDefOf).filter(tool => !hubTools.some(hub => hub.name === tool.name));
 		const tools = [...hubTools, ...clientDefs];
@@ -240,7 +273,10 @@ export class RunService {
 		let run: Run | undefined;
 		try {
 			agent = await runAgent.client();
-			endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => run && run.hubToolNames.includes(name) ? this.callSubagentTool(run, name, toolInput, signal) : this.callClientTool(run, name, toolInput, signal), {
+			endpoint = await this.deps.bridge.registerSession(tools, (name, toolInput, signal) => {
+				const group = run?.hubGroupOf.get(name);
+				return run && group ? this.callHubTool(run, group, name, toolInput, signal) : this.callClientTool(run, name, toolInput, signal);
+			}, {
 				maxResultChars: adapter.maxToolResultChars,
 				toolPresentation: adapter.toolPresentation?.(runAgent.settings ?? {}),
 			});
@@ -288,6 +324,7 @@ export class RunService {
 				release,
 				preset: input.preset, clientTools: input.clientTools, instructions: input.instructions, depth, parentId: options.parentId,
 				clientToolNames: clientDefs.map(tool => tool.name),
+				hubGroupOf,
 				hubToolNames: hubTools.map(tool => tool.name),
 				toolTemplate: registryAgentOf(target.key)?.mcpToolName,
 				toolInputExtras: registryAgentOf(target.key)?.mcpToolInputExtras ?? [],
@@ -762,7 +799,8 @@ export class RunService {
 		// The hub answers Allow all, and its own hidden completion tool at any level. allow_once comes first: allow_always
 		// would be remembered by agents with no allow-all mode, so Manual would not ask again.
 		// Without an allow option there is nothing to approve with, so the user decides as under Manual.
-		const hidden = typeof toolCallId === 'string' && turn.hubTools.get(toolCallId) === TASK_COMPLETE;
+		const hubTool = typeof toolCallId === 'string' ? turn.hubTools.get(toolCallId) : undefined;
+		const hidden = hubTool !== undefined && (hubTool === TASK_COMPLETE || run.hubGroupOf.get(hubTool)?.confirms?.includes(hubTool) === true);
 		const allow = turn.policy.approval() === 'allowAll' || hidden
 			? ask.options.find(option => option.kind === 'allow_once') ?? ask.options.find(option => option.kind === 'allow_always')
 			: undefined;
@@ -870,28 +908,44 @@ export class RunService {
 		return run && !run.closed ? { model: run.model, account: run.account, cwd: run.cwd, preset: run.preset, clientTools: run.clientTools, instructions: run.instructions, depth: run.depth } : undefined;
 	}
 
-	/** The executor of the run's subagent tools on the bridge. */
-	private async callSubagentTool(run: Run, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
+	/** The executor of a hub group's tools on the bridge: the call goes to the group, within the turn that is running. */
+	private async callHubTool(run: Run, group: HubToolGroup, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult> {
 		const turn = run.turn;
 		if (!turn) {
 			return errorResult('No turn is running.');
 		}
-		if (name === TASK_COMPLETE) {
-			turn.completed = true;
-			return { content: [{ type: 'text', text: 'Marked complete.' }] };
+		const toolCallId = await this.matchCall(run, turn, name, input);
+		const call: HubToolCall = {
+			runId: run.id, model: run.model, depth: run.depth, toolCallId, signal,
+			confirm: async (title, detail) => {
+				const answer = await this.ask(run, turn, 'permission', id => ({
+					type: 'request',
+					request: {
+						kind: 'permission', id, title, permissionKind: 'other', detail, toolCallId,
+						options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject', name: 'Deny', kind: 'reject_once' }],
+					},
+				}), signal);
+				return 'permission' in answer && 'optionId' in answer.permission && answer.permission.optionId === 'allow';
+			},
+		};
+		return group.call(name, input, call);
+	}
+
+	/** The subagent tools, served for the run the call belongs to. */
+	private async callSubagentTool(name: string, input: unknown, call: HubToolCall): Promise<ToolResult> {
+		const run = this.runs.get(call.runId);
+		const turn = run?.turn;
+		if (!run || !turn) {
+			return errorResult('No turn is running.');
 		}
-		let toolCallId: string | undefined;
-		if (name === 'task') {
-			toolCallId = await this.matchCall(run, turn, name, input);
+		if (name === 'task' && call.toolCallId !== undefined) {
 			const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
-			if (toolCallId !== undefined) {
-				turn.subagents.set(toolCallId, {
-					name: typeof args.name === 'string' ? args.name : undefined,
-					model: typeof args.model === 'string' && args.model !== '' ? args.model : run.model,
-				});
-			}
+			turn.subagents.set(call.toolCallId, {
+				name: typeof args.name === 'string' ? args.name : undefined,
+				model: typeof args.model === 'string' && args.model !== '' ? args.model : run.model,
+			});
 		}
-		return this.subagents.call(run.id, name, input, signal, { toolCallId });
+		return this.subagents.call(run.id, name, input, call.signal, { toolCallId: call.toolCallId });
 	}
 
 	/**
