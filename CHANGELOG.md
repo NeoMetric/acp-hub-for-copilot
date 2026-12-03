@@ -7,6 +7,7 @@
 - **Agent-host chats no longer follow the chat-completions settings.** Each agent runs on its own CLI's defaults there. Antigravity no longer uses the tool catalog on the agent host, so it gets the client's tools directly and keeps at most 35 of them. Claude on the agent host always shows its thinking. Changing a chat-completions setting no longer restarts agent-host agents.
 - The restored-chat settings (how much of an earlier conversation is carried forward) are shared by both paths and now live in Settings → Server.
 - **Agent-host chats get the agent's own title.** Claude, Codex and Gemini each name the chat, and the hub now passes that name on even when it arrives after the turn has ended. Until it does, the chat is named after its first message instead of staying "New chat".
+- Antigravity's own subagents show as subagent cards in AHP sessions, with their live work, task, model and effort.
 
 ## 2.0.0
 

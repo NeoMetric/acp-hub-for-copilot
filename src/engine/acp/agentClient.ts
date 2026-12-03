@@ -333,6 +333,11 @@ export class AgentClient implements Disposable {
 		return this.openSession('session/fork', sessionId, options, point);
 	}
 
+	/** Loads a stored session on the running agent; the agent streams its history, then its live updates. */
+	protected async loadSession(sessionId: string, cwd: string, mcpServers: CreateSessionOptions['mcpServers']): Promise<{ configOptions?: readonly AcpConfigOption[] }> {
+		return await this.requireConnection().request<{ configOptions?: readonly AcpConfigOption[] }>('session/load', { sessionId, cwd, mcpServers }, { timeoutMs: NEW_SESSION_TIMEOUT_MS }) ?? {};
+	}
+
 	/** Whether the agent said in `initialize` that it can fork a session; one that did not would answer without forking. */
 	get supportsFork(): boolean {
 		return this.advertises('fork');
