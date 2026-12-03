@@ -17,6 +17,12 @@ const TAIL_BYTES = 256 * 1024;
 const MATCHED_ARGS = ['Prompt', 'Role', 'TypeName', 'Model'] as const;
 
 const CHILD_ID = /"conversationId":\s*"([^"]+)"/;
+const BACKGROUND_TASK = /running as a background task with task id:\s*(\S+)/;
+
+/** Ids to pass over: those claimed by other calls, and those already started when a call began. */
+interface Excluded {
+	has(id: string): boolean;
+}
 
 export function parseSteps(text: string): TranscriptStep[] {
 	const steps: TranscriptStep[] = [];
@@ -57,7 +63,7 @@ function sameCall(args: Record<string, string> | undefined, input: Readonly<Reco
  * The id of the child a call with these arguments started, not yet claimed by another call. A planner step's
  * calls are followed, before the next planner step, by one "Created the following subagent" step each, in order.
  */
-export function childIdIn(steps: readonly TranscriptStep[], input: Readonly<Record<string, unknown>>, claimed: ReadonlySet<string>): string | undefined {
+export function childIdIn(steps: readonly TranscriptStep[], input: Readonly<Record<string, unknown>>, claimed: Excluded): string | undefined {
 	for (let index = 0; index < steps.length; index++) {
 		if (steps[index].type !== 'PLANNER_RESPONSE') {
 			continue;
@@ -83,10 +89,35 @@ export function childIdIn(steps: readonly TranscriptStep[], input: Readonly<Reco
 	return undefined;
 }
 
-/** A child that has stopped ends its record with a model step that calls no tool. */
+/**
+ * A child that has stopped ends its record with a model step that calls no tool, and waits on no background
+ * command: such a command's step stays `RUNNING`, and its end comes as a system message it sends.
+ */
 export function isStopped(steps: readonly TranscriptStep[]): boolean {
 	const last = steps[steps.length - 1];
-	return last?.type === 'PLANNER_RESPONSE' && (last.tool_calls === undefined || last.tool_calls.length === 0);
+	if (last?.type !== 'PLANNER_RESPONSE' || (last.tool_calls !== undefined && last.tool_calls.length > 0)) {
+		return false;
+	}
+	return steps.every((step, index) => {
+		if (step.status !== 'RUNNING') {
+			return true;
+		}
+		const task = typeof step.content === 'string' ? BACKGROUND_TASK.exec(step.content)?.[1] : undefined;
+		return task !== undefined && steps.slice(index + 1).some(later =>
+			later.type === 'SYSTEM_MESSAGE' && typeof later.content === 'string' && later.content.includes(`sender=${task} `));
+	});
+}
+
+/** The children a record names. */
+function childIdsIn(steps: readonly TranscriptStep[]): Set<string> {
+	const ids = new Set<string>();
+	for (const step of steps) {
+		const match = typeof step.content === 'string' ? CHILD_ID.exec(step.content) : null;
+		if (match) {
+			ids.add(match[1]);
+		}
+	}
+	return ids;
 }
 
 async function readSteps(file: string): Promise<TranscriptStep[] | undefined> {
@@ -116,7 +147,7 @@ async function readSteps(file: string): Promise<TranscriptStep[] | undefined> {
 export async function findChild(
 	file: string,
 	input: Readonly<Record<string, unknown>>,
-	claimed: ReadonlySet<string>,
+	claimed: Excluded,
 	retry: { attempts: number; delayMs: number } = { attempts: 12, delayMs: 250 },
 ): Promise<string | undefined> {
 	for (let attempt = 0; attempt < retry.attempts; attempt++) {
@@ -136,29 +167,43 @@ function stringOf(value: unknown): string | undefined {
 	return typeof value === 'string' ? value : undefined;
 }
 
+/**
+ * The children each running `invoke_subagent` call's record already named when the call began, by parent session
+ * and call id. Its own child is named only after it completes, so none of these can be it.
+ */
+const namedBefore = new Map<string, Promise<ReadonlySet<string>>>();
+
 /** `agy acp` names no child over ACP; the parent's record does, right after the call. */
 export const googleSubagents: NativeSubagents = {
 	childOf(parentSessionId, update, claimed) {
 		const input = update.rawInput;
-		if (
-			update.sessionUpdate !== 'tool_call_update' ||
-			update.status !== 'completed' ||
-			update.name !== 'invoke_subagent' ||
-			typeof update.toolCallId !== 'string' ||
-			!input ||
-			typeof input !== 'object' ||
-			Array.isArray(input)
-		) {
+		const callId = update.toolCallId;
+		if (update.name !== 'invoke_subagent' || typeof callId !== 'string') {
 			return undefined;
 		}
 		const file = transcriptFile(parentSessionId);
 		if (!file) {
 			return undefined;
 		}
+		const key = `${parentSessionId}\n${callId}`;
+		if (update.sessionUpdate === 'tool_call') {
+			namedBefore.set(key, readSteps(file).then(steps => childIdsIn(steps ?? [])));
+			return undefined;
+		}
+		const status = update.status;
+		if (update.sessionUpdate !== 'tool_call_update' || (status !== 'completed' && status !== 'failed' && status !== 'cancelled')) {
+			return undefined;
+		}
+		const before = namedBefore.get(key);
+		namedBefore.delete(key);
+		// A call whose start was not seen could match a child of an earlier call; it stays as it is.
+		if (status !== 'completed' || !before || !input || typeof input !== 'object' || Array.isArray(input)) {
+			return undefined;
+		}
 		const args = input as Record<string, unknown>;
-		return findChild(file, args, claimed).then((sessionId): FoundSubagent | undefined =>
-			sessionId ? { sessionId, name: stringOf(args.Role), task: stringOf(args.Prompt) } : undefined,
-		);
+		return before
+			.then(old => findChild(file, args, { has: id => claimed.has(id) || old.has(id) }))
+			.then((sessionId): FoundSubagent | undefined => sessionId ? { sessionId, name: stringOf(args.Role), task: stringOf(args.Prompt) } : undefined);
 	},
 	async stopped(childSessionId) {
 		const file = transcriptFile(childSessionId);

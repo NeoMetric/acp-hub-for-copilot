@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { transcriptFile } from '../../../src/adapters/googleTranscript';
 import { childIdIn, findChild, googleSubagents, isStopped, parseSteps } from '../../../src/adapters/native/googleSubagents';
 
 type Call = Record<string, string>;
@@ -64,6 +65,41 @@ describe('Antigravity subagents in the transcript', () => {
 	it('tells a stopped child from a working one', () => {
 		expect(isStopped(parseSteps([planner(a), created('c1'), reply('done')].join('\n')))).toBe(true);
 		expect(isStopped(parseSteps([planner(a), created('c1'), planner({ Prompt: 'x' })].join('\n')))).toBe(false);
+	});
+
+	it('keeps a child that waits on a background command working', () => {
+		const running = JSON.stringify({ type: 'GENERIC', status: 'RUNNING', content: 'Created At: x\nTool is running as a background task with task id: conv/task-6\nTask Description: sleep' });
+		const finished = JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: '<SYSTEM_MESSAGE>\n[Message] timestamp=t sender=conv/task-6 priority=MESSAGE_PRIORITY_HIGH content=Task id "conv/task-6" finished with result:\n</SYSTEM_MESSAGE>' });
+		const waiting = [planner({ Prompt: 'x' }), running, reply('Launched the command (`conv/task-6`) and waiting for it to finish.')];
+		expect(isStopped(parseSteps(waiting.join('\n')))).toBe(false);
+		expect(isStopped(parseSteps([...waiting, finished, reply('done')].join('\n')))).toBe(true);
+	});
+
+	it('skips a child an earlier identical call started', async () => {
+		const previous = process.env.GEMINI_HOME;
+		process.env.GEMINI_HOME = root;
+		try {
+			const file = transcriptFile('parent-1')!;
+			fs.mkdirSync(path.dirname(file), { recursive: true });
+			fs.writeFileSync(file, [planner(a), created('old'), reply('ok')].join('\n') + '\n');
+			const started = { sessionUpdate: 'tool_call', toolCallId: 't2', name: 'invoke_subagent', status: 'in_progress', rawInput: a };
+			expect(googleSubagents.childOf('parent-1', started, new Set())).toBeUndefined();
+			await new Promise(resolve => setTimeout(resolve, 30));
+			fs.appendFileSync(file, [planner(a), created('new')].join('\n') + '\n');
+			await expect(googleSubagents.childOf('parent-1', { ...started, sessionUpdate: 'tool_call_update', status: 'completed' }, new Set()))
+				.resolves.toEqual({ sessionId: 'new', name: 'Pinger', task: a.Prompt });
+		} finally {
+			if (previous === undefined) {
+				delete process.env.GEMINI_HOME;
+			} else {
+				process.env.GEMINI_HOME = previous;
+			}
+		}
+	});
+
+	it('leaves a call it did not see start as it is', () => {
+		const completed = { sessionUpdate: 'tool_call_update', toolCallId: 't9', name: 'invoke_subagent', status: 'completed', rawInput: a };
+		expect(googleSubagents.childOf('parent-2', completed, new Set())).toBeUndefined();
 	});
 
 	it('answers only completed invoke_subagent updates', () => {
