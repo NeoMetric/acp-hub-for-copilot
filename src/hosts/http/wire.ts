@@ -181,6 +181,7 @@ export const RUN_CLOSED_CODE = 'run_closed';
 export interface RunPromptWire {
 	prompt: RunContentBlockWire[];
 	model?: string;
+	reasoningEffort?: string;
 	instructions?: AcpPromptSection[];
 	/** The client's own id for this turn; the run log keeps it with the prompt. */
 	requestId?: string;

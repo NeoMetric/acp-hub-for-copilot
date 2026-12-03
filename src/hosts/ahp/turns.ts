@@ -31,6 +31,7 @@ export interface TranslatorHooks {
 	reply(runId: string, reply: RunReplyWire): void;
 	/** The agent reported the size of the context window of the model the turn runs on. */
 	usage?(model: string, size: number): void;
+	title?(title: string, context: TurnContext): void;
 	/** The client that provides the tool of that name, when one is active in the session. */
 	clientOf?(toolName: string, context: TurnContext): string | undefined;
 	/** Takes a `child` event, or an update that belongs to a subagent (`parentToolCallId`, `subagent`, `hubTool`); true when it has handled the event. */
@@ -39,7 +40,7 @@ export interface TranslatorHooks {
 		/** What a tool call that started a subagent adds to its result: the link to the subagent's chat. */
 		contentFor(toolCallId: string, context: TurnContext): ResultContent[];
 		/** The tool call has completed, which ends the turn of the chat its subagent runs in. */
-		finish(toolCallId: string, context: TurnContext): void;
+		finish(toolCallId: string, context: TurnContext, error?: string): void;
 	};
 	edits?: {
 		/** An `edit` event, which precedes the update that completes its tool call. */
@@ -265,6 +266,13 @@ export class TurnTranslator {
 			case 'usage_update':
 				this.usage(update);
 				break;
+			case 'session_info_update': {
+				const title = stringOf(update.title)?.trim();
+				if (title) {
+					this.hooks.title?.(title, this.context);
+				}
+				break;
+			}
 		}
 	}
 
@@ -367,7 +375,7 @@ export class TurnTranslator {
 				type: 'chat/toolCallComplete', toolCallId,
 				result: { success: update.status === 'completed', pastTenseMessage: tool.title, content },
 			} as unknown as StateAction);
-			this.hooks.children?.finish(toolCallId, this.context);
+			this.hooks.children?.finish(toolCallId, this.context, update.status === 'failed' ? text || 'The subagent failed.' : undefined);
 		} else if (tool.status === 'running') {
 			const text = contentText(update.content);
 			// The content replaces what the call shows, so the link to a subagent's chat is kept in it.

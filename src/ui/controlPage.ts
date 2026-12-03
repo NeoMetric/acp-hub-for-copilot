@@ -520,8 +520,12 @@ export class ControlPage {
 		this.installing.add(adapter.id);
 		this.errors.delete(adapter.id);
 		this.busy.set(adapter.id, 'Installing...');
-		await this.publish();
 		try {
+			// Reveal a newly offered agent while it installs, so progress and failures remain visible.
+			await this.ensureVisibleAgents();
+			this.visibleAgents!.add(typeIdOf(adapter));
+			await this.control.saveVisibleAgents([...this.visibleAgents!]);
+			await this.publish();
 			await this.control.install(adapter.id, (message, fraction) => {
 				this.busy.set(adapter.id, message);
 				if (fraction !== undefined) {
@@ -565,6 +569,7 @@ export class ControlPage {
 
 	private async buildCard(adapter: AgentAdapter): Promise<AgentCardState> {
 		const installState = await this.control.installState(adapter.id);
+		const installAction = await this.control.installAction(adapter.id);
 		const signedIn = await this.control.isSignedIn(adapter.id);
 		const signInNotice = this.control.signInNotice(adapter.id);
 		const usage = this.control.usage(adapter.id);
@@ -609,6 +614,7 @@ export class ControlPage {
 			...(adding ? { adding } : {}),
 			...(adapter.exampleModels ? { exampleModels: [...adapter.exampleModels] } : {}),
 			install: this.installing.has(typeId) ? 'installing' : installState,
+			...(installAction ? { installAction } : {}),
 			removable: !isAccount && canUninstall(adapter),
 			signedIn: signedIn === undefined ? 'unknown' : signedIn ? 'yes' : 'no',
 			...(signInNotice ? { signInNotice } : {}),

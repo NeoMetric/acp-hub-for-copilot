@@ -89,18 +89,7 @@ export class NpmInstaller {
 			if (installedMeanwhile) {
 				return installedMeanwhile;
 			}
-			try {
-				return await this.runInstall();
-			} catch (error) {
-				const fallback = await this.findPreviousInstall();
-				if (!fallback) {
-					throw error;
-				}
-				this.progress?.('Installation failed; using the previously installed adapter.');
-				this.log(`Could not install ${this.packageName}@${this.version}; using the previously installed adapter instead.`, 'warn');
-				this.log(`Could not install ${this.packageName}@${this.version} (${error instanceof Error ? error.message : String(error)}); using the previously installed adapter ${fallback}`, 'debug');
-				return fallback;
-			}
+			return await this.runInstall();
 		} finally {
 			await release();
 		}
@@ -181,17 +170,7 @@ export class NpmInstaller {
 
 	/** A complete install left by an earlier version of the package. */
 	private async findPreviousInstall(): Promise<string | undefined> {
-		let names: string[];
-		try {
-			names = await fs.promises.readdir(this.root);
-		} catch {
-			return undefined;
-		}
-		const versioned = names.filter(name => name.startsWith('v')).sort().reverse().map(name => path.join(this.root, name));
-		for (const directory of versioned) {
-			if (await readTextIfExists(path.join(directory, MARKER_FILE)) === undefined) {
-				continue;
-			}
+		for (const directory of await this.completedInstalls()) {
 			const entry = await findAdapterEntry(directory, this.packageName, this.entry);
 			if (entry) {
 				return entry;
@@ -200,7 +179,29 @@ export class NpmInstaller {
 		return undefined;
 	}
 
-	/** Removes earlier versions once the new install is complete. Best effort. */
+	/** The completed install folders, the most recently completed first. */
+	private async completedInstalls(): Promise<string[]> {
+		let names: string[];
+		try {
+			names = await fs.promises.readdir(this.root);
+		} catch {
+			return [];
+		}
+		const completed: Array<{ directory: string; time: number }> = [];
+		for (const name of names.filter(item => item.startsWith('v'))) {
+			const directory = path.join(this.root, name);
+			const stat = await fs.promises.stat(path.join(directory, MARKER_FILE)).catch(() => undefined);
+			if (stat) {
+				completed.push({ directory, time: stat.mtimeMs });
+			}
+		}
+		return completed.sort((left, right) => right.time - left.time).map(item => item.directory);
+	}
+
+	/**
+	 * Removes earlier installs once the new one is complete, except the most recent of them:
+	 * a window may still be running it. Best effort.
+	 */
 	private async pruneOthers(keep: string): Promise<void> {
 		let names: string[];
 		try {
@@ -208,9 +209,10 @@ export class NpmInstaller {
 		} catch {
 			return;
 		}
-		const keepName = path.basename(keep);
+		const previous = (await this.completedInstalls()).find(directory => directory !== keep);
+		const kept = new Set([path.basename(keep), LOCK_DIRECTORY, ...(previous ? [path.basename(previous)] : [])]);
 		for (const name of names) {
-			if (name === keepName || name === LOCK_DIRECTORY) {
+			if (kept.has(name)) {
 				continue;
 			}
 			try {

@@ -22,6 +22,16 @@ export function rootAgentsOf(runs: RunService, windows?: ContextWindows): AgentI
 				...(model.maxInputTokens === undefined ? {} : { maxPromptTokens: model.maxInputTokens }),
 				...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
 				...(contextWindow === undefined ? {} : { maxContextWindow: contextWindow }),
+				...(model.imageInput === undefined ? {} : { supportsVision: model.imageInput }),
+				...(model.efforts?.length ? { configSchema: { type: 'object' as const, properties: {
+					thinkingLevel: {
+						type: 'string' as const, title: 'Reasoning Effort',
+						enum: model.efforts.map(effort => effort.value),
+						enumLabels: model.efforts.map(effort => effort.label),
+						enumDescriptions: model.efforts.map(effort => effort.description),
+						...(model.defaultEffort === undefined ? {} : { default: model.defaultEffort }),
+					},
+				} } } : {}),
 			};
 		}),
 	}];

@@ -493,6 +493,9 @@ export class RunService {
 			if (input.model !== undefined && input.model !== run.model) {
 				await this.switchModel(run, input.model);
 			}
+			if (input.reasoningEffort !== undefined) {
+				await this.applyEffort(run.agent, run.session, run.target.agent.adapter, input.reasoningEffort);
+			}
 			if (turn.cancellation.isCancellationRequested) {
 				this.push(run, turn, { type: 'end', stopReason: 'cancelled' });
 				return;
@@ -596,18 +599,22 @@ export class RunService {
 	 * later updates say of the subagent is merged into what is known.
 	 */
 	private nativeSubagentOfCall(run: Run, turn: Turn, update: Record<string, unknown>): { parentToolCallId?: string; subagent?: { name?: string; model?: string } } {
+		const parentToolCallId = typeof update.parentToolCallId === 'string' ? update.parentToolCallId : undefined;
 		const id = update.toolCallId;
 		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
-			return {};
+			return { parentToolCallId };
 		}
 		const adapter = run.target.agent.adapter;
 		if (!turn.parents.has(id)) {
-			const parent = adapter.parentToolCallOf?.(update);
+			const parent = parentToolCallId ?? adapter.parentToolCallOf?.(update);
 			if (parent !== undefined) {
 				turn.parents.set(id, parent);
 			}
 		}
-		const own = adapter.subagentOf?.(update);
+		const reported = update.subagent;
+		const own = typeof reported === 'object' && reported !== null
+			? { ...('name' in reported && typeof reported.name === 'string' ? { name: reported.name } : {}), ...('model' in reported && typeof reported.model === 'string' ? { model: reported.model } : {}) }
+			: adapter.subagentOf?.(update);
 		if (own) {
 			turn.subagents.set(id, { ...turn.subagents.get(id), ...own });
 		}
@@ -811,7 +818,7 @@ export class RunService {
 		run.appliedApproval = level;
 	}
 
-	/** Sets the effort a child was asked for through the agent's effort option, as a chat does; a value the option does not offer is ignored. */
+	/** Sets the requested effort through the agent's own option; a value the option does not offer is ignored. */
 	private async applyEffort(agent: AgentApi, session: AgentSession, adapter: AgentAdapter, effort: string): Promise<void> {
 		const option = findEffortOption(adapter.modelPolicy, session.configOptions);
 		if (!option || String(option.currentValue) === effort || !choiceValuesOf(option).includes(effort)) {

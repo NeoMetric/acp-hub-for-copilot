@@ -704,6 +704,15 @@ function turnWith(runs: RunService, runId: string, policy?: TurnPolicy): Turn {
 }
 
 describe('turn policy', () => {
+	it('applies a turn\'s reasoning effort before its prompt', async () => {
+		const effort: AcpConfigOption = { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'medium', options: ['low', 'medium', 'high'].map(value => ({ value, name: value })) };
+		const { runs, agent } = scripted('claude', [effort]);
+		const { runId } = await create(runs);
+		const observed: Array<[string, string]> = [];
+		agent.script = async () => { observed.push(...agent.sets); };
+		await runs.prompt(runId, { prompt: text('go'), reasoningEffort: 'high' }, () => undefined, new AbortController().signal);
+		expect(observed).toContainEqual(['effort', 'high']);
+	});
 	it('sets the registry\'s Allow all mode once, and the Manual one when the level changes back', async () => {
 		const { runs, agent } = scripted('claude');
 		const { runId } = await create(runs);

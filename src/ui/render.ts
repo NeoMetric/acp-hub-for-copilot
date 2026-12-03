@@ -143,9 +143,11 @@ function renderInstallProgress(agent: AgentCardState): string {
 }
 
 function renderInstallButton(agent: AgentCardState): string {
-	return agent.install === 'not-installed'
-		? `<button class="btn primary" data-action="install" data-agent="${escapeHtml(agent.id)}">Install</button>`
-		: '';
+	const action = agent.installAction;
+	if (!action || agent.install === 'installing') {
+		return '';
+	}
+	return `<button class="btn primary" data-action="install" data-agent="${escapeHtml(agent.id)}"${agent.busy ? ' disabled' : ''}>${action.kind === 'update' ? 'Update' : 'Install'} ${escapeHtml(action.version)}</button>`;
 }
 
 /** The status beside an account's name; a signed-out account is the thing that needs the user. */
@@ -545,7 +547,9 @@ export function renderAttention(item: AttentionItem | undefined, busy = false): 
 		return '<div class="attention quiet"><span class="dot ok"></span><span>All agents ready</span></div>';
 	}
 	const id = escapeHtml(item.targetId);
-	const button = item.kind === 'signIn'
+	const button = item.kind === 'install' || item.kind === 'update'
+		? `<button class="btn signal" data-action="install" data-agent="${id}"${busy ? ' disabled' : ''}>${item.kind === 'update' ? 'Update' : 'Install'}</button>`
+		: item.kind === 'signIn'
 		? `<button class="btn signal" data-action="signIn" data-agent="${id}"${busy ? ' disabled' : ''}>Sign in</button>`
 		: item.kind === 'addAccount'
 			? `<button class="btn signal" data-action="openAddAccount" data-agent="${id}">Add account</button>`

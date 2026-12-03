@@ -12,7 +12,7 @@ import { codexUsage } from './codexUsage';
 import { booleanSetting } from './settingValues';
 
 const ID = 'codex';
-const ADAPTER_VERSION = '2.3.0';
+const ADAPTER_VERSION = '2.13.0';
 
 /**
  * The mode every session runs in. Codex's own tools are gone (see

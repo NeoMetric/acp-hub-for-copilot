@@ -29,6 +29,8 @@ export function promptOf(message: Message): RunContentBlockWire[] {
 			case 'embeddedResource':
 				if (attachment.data !== undefined && attachment.contentType?.startsWith('text/')) {
 					blocks.push({ type: 'resource', resource: { uri: label, text: Buffer.from(attachment.data, 'base64').toString('utf8'), mimeType: attachment.contentType } });
+				} else if (attachment.data !== undefined && attachment.contentType?.startsWith('image/')) {
+					blocks.push({ type: 'image', data: attachment.data, mimeType: attachment.contentType });
 				}
 				break;
 			case 'simple':

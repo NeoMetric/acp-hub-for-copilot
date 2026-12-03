@@ -15,6 +15,7 @@ import type { CancellationToken } from '../../../src/engine/acp/emitter';
 import type { SubagentModel } from '../../../src/engine/agentRuns/subagentTools';
 import type { AhpHost } from '../../../src/hosts/ahp/host';
 import { RunService } from '../../../src/engine/agentRuns/RunService';
+import { NativeClient } from '../../../src/engine/agentRuns/nativeClient';
 import { RunLogStore } from '../../../src/engine/agentRuns/runLog';
 import type { RunAgent } from '../../../src/engine/agentRuns/nativeAgents';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../../../src/engine/agentRuns/targets';
@@ -125,6 +126,7 @@ export function prefixesOf(adapters: readonly AgentAdapter[], directory?: Provid
 /** One agent the server serves, and what it launches. */
 export interface HarnessAgent {
 	readonly adapter: AgentAdapter;
+	readonly native?: boolean;
 	/** The launch context the host resolves; `undefined` says the agent is not installed. */
 	readonly launch?: () => Promise<LaunchContext | undefined>;
 	/** Whether runs may use the agent; true by default. */
@@ -222,13 +224,18 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 	// The mock agent has no native profile, so a run drives the harness's own process through a RunAgent.
 	const holds = { taken: 0, released: 0 };
 	const runAgents = new Map<string, RunAgent>();
-	for (const { adapter, enabled } of agents) {
+	const nativeClients: NativeClient[] = [];
+	for (const { adapter, enabled, native } of agents) {
 		const service = services.get(adapter.id)!;
+		const nativeClient = native ? new NativeClient(adapter, { entryPath: MOCK_AGENT, installDir: '', storageDir: path.join(root, `native-${adapter.id}`), workspaceFolder: root, settings: {} }, { log: NO_LOG, storageDir: root, clientVersion: '' }) : undefined;
+		if (nativeClient) {
+			nativeClients.push(nativeClient);
+		}
 		runAgents.set(adapter.id, {
 			adapter,
 			enabled: enabled ?? true,
 			get settings() { return service.adapterSettings; },
-			client: () => service.client(),
+			client: () => nativeClient ? Promise.resolve(nativeClient) : service.client(),
 			retain: () => {
 				holds.taken++;
 				let released = false;
@@ -277,6 +284,9 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		server.closeAllConnections();
 		await closed;
 		runs.dispose();
+		for (const client of nativeClients) {
+			client.dispose();
+		}
 		await composition.close();
 		loopback.dispose();
 		try {

@@ -521,6 +521,9 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				id: `${owner.prefix}/${entry.value}`, agent: owner.key, name: entry.info.name,
 				...(typeof entry.info.maxInputTokens === 'number' ? { maxInputTokens: entry.info.maxInputTokens } : {}),
 				...(typeof entry.info.maxOutputTokens === 'number' ? { maxOutputTokens: entry.info.maxOutputTokens } : {}),
+				...(typeof entry.info.imageInput === 'boolean' ? { imageInput: entry.info.imageInput } : {}),
+				...(Array.isArray(entry.info.efforts) ? { efforts: entry.info.efforts } : {}),
+				...(typeof entry.info.defaultEffort === 'string' ? { defaultEffort: entry.info.defaultEffort } : {}),
 			}] : []) : [];
 		}),
 	});

@@ -43,7 +43,7 @@ describe('codexAdapter', () => {
 		expect(codexAdapter.install).toEqual({
 			kind: 'npm',
 			packageName: '@agentclientprotocol/codex-acp',
-			version: '2.3.0',
+			version: '2.13.0',
 			manifestDirectory: 'adapters/codex',
 		});
 		expect(codexAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'maxContextWindow', 'defaultEffort', 'replaceSystemPrompt']);

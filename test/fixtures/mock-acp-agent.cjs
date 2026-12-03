@@ -187,11 +187,11 @@ async function runSteps(message, sessionId, steps) {
 		} else if (step.call) {
 			// The agent calls a hub tool: the tool call is shown first, then the MCP call is made, then it completes.
 			const toolCallId = `hub-${++hubCalls}`;
-			const { name, arguments: args } = step.call;
+			const { name, arguments: args, structured } = step.call;
 			send({
 				jsonrpc: '2.0',
 				method: 'session/update',
-				params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId, name: `mcp__hub__${name}`, title: `Run ${name}`, kind: 'other', status: 'in_progress', rawInput: args } },
+				params: { sessionId, update: { sessionUpdate: 'tool_call', toolCallId, ...(structured ? { title: `mcp.hub.${name}`, kind: 'execute', rawInput: { server: 'hub', tool: name, arguments: args }, _meta: { is_mcp_tool_call: true } } : { name: `mcp__hub__${name}`, title: `Run ${name}`, kind: 'other', rawInput: args }), status: 'in_progress' } },
 			});
 			const result = await callMcp(sessionId, name, args);
 			send({
@@ -199,6 +199,8 @@ async function runSteps(message, sessionId, steps) {
 				method: 'session/update',
 				params: { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId, status: result.isError ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: result.text } }] } },
 			});
+		} else if (step.notification) {
+			send({ jsonrpc: '2.0', method: 'session/update', params: step.notification });
 		} else if (step.permission) {
 			// Ends the steps: the turn goes on as a `permission` prompt does, once the client answers.
 			const requestId = `perm-${++permissionRequests}`;

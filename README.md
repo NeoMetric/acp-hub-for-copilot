@@ -52,9 +52,19 @@ The optional extension needs **VS Code 1.105+** and **GitHub Copilot Chat**. It 
 
 <img src="primary_sidebar_image.png" alt="The ACP Hub sidebar in VS Code" width="400">
 
+## ACP agent installations and updates
+
+Both extension builds show managed ACP runtime updates, and installs for agents you have added to the page, in the shared attention banner and on agent cards. **Update** and **Install** always use the release pinned by the extension, not the latest package on the network. Checks never download unasked. Updates preserve account data. Until you update, the agent keeps using its previous runtime; the runtime it replaces is kept for windows still using it, and older ones are removed. Custom commands and externally installed CLIs stay under your control.
+
+New managed agents use the same pathway without agent-specific UI code: declare an npm pin and packaged lockfile, or a download installer with `find`, `install` and `needsUpdate`. npm updates compare the version **and lockfile digest**, so dependency-only rebuilds are offered too. Failed updates remain visible and retryable, while the last completed runtime stays usable.
+
 ## ACP Hub sessions (native build)
 
 A second build of the extension adds an **ACP Hub** session type to VS Code's chat. An agent runs its own tools there, and VS Code shows its text, thinking and tool cards, asks for permissions with its own confirmation card, and keeps the history. It needs **VS Code 1.148+** and uses proposed APIs, so the Marketplace cannot carry it.
+
+Models that report reasoning levels expose **Reasoning Effort** in the model picker; the selection applies on every turn, including an existing chat. Native Codex subagents and hub MCP tasks use VS Code's own linked subagent pills, with their progress and transcript in child chats.
+
+Both paths use the pinned Codex ACP adapter (2.13.0 once installed or updated), with separate processes and tool settings: chat-completions keeps the agent's own tools off, while native sessions keep them on. Agent-generated session titles are forwarded to the native session list.
 
 1. Download `acp-hub-for-copilot-native-<version>.vsix` from the [GitHub Releases](https://github.com/NeoMetric/acp-hub-for-copilot/releases).
 2. Run **Extensions: Install from VSIX…** and pick the file.

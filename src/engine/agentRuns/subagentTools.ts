@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { ToolDef } from '../model/chat';
+import type { EffortWire } from '../../hosts/http/wire';
 
 /** The tools every run's agent is given to start and steer subagents. */
 export const SUBAGENT_TOOL_NAMES = ['task', 'read_agent', 'write_agent', 'list_agents', 'stop_agent'] as const;
@@ -19,6 +20,9 @@ export interface SubagentModel {
 	readonly name: string;
 	readonly maxInputTokens?: number;
 	readonly maxOutputTokens?: number;
+	readonly imageInput?: boolean;
+	readonly efforts?: readonly EffortWire[];
+	readonly defaultEffort?: string;
 }
 
 function modelLines(models: ReadonlyArray<SubagentModel>, nativeReach: readonly string[]): string {

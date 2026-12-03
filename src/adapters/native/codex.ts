@@ -75,4 +75,31 @@ async function scanApps(ctx: LaunchContext, timeoutMs: number, signal?: AbortSig
 	return scanCodexApps({ command: findCodexBinary(ctx.entryPath), args: ['app-server'], env, timeoutMs, signal });
 }
 
-export const codexNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams, scanApps };
+function mcpInputOf(update: Readonly<Record<string, unknown>>): { server: string; tool: string; arguments?: unknown } | undefined {
+	const meta = update._meta;
+	if (typeof meta !== 'object' || meta === null || !('is_mcp_tool_call' in meta) || meta.is_mcp_tool_call !== true) {
+		return undefined;
+	}
+	const input = update.rawInput;
+	if (typeof input !== 'object' || input === null || !('server' in input) || !('tool' in input) || typeof input.server !== 'string' || typeof input.tool !== 'string') {
+		return undefined;
+	}
+	return { server: input.server, tool: input.tool, ...('arguments' in input ? { arguments: input.arguments } : {}) };
+}
+
+function toolNameOf(update: Readonly<Record<string, unknown>>): string | undefined {
+	if (typeof update.name === 'string') {
+		return update.name;
+	}
+	const input = mcpInputOf(update);
+	return input ? `mcp__${input.server}__${input.tool}` : undefined;
+}
+
+function toolUpdate(update: Record<string, unknown>): Record<string, unknown> {
+	const input = mcpInputOf(update);
+	return input ? { ...update, name: toolNameOf(update), kind: 'other', rawInput: input.arguments ?? {} } : update;
+}
+
+export const codexNativeHooks: NativeHooks = {
+	launch, mergeConfig, sessionParams, scanApps, toolNameOf, toolUpdate, clientCapabilities: { subagents: {} },
+};

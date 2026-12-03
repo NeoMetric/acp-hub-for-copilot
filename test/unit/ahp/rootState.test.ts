@@ -9,6 +9,15 @@ import { ContextWindows } from '../../../src/hosts/ahp/contextWindows';
 import { HUB_PROVIDER, rootAgentsOf } from '../../../src/hosts/ahp/rootState';
 
 describe('the AHP root agents', () => {
+	it('publishes each model\'s reported reasoning choices for any agent', () => {
+		const efforts = [{ value: 'low', label: 'Low', description: 'Fast' }, { value: 'high', label: 'High', description: 'Deep' }];
+		const runs = { models: () => ['claude', 'codex', 'google'].map(agent => ({ id: `${agent}/m`, agent, name: 'M', efforts })) } as unknown as RunService;
+		for (const model of rootAgentsOf(runs)[0].models) {
+			expect(model.configSchema).toEqual({ type: 'object', properties: {
+				thinkingLevel: { type: 'string', title: 'Reasoning Effort', enum: ['low', 'high'], enumLabels: ['Low', 'High'], enumDescriptions: ['Fast', 'Deep'] },
+			} });
+		}
+	});
 	it('offers one ACP Hub agent holding every model under its prefix', () => {
 		const runs = {
 			models: () => [
@@ -47,5 +56,27 @@ describe('the AHP root agents', () => {
 		const [learned] = rootAgentsOf(runs, windows);
 		expect(learned.models[0]).toMatchObject({ maxPromptTokens: 968000, maxOutputTokens: 32000, maxContextWindow: 200000 });
 		expect(learned.models[1]).not.toHaveProperty('maxContextWindow');
+	});
+
+	it('says which models take images', () => {
+		const runs = { models: () => [
+			{ id: 'a/eyes', agent: 'a', name: 'Eyes', imageInput: true },
+			{ id: 'a/blind', agent: 'a', name: 'Blind', imageInput: false },
+			{ id: 'a/unknown', agent: 'a', name: 'Unknown' },
+		] } as unknown as RunService;
+		const [eyes, blind, unknown] = rootAgentsOf(runs)[0].models;
+		expect(eyes.supportsVision).toBe(true);
+		expect(blind.supportsVision).toBe(false);
+		expect(unknown).not.toHaveProperty('supportsVision');
+	});
+
+	it('keeps the reported default effort, without inventing choices for models with none', () => {
+		const runs = { models: () => [
+			{ id: 'a/m', agent: 'a', name: 'M', defaultEffort: 'high', efforts: [{ value: 'high', label: 'High', description: 'Deep' }] },
+			{ id: 'a/plain', agent: 'a', name: 'Plain', efforts: [] },
+		] } as unknown as RunService;
+		const [model, plain] = rootAgentsOf(runs)[0].models;
+		expect(model.configSchema?.properties.thinkingLevel.default).toBe('high');
+		expect(plain).not.toHaveProperty('configSchema');
 	});
 });

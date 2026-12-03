@@ -842,7 +842,7 @@ export class AgentClient implements Disposable {
 		}
 	}
 
-	private handleNotification(method: string, params: unknown): void {
+	protected handleNotification(method: string, params: unknown): void {
 		if (method === 'elicitation/complete') {
 			this.deps.onSignInUrl?.(undefined);
 			return;
@@ -923,7 +923,7 @@ export class AgentClient implements Disposable {
 		return true;
 	}
 
-	private async handlePermissionRequest(params: unknown): Promise<unknown> {
+	protected async handlePermissionRequest(params: unknown): Promise<unknown> {
 		const request = (params ?? {}) as RequestPermissionParams;
 		const options = request.options ?? [];
 		const title = request.toolCall?.title ?? request.toolCall?.toolCallId ?? 'a tool';

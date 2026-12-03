@@ -23,7 +23,7 @@ export interface InstallContext {
  */
 export type InstallSpec =
 	| { kind: 'npm'; packageName: string; version: string; manifestDirectory: string; entry?: string }
-	| { kind: 'download'; version: string; find(ctx: InstallContext): Promise<string | undefined>; install(ctx: InstallContext): Promise<string>; /** Whether an older install is in use and the current version is not there yet; the extension then fetches it unasked. */ needsUpdate?(ctx: InstallContext): Promise<boolean> }
+	| { kind: 'download'; version: string; find(ctx: InstallContext): Promise<string | undefined>; install(ctx: InstallContext): Promise<string>; /** Whether an older install is in use; the shared UI offers an update, never downloads unasked. */ needsUpdate?(ctx: InstallContext): Promise<boolean> }
 	| { kind: 'existing-cli'; command: string };
 
 /** What a conversation fork needs: the session to copy, where to cut it, and the folder the copy belongs to. */

@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentAdapter } from '../../src/core/adapter';
 import { accountAdapter } from '../../src/core/accounts';
-import { canUninstall, findInstalled, findOnPath, getInstallState, installAgent, uninstallAgent, type InstallEnvironment } from '../../src/core/installers';
+import { canUninstall, findInstalled, findOnPath, getInstallAction, getInstallState, installAgent, uninstallAgent, type InstallEnvironment } from '../../src/core/installers';
 
 const { runNpm } = vi.hoisted(() => ({ runNpm: vi.fn() }));
 vi.mock('../../src/core/npm', async importOriginal => ({
@@ -165,19 +165,62 @@ describe('installation progress', () => {
 		]);
 	});
 
-	it('reports fallback to a previous installation as successful', async () => {
+	it('reports a failed update as failed while the previous installation stays usable', async () => {
 		fakeNpmCi({ withEntry: true });
 		await installAgent(npmAdapter(), env);
 		fs.writeFileSync(path.join(env.extensionDir, 'adapters', 'demo', 'package-lock.json'), '{"lock":2}');
 		runNpm.mockRejectedValue(new Error('offline'));
 		const report = vi.fn();
-		await installAgent(npmAdapter(), env, report);
-		expect(report.mock.calls.map(([update]) => update)).toContainEqual({ agentId: 'demo', state: 'progress', message: 'Installation failed; using the previously installed adapter.' });
-		expect(report.mock.calls.at(-1)?.[0].state).toBe('completed');
+		await expect(installAgent(npmAdapter(), env, report)).rejects.toThrow('offline');
+		expect(report.mock.calls.at(-1)?.[0].state).toBe('failed');
+		expect(await findInstalled(npmAdapter(), env)).toBeDefined();
 	});
 });
 
 describe('npm agents', () => {
+	it('keeps the newest usable runtime when several retained versions exist and a later update fails', async () => {
+		fakeNpmCi({ withEntry: true });
+		const pinned = (version: string) => ({ ...npmAdapter(), install: { ...npmAdapter().install, version } }) as AgentAdapter;
+		await installAgent(pinned('2.3.0'), env);
+		const newest = await installAgent(pinned('2.13.0'), env);
+		fs.writeFileSync(path.join(env.extensionDir, 'adapters', 'demo', 'package-lock.json'), '{"lock":3}');
+		runNpm.mockRejectedValue(new Error('offline'));
+		await expect(installAgent(pinned('2.14.0'), env)).rejects.toThrow('offline');
+		expect((await findInstalled(pinned('2.14.0'), env))?.entryPath).toBe(newest.entryPath);
+	});
+
+	it('keeps the new install and the newest previous one, removing older installs', async () => {
+		fakeNpmCi({ withEntry: true });
+		const lockfile = path.join(env.extensionDir, 'adapters', 'demo', 'package-lock.json');
+		const first = await installAgent(npmAdapter(), env);
+		fs.writeFileSync(lockfile, '{"lock":2}');
+		const second = await installAgent(npmAdapter(), env);
+		fs.writeFileSync(lockfile, '{"lock":3}');
+		const third = await installAgent(npmAdapter(), env);
+		expect(fs.existsSync(first.entryPath)).toBe(false);
+		expect(fs.existsSync(second.entryPath)).toBe(true);
+		expect(fs.existsSync(third.entryPath)).toBe(true);
+	});
+
+	it('offers install, then no action, then update for a changed lockfile even at the same version', async () => {
+		expect(await getInstallAction(npmAdapter(), env)).toEqual({ kind: 'install', version: '1.0.0' });
+		fakeNpmCi({ withEntry: true });
+		const previous = await installAgent(npmAdapter(), env);
+		expect(await getInstallAction(npmAdapter(), env)).toBeUndefined();
+		fs.writeFileSync(path.join(env.extensionDir, 'adapters', 'demo', 'package-lock.json'), '{"lock":2}');
+		expect(await getInstallAction(npmAdapter(), env)).toEqual({ kind: 'update', version: '1.0.0' });
+		expect(await getInstallState(npmAdapter(), env)).toBe('installed');
+		await installAgent(npmAdapter(), env);
+		expect(fs.existsSync(previous.entryPath)).toBe(true);
+		expect(await getInstallAction(npmAdapter(), env)).toBeUndefined();
+	});
+
+	it('does not offer managed operations for external commands or configured overrides', async () => {
+		const external = { ...npmAdapter(), install: { kind: 'existing-cli', command: 'missing' } } as AgentAdapter;
+		expect(await getInstallAction(external, env)).toBeUndefined();
+		expect(await getInstallAction({ ...npmAdapter(), findCommandOverride: () => 'my-agent' }, env)).toBeUndefined();
+	});
+
 	it('is not installed before installing', async () => {
 		expect(await getInstallState(npmAdapter(), env)).toBe('not-installed');
 	});
@@ -200,7 +243,7 @@ describe('npm agents', () => {
 		const previous = await installAgent(npmAdapter(), env);
 		fs.writeFileSync(path.join(env.extensionDir, 'adapters', 'demo', 'package-lock.json'), '{"lock":2}');
 		runNpm.mockRejectedValue(new Error('offline'));
-		expect((await installAgent(npmAdapter(), env)).entryPath).toBe(previous.entryPath);
+		await expect(installAgent(npmAdapter(), env)).rejects.toThrow('offline');
 		expect((await findInstalled(npmAdapter(), env))?.entryPath).toBe(previous.entryPath);
 	});
 
@@ -218,6 +261,16 @@ describe('npm agents', () => {
 });
 
 describe('download agents', () => {
+	it('uses download update detection in the same install action pathway without downloading', async () => {
+		const install = vi.fn();
+		const needsUpdate = vi.fn(async () => true);
+		const adapter = { ...npmAdapter(), install: { kind: 'download', version: '2', find: async () => 'old.exe', install, needsUpdate } } as AgentAdapter;
+		expect(await getInstallAction(adapter, env)).toEqual({ kind: 'update', version: '2' });
+		expect(install).not.toHaveBeenCalled();
+		needsUpdate.mockResolvedValue(false);
+		expect(await getInstallAction(adapter, env)).toBeUndefined();
+	});
+
 	it('hands the folder of the agent to the download functions', async () => {
 		const program = path.join(temp, 'tool.exe');
 		const seen: string[] = [];

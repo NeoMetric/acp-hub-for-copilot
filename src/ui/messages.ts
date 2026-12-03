@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { UsageWindow } from '../core/adapter';
+import type { AgentInstallAction } from '../core/installers';
 import type { AgentHostToolsView, ToolPanelView } from '../engine/control/ControlService';
 
 export type { AgentHostToolsView, ToolPanelView };
@@ -40,6 +41,8 @@ export interface AgentCardState {
 	id: string;
 	displayName: string;
 	install: InstallView;
+	/** Server-detected managed install/update, shared by all hosts. Extra accounts have none. */
+	installAction?: AgentInstallAction;
 	/** Whether the extension installed the agent and so can uninstall it. */
 	removable: boolean;
 	signedIn: SignedInView;

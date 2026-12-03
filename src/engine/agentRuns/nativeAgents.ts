@@ -8,9 +8,10 @@ import * as path from 'path';
 import { nativeAdapterOf } from '../../adapters/native';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../../core/adapter';
 import { withScope } from '../../core/logging';
-import { AdapterNotInstalledError, AgentClient, type AgentClientDeps } from '../acp/agentClient';
+import { AdapterNotInstalledError, type AgentClientDeps } from '../acp/agentClient';
 import type { Log } from '../ports/host';
 import type { AgentApi } from './agentApi';
+import { NativeClient } from './nativeClient';
 
 /** How long an AHP agent process may sit unused before it is stopped. */
 export const NATIVE_IDLE_MS = 5 * 60_000;
@@ -170,7 +171,7 @@ class NativeAgent implements RunAgent {
 		fs.mkdirSync(workspaceFolder, { recursive: true });
 		const ctx: LaunchContext = { ...resolved, workspaceFolder };
 		const deps: AgentClientDeps = { log: this.log, storageDir: root, clientVersion: this.deps.clientVersion ?? '' };
-		const client = this.deps.createClient ? this.deps.createClient(this.adapter, ctx, deps) : new AgentClient(this.adapter, ctx, deps);
+		const client = this.deps.createClient ? this.deps.createClient(this.adapter, ctx, deps) : new NativeClient(this.adapter, ctx, deps);
 		client.onDidChange(change => {
 			// The process is gone; the next ask starts a new one.
 			if (change !== 'restarted' && this.current === client) {

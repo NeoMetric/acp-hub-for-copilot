@@ -18,6 +18,7 @@ const READ_ONLY = 'read-only';
 export interface ChildInfo {
 	name?: string;
 	model?: string;
+	reasoningEffort?: string;
 	/** The run of a hub subagent, which answers its requests. */
 	agentId?: string;
 	/** The `description` of the call that started it. */
@@ -80,10 +81,10 @@ export class ChildChats {
 				const child = this.byKey.get(keyOf(context.chat, toolCallId));
 				return child ? [child.block] : [];
 			},
-			finish: (toolCallId, context) => {
+			finish: (toolCallId, context, error) => {
 				const child = this.byKey.get(keyOf(context.chat, toolCallId));
 				if (child?.native) {
-					this.close(child, translator => translator.end());
+					this.close(child, translator => error === undefined ? translator.end() : translator.event({ type: 'error', message: error }));
 				}
 			},
 		},
@@ -201,9 +202,14 @@ export class ChildChats {
 		if (event.type !== 'update') {
 			return false;
 		}
-		this.note(event, context.chat);
 		if (event.parentToolCallId === undefined) {
+			this.note(event, context);
 			return false;
+		}
+		const owner = this.inner.get(keyOf(context.chat, event.parentToolCallId));
+		if (owner?.translator) {
+			owner.translator.event(event);
+			return true;
 		}
 		const chat = this.chatFor(context.chat, event.parentToolCallId, {});
 		const child = this.byChat.get(chat) as Child;
@@ -225,7 +231,7 @@ export class ChildChats {
 	}
 
 	/** What the updates of a tool call that starts a subagent, or sends it a message, tell of it. */
-	private note(event: Extract<RunEventWire, { type: 'update' }>, parentChat: string): void {
+	private note(event: Extract<RunEventWire, { type: 'update' }>, context: TurnContext): void {
 		const { update } = event;
 		const input = (typeof update.rawInput === 'object' && update.rawInput !== null ? update.rawInput : {}) as Record<string, unknown>;
 		if (event.hubTool === 'write_agent') {
@@ -238,12 +244,18 @@ export class ChildChats {
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId !== undefined && (event.subagent !== undefined || event.hubTool === 'task')) {
 			const info: ChildInfo = {
-				name: event.subagent?.name ?? stringOf(input.name), model: event.subagent?.model ?? stringOf(input.model),
+				name: event.subagent?.name ?? stringOf(input.name), model: event.subagent?.model ?? stringOf(input.model) ?? (event.hubTool === 'task' ? context.model : undefined),
+				reasoningEffort: stringOf(input.reasoning_effort),
 				description: stringOf(input.description), prompt: stringOf(input.prompt),
 				native: event.subagent !== undefined && event.hubTool === undefined ? true : undefined,
 			};
 			// The chat exists from the start of the call, so a call that completes before its subagent speaks still links to it.
-			this.chatFor(parentChat, toolCallId, info);
+			const chat = this.chatFor(context.chat, toolCallId, info);
+			const child = this.byChat.get(chat) as Child;
+			if (child.native && !child.translator) {
+				child.parentRunId = context.runId;
+				this.begin(child);
+			}
 		}
 	}
 
@@ -305,10 +317,11 @@ export class ChildChats {
 		const text = followUp ?? (child.turns === 0 ? info.prompt : undefined) ?? '';
 		child.turns++;
 		const turnId = randomUUID();
+		const model = info.model === undefined ? undefined : { id: info.model, ...(info.reasoningEffort === undefined ? {} : { config: { thinkingLevel: info.reasoningEffort } }) };
 		this.deps.apply(child.chat, {
-			type: 'chat/turnStarted', turnId, startedAt: new Date().toISOString(), message: { text, origin: { kind: 'tool' } },
+			type: 'chat/turnStarted', turnId, startedAt: new Date().toISOString(), message: { text, origin: { kind: 'tool' }, ...(model === undefined ? {} : { model }) },
 		} as unknown as StateAction);
-		const translator = new TurnTranslator(child.chat, turnId, action => this.deps.apply(child.chat, action), this.deps.hooks());
+		const translator = new TurnTranslator(child.chat, turnId, action => this.deps.apply(child.chat, action), this.deps.hooks(), info.model);
 		translator.runId = child.agentId ?? child.parentRunId;
 		child.translator = translator;
 		this.syncSummary(child);

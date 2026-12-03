@@ -14,6 +14,7 @@ import { loadReducers, type ChatState, type Message } from '../../../src/hosts/a
 import { promptOf } from '../../../src/hosts/ahp/promptOf';
 import { TerminalRecorder } from '../../../src/hosts/ahp/terminals';
 import { ChildChats } from '../../../src/hosts/ahp/children';
+import { NativeSessionUpdates } from '../../../src/engine/agentRuns/nativeSessionUpdates';
 import { TurnTranslator, type TranslatorHooks } from '../../../src/hosts/ahp/turns';
 
 function translator(): { turn: TurnTranslator; actions: Array<Record<string, unknown>> } {
@@ -673,6 +674,61 @@ describe('AHP subagent chats through the reducers', () => {
 		expect(child?.confirm('inner-1', 'allow', true)).toEqual({ id: 'req-1', permission: { optionId: 'allow' } });
 	});
 
+	it('starts the native child turn before any output, so its linked pill is active', async () => {
+		const { channels, parent } = await reduced();
+		parent.event(agentCall);
+		const child = channels.state<{ chats: Array<{ resource: string }> }>(SESSION)?.chats[1].resource as string;
+		expect(channels.state<ChatState>(child)?.activeTurn).toMatchObject({ message: { text: 'look' } });
+	});
+
+	it('renders the unified Codex lifecycle as a linked child instead of losing its events', async () => {
+		const { channels, parent, summaries, calls } = await reduced();
+		const router = new NativeSessionUpdates();
+		const feed = (sessionId: string, fields: Record<string, unknown>) => {
+			for (const { update } of router.route({ sessionId, update: fields })) {
+				parent.event({ type: 'update', update, ...(update.subagent ? { subagent: update.subagent as { name: string } } : {}), ...(typeof update.parentToolCallId === 'string' ? { parentToolCallId: update.parentToolCallId } : {}) });
+			}
+		};
+		feed('root', { sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Terra', capabilities: {} });
+		const child = summaries()[1].resource;
+		expect(calls(PARENT)[0].content).toContainEqual(expect.objectContaining({ type: 'subagent', resource: child }));
+		expect(channels.state<ChatState>(child)?.activeTurn).toBeDefined();
+		feed('child', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OK' } });
+		feed('root', { sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'idle', stopReason: 'end_turn' } });
+		expect(calls(PARENT)[0].status).toBe('completed');
+		expect(channels.state<ChatState>(child)?.activeTurn).toBeUndefined();
+		expect(JSON.stringify(channels.state<ChatState>(child)?.turns)).toContain('OK');
+	});
+
+	it('records the hub child model and effort on its turn and attributes its usage', async () => {
+		const { channels, parent, summaries } = await reduced();
+		parent.event(taskCall({ rawInput: { name: 'worker', description: 'Says hello', prompt: 'hello', model: 'codex/terra', reasoning_effort: 'high' } }));
+		parent.event(fromChild(text('hi')));
+		parent.event(fromChild(update({ sessionUpdate: 'usage_update', used: 12, size: 100 })));
+		const child = channels.state<ChatState>(summaries()[1].resource)?.activeTurn;
+		expect(child?.message.model).toEqual({ id: 'codex/terra', config: { thinkingLevel: 'high' } });
+		expect(child?.usage).toMatchObject({ model: 'codex/terra', inputTokens: 12 });
+	});
+
+	it('does not report a failed native child as a successful turn', async () => {
+		const { parent, state, summaries } = await reduced();
+		parent.event(agentCall);
+		parent.event({ type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'agent-1', status: 'failed' } });
+		const child = state(summaries()[1].resource);
+		expect(child.turns[0].state).toBe('error');
+	});
+
+	it('routes nested native output into the nested chat without creating a duplicate', async () => {
+		const { channels, parent } = await reduced();
+		parent.event(agentCall);
+		parent.event({ type: 'update', parentToolCallId: 'agent-1', subagent: { name: 'nested' }, update: { sessionUpdate: 'tool_call', toolCallId: 'nested', title: 'Nested', kind: 'other' } });
+		parent.event({ type: 'update', parentToolCallId: 'nested', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'nested answer' } } });
+		const chats = channels.state<{ chats: Array<{ resource: string }> }>(SESSION)?.chats ?? [];
+		expect(chats).toHaveLength(3);
+		const turn = channels.state<ChatState>(chats[2].resource)?.activeTurn;
+		expect(turn?.responseParts).toContainEqual(expect.objectContaining({ kind: 'markdown', content: 'nested answer' }));
+	});
+
 	it('makes child chats read-only', async () => {
 		const { chats, parent, state, summaries } = await reduced();
 		parent.event(agentCall);
@@ -761,6 +817,7 @@ describe('AHP prompt', () => {
 			{ type: 'text', text: 'look' },
 			{ type: 'resource_link', uri: 'file:///a.ts', name: 'a.ts' },
 			{ type: 'resource', resource: { uri: 'n.txt', text: 'note', mimeType: 'text/plain' } },
+			{ type: 'image', data: 'AAAA', mimeType: 'image/png' },
 			{ type: 'text', text: 'lines 3-5 of a.ts' },
 			{ type: 'text', text: 'note' },
 		]);

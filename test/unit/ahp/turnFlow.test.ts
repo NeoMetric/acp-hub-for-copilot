@@ -70,6 +70,49 @@ const cancel = (client: AhpClient, chat: string, turnId: string): void =>
 	client.dispatch(chat, { type: 'chat/turnCancelled', turnId, duration: 0 } as unknown as StateAction);
 
 describe('AHP turns through the engine', () => {
+	it('renders Codex native sessions as linked subagent calls rather than root text', async () => {
+		const server = await start([{ adapter: mockAdapter({ id: 'codex' }), native: true }], { token: 't', models: [{ id: 'codex/mock-1', agent: 'codex', name: 'Mock' }] });
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const steps = [
+			{ sessionUpdate: '_subagent_update', subagentSessionId: 'child', name: 'worker', task: 'Say hello' },
+			{ notification: { sessionId: 'child', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'child answer' } } } },
+			{ sessionUpdate: '_subagent_update', subagentSessionId: 'child', state: 'completed' },
+		];
+		const turnId = ask(client, chat, `emit:${JSON.stringify(steps)}`);
+		await client.waitFor(has('chat/turnComplete', turnId));
+		const child = server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats[1].resource as string;
+		expect(textOf(chatState(server, child).turns[0] as never)).toBe('child answer');
+		expect(textOf(chatState(server, chat).turns[0] as never)).toBe('done');
+		const part = chatState(server, chat).turns[0].responseParts.find(part => part.kind === 'toolCall');
+		expect(part).toMatchObject({ toolCall: { toolCallId: 'native-subagent:child', status: 'completed', content: [{ type: 'subagent', resource: child, title: 'worker' }] } });
+	});
+
+	it('links a structured Codex MCP task to its actual spawning tool call', async () => {
+		const server = await start([{ adapter: mockAdapter({ id: 'codex' }), native: true }], { token: 't', models: [{ id: 'codex/mock-1', agent: 'codex', name: 'Mock' }] });
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const task = { name: 'worker', description: 'Says hello', prompt: 'turn', mode: 'sync' };
+		const turnId = ask(client, chat, `emit:${JSON.stringify([{ call: { name: 'task', arguments: task, structured: true } }])}`);
+		await client.waitFor(has('chat/turnComplete', turnId));
+		const children = server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats.slice(1);
+		expect(children).toHaveLength(1);
+		expect(children?.[0]).toMatchObject({ title: 'worker', origin: { kind: 'tool', chat, toolCallId: 'hub-1' } });
+		const part = chatState(server, chat).turns[0].responseParts.find(part => part.kind === 'toolCall');
+		expect(part).toMatchObject({ toolCall: { toolCallId: 'hub-1', content: expect.arrayContaining([{ type: 'subagent', resource: children?.[0].resource, title: 'worker', agentName: 'worker', description: 'Says hello' }]) } });
+	});
+	it('passes the chosen effort on every turn, including a reused run', async () => {
+		const server = await started();
+		const begin = vi.spyOn(server.runs, 'begin');
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		for (const effort of ['low', 'high']) {
+			const turnId = `effort-${effort}`;
+			client.dispatch(chat, { type: 'chat/turnStarted', turnId, startedAt: new Date().toISOString(), message: { text: 'hello', origin: { kind: 'user' }, model: { id: 'mock/mock-1', config: { thinkingLevel: effort } } } } as StateAction);
+			await client.waitFor(has('chat/turnComplete', turnId));
+			expect(begin.mock.calls.at(-1)?.[1]).toMatchObject({ reasoningEffort: effort });
+		}
+	});
 	it('gives the agent the rules and plugin folders', async () => {
 		const seen: Array<{ plugins?: readonly string[]; systemPromptAppend?: string }> = [];
 		const adapter = { ...mockAdapter(), sessionParams: (input: { plugins?: readonly string[]; systemPromptAppend?: string }) => { seen.push(input); return {}; } };
@@ -101,6 +144,20 @@ describe('AHP turns through the engine', () => {
 		const run = server.ahp.sessions.runOf(chat);
 		expect(run?.runId).toBeTruthy();
 		expect(run?.agentSessionId).toBe(server.runs.sessionIdOf(run?.runId as string));
+	});
+
+	it('uses the agent-generated session title without letting a child rename the parent', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const steps = [
+			{ sessionUpdate: 'session_info_update', title: 'Generated task title' },
+			{ sessionUpdate: 'tool_call', toolCallId: 'worker', subagent: { name: 'worker' } },
+			{ sessionUpdate: 'session_info_update', title: 'Child title', parentToolCallId: 'worker' },
+		];
+		const turn = ask(client, chat, `emit:${JSON.stringify(steps)}`);
+		await client.waitFor(has('chat/turnComplete', turn));
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('Generated task title');
 	});
 
 	it('asks for permission and resumes after approval', async () => {

@@ -14,6 +14,10 @@ const HOOKS: Record<string, NativeHooks> = {
 
 export type { ScannedApp } from './codexApps';
 
+export function nativeToolUpdateOf(adapter: AgentAdapter, update: Record<string, unknown>): Record<string, unknown> {
+	return HOOKS[typeIdOf(adapter)]?.toolUpdate?.(update) ?? update;
+}
+
 /** How to list the apps of an account of this agent with no model call; undefined for an agent that has none. */
 export function scanAppsOf(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined {
 	return HOOKS[typeId]?.scanApps;
@@ -35,6 +39,8 @@ export function nativeAdapterOf(adapter: AgentAdapter, toolConfig: () => Record<
 	// The descriptors are copied, not the values, so a name that follows its account record stays live.
 	return Object.defineProperties({}, {
 		...Object.getOwnPropertyDescriptors(adapter),
+		clientCapabilities: { value: { ...adapter.clientCapabilities, ...profile?.clientCapabilities }, enumerable: true },
+		toolNameOf: { value: profile?.toolNameOf ?? adapter.toolNameOf, enumerable: true },
 		launch: { value: launch, enumerable: true },
 		// An agent with no profile is called exactly as before; only a profile takes the fragment.
 		mergeConfig: { value: profile?.mergeConfig ? (settings: AgentSettings, env: Record<string, string>) => profile.mergeConfig!(settings, env, toolConfig()) : hooks.mergeConfig, enumerable: true },

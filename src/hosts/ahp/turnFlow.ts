@@ -82,6 +82,13 @@ export class TurnFlow {
 		this.translatorHooks = {
 			reply: (runId, reply) => { this.runs.reply(runId, reply); },
 			usage,
+			title: (title, context) => {
+				const state = this.sessionStateOf(context.chat);
+				const session = this.sessions.sessionOf(context.chat);
+				if (session !== undefined && state?.defaultChat === context.chat) {
+					this.apply(session, { type: 'session/titleChanged', title } as StateAction);
+				}
+			},
 			clientOf: (name, context) => ownerOfTool(this.sessionStateOf(context.chat), name),
 			terminals: this.terminals,
 			edits: this.edits,
@@ -291,7 +298,8 @@ export class TurnFlow {
 			}
 			try {
 				const prompt = handoff === undefined ? promptOf(message) : [{ type: 'text' as const, text: handoff }, ...promptOf(message)];
-				const start = this.runs.begin(runId, { prompt, model: message.model?.id, requestId: flow.turnId }, event => flow.translator.event(event), flow.controller.signal, { approval: () => this.sessions.approvalOf(chat), mode: () => this.sessions.modeOf(chat) });
+				const effort = message.model?.config?.thinkingLevel;
+				const start = this.runs.begin(runId, { prompt, model: message.model?.id, ...(typeof effort === 'string' ? { reasoningEffort: effort } : {}), requestId: flow.turnId }, event => flow.translator.event(event), flow.controller.signal, { approval: () => this.sessions.approvalOf(chat), mode: () => this.sessions.modeOf(chat) });
 				return { runId, start };
 			} catch (error) {
 				if (reopened || !(error instanceof RunError) || (error.code !== RUN_CLOSED_CODE && error.status !== 404)) {

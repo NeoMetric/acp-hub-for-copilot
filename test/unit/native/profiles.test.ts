@@ -92,6 +92,22 @@ describe('native Claude profile', () => {
 });
 
 describe('native Codex profile', () => {
+	it('shares the updated runtime pin while keeping native tools and capabilities separate', () => {
+		const adapter = native(codexAdapter);
+		expect(adapter.install).toBe(codexAdapter.install);
+		expect(adapter.install).toMatchObject({ version: '2.13.0', manifestDirectory: 'adapters/codex' });
+		expect(adapter.disableBuiltInTools?.({})).toBe(false);
+		expect(JSON.parse(codexAdapter.mergeConfig?.({}, {}).CODEX_CONFIG ?? '{}')).toMatchObject({ features: { shell_tool: false }, web_search: 'disabled' });
+		expect(adapter.clientCapabilities).toHaveProperty('subagents');
+		expect(codexAdapter.clientCapabilities).not.toHaveProperty('subagents');
+	});
+	it('recognizes structured MCP calls without changing the chat-completions adapter', () => {
+		const update = { title: 'mcp.hub.task', rawInput: { server: 'hub', tool: 'task', arguments: { name: 'worker' } }, _meta: { is_mcp_tool_call: true } };
+		expect(native(codexAdapter).toolNameOf?.(update)).toBe('mcp__hub__task');
+		expect(codexAdapter.toolNameOf?.(update)).toBeUndefined();
+		expect(native(codexAdapter).clientCapabilities).toMatchObject({ subagents: {} });
+		expect(codexAdapter.clientCapabilities).not.toHaveProperty('subagents');
+	});
 	it('launches with its home and no initial mode', () => {
 		const env = native(codexAdapter).launch(ctx()).env;
 		expect(env.CODEX_HOME).toBe(ensureCodexHome(storage));
