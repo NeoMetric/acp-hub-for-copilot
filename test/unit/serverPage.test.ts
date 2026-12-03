@@ -85,6 +85,16 @@ describe('the Settings tab', () => {
 		expect(root.innerHTML).not.toContain('tools-panel');
 	});
 
+	it('stays at Chat completions when the agent host comes back, rather than showing its apps unseen', () => {
+		const { root, sent, at, deliver } = mount({ ...STATE, agentHost: AGENT_HOST });
+		root.fire('click', at('agentHost'));
+		deliver(STATE);
+		sent.length = 0;
+		deliver({ ...STATE, agentHost: AGENT_HOST });
+		expect(pressed(root.innerHTML)).toBe('chat');
+		expect(sent).toEqual([]);
+	});
+
 	it('reaches the settings on a host with no server, agent host, models or usage', () => {
 		const { root, button, at } = mount({ agents: [], globalSettings: [{ key: 'resume.transcriptDetail', label: 'Restored chat detail', description: '', type: 'enum', value: 'full', options: ['compact', 'full'] }] });
 		expect(root.innerHTML).toContain('data-action="showSettings"');

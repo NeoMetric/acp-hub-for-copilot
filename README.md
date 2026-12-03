@@ -122,7 +122,7 @@ A key-based provider is a plain HTTP model API that you reach with an API key. I
 
 ## Settings and usage
 
-Configure each agent from its card or in `~/.acp-hub/config.json`. The cards show plan limits, cache hit rates and cache misses where the agent reports them.
+Configure each agent for chat completions in **Settings → Chat completions** or in `~/.acp-hub/config.json`; on the agent host each agent runs on its own CLI's defaults. The cards show plan limits, cache hit rates and cache misses where the agent reports them.
 
 The control page distinguishes **ACP agents**, which run local processes, from **API Key providers**, which call model APIs. Settings live on the **Settings** tab, apart from the cards: **Chat completions** holds each agent's settings for `/v1/chat/completions` only, **Agent host** holds the agent-host tools (there each agent runs on its own CLI's defaults), and **Server** holds the port and the restored-chat settings, which apply to both paths. None of them applies to API Key providers.
 

@@ -261,6 +261,10 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	function renderSettings(): string {
+		// A position the host no longer fills is left for good, so its return never shows the agent host's apps unseen.
+		if (!settingsPositionsOf(agentHost !== undefined).includes(settingsAt)) {
+			settingsAt = 'chat';
+		}
 		return renderSettingsPage({
 			position: settingsAt,
 			agents: agents.filter(agent => agent.accountOf === undefined && agent.visible),
