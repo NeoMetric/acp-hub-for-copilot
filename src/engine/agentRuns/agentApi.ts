@@ -12,7 +12,10 @@ import type { PromptSection, ToolDef, ToolResult } from '../model/chat';
 export type AgentApi = Pick<AgentClient,
 	'ensureStarted' | 'createSession' | 'resumeSession' | 'forkSession' | 'deleteSession' | 'supportsFork' | 'supportsDelete' | 'closeSession' | 'setConfigOption' | 'setSessionModel'
 	| 'prompt' | 'cancel' | 'restart' | 'stopWhenIdle' | 'hasBackgroundTasks' | 'isRunning' | 'requiresSignIn' | 'onDidChange'
-	| 'updateContext' | 'signInWithMethod' | 'dispose'>;
+	| 'updateContext' | 'signInWithMethod' | 'dispose'> & {
+	/** Reports every title the agent gives one of its sessions, also one that comes after the turn has ended. */
+	onTitle?(listener: (sessionId: string, title: string) => void): () => void;
+};
 
 /** An open endpoint of the tool bridge, which one session holds. */
 export interface BridgeEndpoint {

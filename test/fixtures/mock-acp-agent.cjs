@@ -26,6 +26,7 @@
 //   toolcard     sends a tool call and its completion as updates, then replies with "done"
 //   emit:<json>  sends each update of the JSON array in turn; an item {"write":{"path","text"}} writes that file instead, {"call":{"name","arguments"}} shows a call of the MCP tool mcp__hub__<name>, makes it and shows its result, and {"permission":<toolCall>} asks for permission and ends the steps; then replies with "done"
 //   late-<text>  waits 200 ms, then handles the prompt <text> (late-permission asks for permission late)
+//   title-after:<title>  replies with "done", ends the turn, then 50 ms later sends <title> as a session_info_update
 //   think        thinks first, then replies with "hello"
 //   turn         replies with the number of prompts the session has had, this one included
 //   tools        replies with the name and description of every MCP tool it was offered, as JSON
@@ -319,6 +320,13 @@ function handlePrompt(message) {
 	}
 	if (prompt.startsWith('emit:')) {
 		void runSteps(message, sessionId, JSON.parse(prompt.slice('emit:'.length)));
+		return;
+	}
+	if (prompt.startsWith('title-after:')) {
+		text(sessionId, 'done');
+		reply(message.id, { stopReason: 'end_turn' });
+		const title = prompt.slice('title-after:'.length);
+		setTimeout(() => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'session_info_update', title } } }), 50);
 		return;
 	}
 	if (prompt === 'think') {

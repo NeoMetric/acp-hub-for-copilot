@@ -56,6 +56,9 @@ export class TurnFlow {
 	private readonly terminals: TerminalRecorder;
 	private readonly edits: EditRecorder;
 	private readonly children: ChildChats;
+	/** The chat each top-level run answers, kept after its turns so a title the agent sends later still finds it. */
+	private readonly chatOfRun = new Map<string, string>();
+	private readonly stopTitles: () => void;
 
 	constructor(
 		private readonly sessions: Sessions,
@@ -82,18 +85,40 @@ export class TurnFlow {
 		this.translatorHooks = {
 			reply: (runId, reply) => { this.runs.reply(runId, reply); },
 			usage,
-			title: (title, context) => {
-				const state = this.sessionStateOf(context.chat);
-				const session = this.sessions.sessionOf(context.chat);
-				if (session !== undefined && state?.defaultChat === context.chat) {
-					this.apply(session, { type: 'session/titleChanged', title } as StateAction);
-				}
-			},
+			title: (title, context) => { this.titleChat(context.chat, title); },
 			clientOf: (name, context) => ownerOfTool(this.sessionStateOf(context.chat), name),
 			terminals: this.terminals,
 			edits: this.edits,
 			...this.children.hooks,
 		};
+		this.stopTitles = this.runs.onTitle((runId, title) => {
+			const chat = this.chatOfRun.get(runId);
+			if (chat !== undefined) {
+				this.titleChat(chat, title);
+			}
+		});
+	}
+
+	/** Names the session and its default chat after the agent's title; the title of any other chat leaves both alone. */
+	private titleChat(chat: string, title: string): void {
+		const state = this.sessionStateOf(chat);
+		const session = this.sessions.sessionOf(chat);
+		if (session === undefined || state?.defaultChat !== chat) {
+			return;
+		}
+		if (state.title !== title) {
+			this.apply(session, { type: 'session/titleChanged', title } as StateAction);
+		}
+		this.renameChat(session, chat, title);
+	}
+
+	/** Gives a chat a title in both places a client reads it: the chat's own state and its summary in the session. */
+	private renameChat(session: string, chat: string, title: string): void {
+		// The protocol has no chat action for a title; the summary change announces it, and the session is saved after it.
+		this.channels.update<ChatState>(chat, state => state.title === title ? state : { ...state, title });
+		if (this.channels.state<SessionState>(session)?.chats.find(summary => summary.resource === chat)?.title !== title) {
+			this.apply(session, { type: 'session/chatUpdated', chat, changes: { title } } as unknown as StateAction);
+		}
 	}
 
 	/** The turn of a chat that is running now, and the run that answers its requests. */
@@ -124,6 +149,7 @@ export class TurnFlow {
 
 	/** Stops every running turn; the host is going away. */
 	dispose(): void {
+		this.stopTitles();
 		for (const flow of this.flows.values()) {
 			flow.cancelled = true;
 			flow.translator.cancel();
@@ -200,6 +226,11 @@ export class TurnFlow {
 
 	private disposed(chats: readonly string[]): void {
 		this.children.forget(chats);
+		for (const [runId, chat] of this.chatOfRun) {
+			if (chats.includes(chat)) {
+				this.chatOfRun.delete(runId);
+			}
+		}
 		for (const chat of chats) {
 			const flow = this.flows.get(chat);
 			if (flow) {
@@ -221,7 +252,7 @@ export class TurnFlow {
 		this.flows.set(chat, flow);
 		const first = (this.channels.state<ChatState>(chat)?.turns.length ?? 0) === 0;
 		if (first) {
-			this.titleFrom(session, message);
+			this.titleFrom(session, chat, message);
 		}
 		flow.done = this.drive(flow, event, previous?.done);
 		return flow.done;
@@ -235,11 +266,12 @@ export class TurnFlow {
 		}
 	}
 
-	private titleFrom(session: string, message: Message): void {
+	private titleFrom(session: string, chat: string, message: Message): void {
 		try {
 			const title = message.text.slice(0, TITLE_LENGTH).trim();
 			if (title !== '' && this.channels.has(session)) {
 				this.channels.apply(session, { type: 'session/titleChanged', title } as StateAction);
+				this.renameChat(session, chat, title);
 			}
 		} catch (error) {
 			this.log(`Could not title the session ${session}: ${errorText(error)}`, 'debug');
@@ -257,6 +289,7 @@ export class TurnFlow {
 			}
 			const run = await this.begin(flow, chat, session, message);
 			flow.runId = run.runId;
+			this.chatOfRun.set(run.runId, chat);
 			flow.translator.runId = run.runId;
 			const finished = run.start();
 			if (flow.cancelled) {

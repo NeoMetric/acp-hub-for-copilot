@@ -141,6 +141,8 @@ describe('AHP turns through the engine', () => {
 		expect(state.activeTurn).toBeUndefined();
 		expect(textOf(state.turns[0] as never)).toBe('hello');
 		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('hello');
+		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats.find(summary => summary.resource === chat)?.title).toBe('hello');
+		expect(state.title).toBe('hello');
 		const run = server.ahp.sessions.runOf(chat);
 		expect(run?.runId).toBeTruthy();
 		expect(run?.agentSessionId).toBe(server.runs.sessionIdOf(run?.runId as string));
@@ -157,7 +159,25 @@ describe('AHP turns through the engine', () => {
 		];
 		const turn = ask(client, chat, `emit:${JSON.stringify(steps)}`);
 		await client.waitFor(has('chat/turnComplete', turn));
-		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('Generated task title');
+		const session = server.ahp.channels.state<SessionState>('ahp-session:/s1');
+		expect(session?.title).toBe('Generated task title');
+		expect(session?.chats.find(summary => summary.resource === chat)?.title).toBe('Generated task title');
+		expect(chatState(server, chat).title).toBe('Generated task title');
+	});
+
+	it('takes a title the agent sends after the turn has ended', async () => {
+		const server = await start([{ adapter: mockAdapter(), native: true }], { token: 't', models: MODELS });
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const turn = ask(client, chat, 'title-after:Capital of France');
+		await client.waitFor(has('chat/turnComplete', turn));
+		await client.waitFor(actions => actions.some(({ action }) => action.type === 'session/chatUpdated' && (action as unknown as { changes: { title?: string } }).changes.title === 'Capital of France'));
+		const session = server.ahp.channels.state<SessionState>('ahp-session:/s1');
+		expect(session?.title).toBe('Capital of France');
+		expect(session?.chats.find(summary => summary.resource === chat)?.title).toBe('Capital of France');
+		expect(chatState(server, chat).title).toBe('Capital of France');
+		const { snapshot } = await client.call<{ snapshot: { state: ChatState } }>('subscribe', { channel: chat });
+		expect(snapshot.state.title).toBe('Capital of France');
 	});
 
 	it('asks for permission and resumes after approval', async () => {

@@ -61,6 +61,14 @@ export class ChannelStore {
 		return this.record({ channel: uri, action, serverSeq: ++this.seq, origin });
 	}
 
+	/** Changes a channel's state without an action, for a field the protocol announces only on another channel. */
+	update<T>(uri: string, change: (state: T) => T): void {
+		const channel = this.channels.get(uri);
+		if (channel) {
+			channel.state = change(channel.state as T);
+		}
+	}
+
 	reject(uri: string, action: StateAction, origin: Origin, reason: string): ActionEnvelope {
 		return this.record({ channel: uri, action, serverSeq: ++this.seq, origin, rejectionReason: reason });
 	}

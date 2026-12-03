@@ -198,6 +198,7 @@ export class RunService {
 	private readonly runs = new Map<string, Run>();
 	private readonly sweeper: NodeJS.Timeout;
 	private readonly idleWaiters: Array<{ readonly agentKey: string; readonly resolve: () => void }> = [];
+	private readonly titleListeners = new Set<(runId: string, title: string) => void>();
 	/** The subagent tools of every run, served for the runs they belong to. */
 	readonly subagents: SubagentService;
 
@@ -290,7 +291,16 @@ export class RunService {
 				model: input.model, agentModel: target.agentModel,
 				turns: 0, requests: 0, turn: undefined, changed: false, closed: false, lastActive: this.now(),
 			};
-			changes = agent.onDidChange(() => { created.changed = true; });
+			const changed = agent.onDidChange(() => { created.changed = true; });
+			const sessionId = session.sessionId;
+			const titled = agent.onTitle?.((titledSession, title) => {
+				if (titledSession === sessionId) {
+					for (const listener of [...this.titleListeners]) {
+						listener(id, title);
+					}
+				}
+			});
+			changes = { dispose: () => { changed.dispose(); titled?.(); } };
 			run = created;
 			this.deps.store.start({ runId: id, agent: target.key, model: input.model, preset: input.preset });
 			this.runs.set(id, created);
@@ -305,6 +315,12 @@ export class RunService {
 			}
 			throw error;
 		}
+	}
+
+	/** Reports every title the agent gives a run's session, whether or not a turn is running. */
+	onTitle(listener: (runId: string, title: string) => void): () => void {
+		this.titleListeners.add(listener);
+		return () => { this.titleListeners.delete(listener); };
 	}
 
 	/** Starts one turn and streams its events to `emit`; settles when the turn has ended. */
