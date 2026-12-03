@@ -370,6 +370,23 @@ describe('AHP turns through the engine', () => {
 			expect(chatState(server, chat).queuedMessages?.map(entry => entry.id)).toEqual(['q5', 's1']);
 		});
 
+		it('starts the queued message, not a steering entry ahead of it, when a turn completes', async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const first = ask(client, chat, 'late-turn');
+			await client.waitFor(has('chat/turnStarted', first));
+			client.dispatch(chat, { type: 'chat/pendingMessageSet', kind: 'steering', id: 's2', message: { text: 'steer me', origin: { kind: 'user' } } } as unknown as StateAction);
+			queue(client, chat, 'q6');
+			await client.waitFor(actions => actions.filter(({ action }) => action.type === 'chat/pendingMessageSet').length === 2);
+			await client.waitFor(actions => actions.filter(({ action }) => action.type === 'chat/turnComplete').length === 2);
+			await noMore();
+			expect(startedFor(client, 'q6')).toHaveLength(1);
+			const turns = client.actions().filter(({ action }) => action.type === 'chat/turnStarted').map(({ action }) => action as unknown as { message: { text: string }; queuedMessageId?: string });
+			expect(turns.some(turn => turn.message.text === 'steer me' || turn.queuedMessageId === 's2')).toBe(false);
+			expect(chatState(server, chat).queuedMessages?.map(entry => entry.id)).toEqual(['s2']);
+		});
+
 		it('a failed turn starts no queued message', async () => {
 			const server = await started();
 			const client = await open(server);

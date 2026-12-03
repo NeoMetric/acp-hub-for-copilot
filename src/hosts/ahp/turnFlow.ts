@@ -162,7 +162,7 @@ export class TurnFlow {
 		hooks.onClientToolComplete = event => this.clientToolCompleted(event);
 		hooks.onPendingMessageSet = event => {
 			// Only a queued message starts a turn; a steering message is left alone.
-			if ((event.action as unknown as { kind?: string }).kind === 'queued') {
+			if (event.action.type === 'chat/pendingMessageSet' && event.action.kind === 'queued') {
 				this.consumeQueued(event.chat);
 			}
 		};
@@ -224,8 +224,9 @@ export class TurnFlow {
 	/** Starts the chat's first queued message when nothing else is running on it. */
 	consumeQueued(chat: string): void {
 		const state = this.channels.state<ChatState>(chat);
-		const first = state?.queuedMessages?.[0];
-		if (!first || this.flows.has(chat) || state.activeTurn || state.interactivity === 'read-only') {
+		// An entry without a kind is a queued one; steering entries sit in the same list and are never started.
+		const first = state?.queuedMessages?.find(entry => (entry.kind ?? 'queued') === 'queued');
+		if (!state || !first || this.flows.has(chat) || state.activeTurn || state.interactivity === 'read-only') {
 			return;
 		}
 		this.startTurn(chat, first.message, first.id);
