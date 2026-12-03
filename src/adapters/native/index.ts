@@ -4,7 +4,7 @@ import { claudeNativeHooks } from './claude';
 import { codexNativeHooks } from './codex';
 import type { ScannedApp } from './codexApps';
 import { googleNativeHooks } from './google';
-import type { NativeHooks } from './hooks';
+import type { NativeHooks, NativeSubagents } from './hooks';
 
 const HOOKS: Record<string, NativeHooks> = {
 	claude: claudeNativeHooks,
@@ -16,6 +16,11 @@ export type { ScannedApp } from './codexApps';
 
 export function nativeToolUpdateOf(adapter: AgentAdapter, update: Record<string, unknown>): Record<string, unknown> {
 	return HOOKS[typeIdOf(adapter)]?.toolUpdate?.(update) ?? update;
+}
+
+/** How to find the agent's own subagents; undefined for an agent that names them over ACP, or has none. */
+export function nativeSubagentsOf(adapter: AgentAdapter): NativeSubagents | undefined {
+	return HOOKS[typeIdOf(adapter)]?.subagents;
 }
 
 /** How to list the apps of an account of this agent with no model call; undefined for an agent that has none. */

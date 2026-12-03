@@ -1,5 +1,6 @@
 import type { LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { googleAdapter, googleLaunchSpec } from '../google';
+import { googleSubagents } from './googleSubagents';
 import type { NativeHooks } from './hooks';
 
 /** Both settings forced so that no custom agent file is written or named: the CLI runs its own agent. */
@@ -19,4 +20,5 @@ export const googleNativeHooks: NativeHooks = {
 	launch,
 	mergeConfig: googleAdapter.mergeConfig,
 	sessionParams,
+	subagents: googleSubagents,
 };

@@ -13,4 +13,19 @@ export interface NativeHooks extends Pick<AgentAdapter, 'launch'> {
 	sessionParams?(options: SessionParamsInput, tools?: Record<string, unknown>): Record<string, unknown>;
 	/** Lists the account's apps with no model call; only an agent that has apps takes it. */
 	scanApps?(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]>;
+	/** Finds the agent's own subagents, for an agent that names them nowhere on ACP. */
+	subagents?: NativeSubagents;
+}
+
+export interface FoundSubagent {
+	sessionId: string;
+	name?: string;
+	task?: string;
+}
+
+export interface NativeSubagents {
+	/** For an update completing a call that started one of the agent's own subagents, that subagent; undefined (not a promise) for any other update. */
+	childOf(parentSessionId: string, update: Readonly<Record<string, unknown>>, claimed: ReadonlySet<string>): Promise<FoundSubagent | undefined> | undefined;
+	/** Whether the subagent has stopped and waits for a message. */
+	stopped(childSessionId: string): Promise<boolean>;
 }
