@@ -51,33 +51,35 @@ The Antigravity extension shows all of it, so the agent does expose it; the hub 
 
 ## Design
 
-**Agent knowledge** lives in `src/adapters/native/google.ts` (AHP-only), as new optional `NativeHooks`:
+**Agent knowledge** lives in `src/adapters/native/googleSubagents.ts` (AHP-only), as a new optional `NativeHooks`
+member `subagents`:
 
-- `subagentOf(update, toolName)`: for `invoke_subagent`, `{ name: Role, task: Prompt }`. `nativeAdapterOf`
-  copies it like `toolNameOf`.
-- `childSessionOf(parentSessionId, update)`: for a completed `invoke_subagent`, the child id read from the parent's
+- `childOf(parentSessionId, update, claimed)`: for a completed `invoke_subagent`, `{ sessionId, name: Role,
+  task: Prompt }`, where the child id is read from the parent's
   transcript tail. It matches the `GENERIC` step that follows the planner step holding a call with the same
   arguments, skipping ids already claimed, so calls with identical arguments are taken in step order. It retries
   briefly (up to about 3 s) and gives up when nothing matches.
-- `childStopped(childSessionId)`: whether the child's transcript ends in a model step with no tool calls.
+- `stopped(childSessionId)`: whether the child's transcript ends in a model step with no tool calls.
 
 **Routing** lives in `src/engine/agentRuns` (`NativeClient`, `NativeSessionUpdates`):
 
 1. When a completed `invoke_subagent` update arrives, the native client holds that completion back and asks
-   `childSessionOf`. With no child, it releases the completion unchanged, which is today's behaviour.
+   `childOf`. With no child, it releases the completion unchanged, which is today's behaviour, and no card is made.
 2. With a child, it registers the child in `NativeSessionUpdates` under the **agent's own call id** (no synthesized
-   call). It then sends `session/load` and buffers the child's notifications until the load answers.
+   call) and sends a `tool_call_update` for that call carrying `subagent: { name, task }`, which makes the card. It
+   then sends `session/load` with the parent's `cwd` and `mcpServers`, and buffers the child's notifications until
+   the load answers.
 3. It routes a `config_option_update` built from the load result's `configOptions` first, then the buffered and live
    child updates, all with `parentToolCallId` = the call id. The child chat learns model and effort before its turn
    starts, as it does for Codex.
-4. When the child's updates go quiet and `childStopped` is true, it releases the held completion. The parent
+4. When the child's updates go quiet and `stopped` is true, it releases the held completion. The parent
    turn's end releases it in any case. A child that speaks again later gets a new turn in the same chat, as other
    native children do.
 5. A cancel of the parent also sends `session/cancel` to its loaded children, best effort. Closing the parent
    session forgets them.
 
 **Wire and host:**
-- `subagentOf`'s return type and `RunEventWire`'s `subagent` gain an optional `task`.
+- `RunEventWire`'s `subagent` gains an optional `task`, which `RunService` copies from a reported `update.subagent`.
 - `ChildChats.note` takes `event.subagent.task` before `input.prompt` as the first turn's message.
 - Nothing else changes in `src/hosts/ahp`: the card, the child chat and its first turn use the same spec actions as
   Claude's and Codex's children (a child chat with a tool origin, the subagent content block, and `chat/turnStarted`
@@ -91,6 +93,6 @@ The Antigravity extension shows all of it, so the agent does expose it; the hub 
 
 ## Left to the builder
 
-- The exact quiet interval before checking `childStopped`, and the retry timing of `childSessionOf`.
+- The exact quiet interval before checking `stopped`, and the retry timing of `childOf`.
 - The tests: transcript parsing on fixtures cut from the probe logs, and the routing order (config first, buffered
   replay, held completion) with a fake agent.
