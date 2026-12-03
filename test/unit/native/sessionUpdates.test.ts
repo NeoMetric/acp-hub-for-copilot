@@ -40,4 +40,15 @@ describe('native ACP subagent sessions', () => {
 		updates.route({ sessionId: 'root', update: { sessionUpdate: 'subagent_spawned', subagentSessionId: 'child', name: 'worker' } });
 		expect(updates.route({ sessionId: 'root', update: { sessionUpdate: 'subagent_state_update', subagentSessionId: 'child', state: 'failed' } })[0].update).toMatchObject({ status: 'failed' });
 	});
+
+	it('adopts a child under a call the agent made itself', () => {
+		const updates = new NativeSessionUpdates();
+		updates.adopt('child', 'root', 'inv-1');
+		expect(updates.route({ sessionId: 'child', update: { sessionUpdate: 'agent_message_chunk' } })).toEqual([
+			{ sessionId: 'root', update: { sessionUpdate: 'agent_message_chunk', parentToolCallId: 'inv-1' } },
+		]);
+		expect(updates.childrenOf('root')).toEqual(['child']);
+		updates.forget('root');
+		expect(updates.childrenOf('root')).toEqual([]);
+	});
 });

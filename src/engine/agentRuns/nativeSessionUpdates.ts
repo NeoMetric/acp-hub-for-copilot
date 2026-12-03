@@ -50,6 +50,16 @@ export class NativeSessionUpdates {
 		return child ? { ...request, sessionId: child.root, toolCall: { ...request.toolCall, parentToolCallId: child.callId } } : request;
 	}
 
+	/** Routes a child's updates under a call the agent made itself, which already stands for the child. */
+	adopt(childId: string, parentSessionId: string, callId: string): void {
+		this.children.set(childId, { root: this.children.get(parentSessionId)?.root ?? parentSessionId, parent: parentSessionId, callId });
+	}
+
+	/** The children routed through a root session. */
+	childrenOf(rootSessionId: string): string[] {
+		return [...this.children].filter(([, child]) => child.root === rootSessionId).map(([id]) => id);
+	}
+
 	forget(sessionId: string): void {
 		for (const [id, child] of this.children) {
 			if (child.root === sessionId) {
