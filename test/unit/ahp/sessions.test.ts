@@ -5,6 +5,7 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachAhp } from '../../../src/hosts/ahp/endpoint';
 import { ROOT, type ChatState, type SessionConfigSchema, type SessionState, type SessionSummary } from '../../../src/hosts/ahp/protocol';
@@ -554,5 +555,59 @@ describe('AHP sessions', () => {
 		await client.waitFor(actions => actions.some(action => action.rejectionReason !== undefined));
 		expect(client.actions().find(action => action.rejectionReason)?.rejectionReason).toBe('Only the host sends this action.');
 		expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.lifecycle).not.toBe('failed');
+	});
+
+	describe('createChat', () => {
+		let folder = '';
+		const chatsOf = (server: RunningServer): SessionState['chats'] => server.ahp.channels.state<SessionState>('ahp-session:/s1')?.chats ?? [];
+
+		async function withSession(): Promise<{ server: RunningServer; client: AhpClient }> {
+			const server = await start([{ adapter: mockAdapter() }], { token: 't', models: [{ id: 'mock/mock-1', agent: 'mock', name: 'Mock 1' }] });
+			const client = await open(server);
+			folder = pathToFileURL(server.root).href;
+			await create(client, 'ahp-session:/s1', { workingDirectories: [folder] });
+			await snapshotOf<SessionState>(client, 'ahp-session:/s1');
+			return { server, client };
+		}
+
+		it('adds a plain peer chat', async () => {
+			const { server, client } = await withSession();
+			await client.call('createChat', { channel: 'ahp-session:/s1', chat: 'ahp-chat:/peer', title: 'Side work' });
+
+			const added = chatsOf(server).find(chat => chat.resource === 'ahp-chat:/peer');
+			expect(added).toMatchObject({ title: 'Side work', origin: { kind: 'user' } });
+			expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')).toMatchObject({ title: 'Side work', origin: { kind: 'user' }, workingDirectories: [folder], turns: [] });
+			expect(client.actions().some(({ action }) => action.type === 'session/chatAdded')).toBe(true);
+		});
+
+		it('titles a peer chat New chat when none is given', async () => {
+			const { server, client } = await withSession();
+			await client.call('createChat', { channel: 'ahp-session:/s1', chat: 'ahp-chat:/peer' });
+			expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.title).toBe('New chat');
+		});
+
+		it('starts the first turn of a chat created with an initialMessage', async () => {
+			const { server, client } = await withSession();
+			await client.call('createChat', { channel: 'ahp-session:/s1', chat: 'ahp-chat:/peer', initialMessage: { text: 'hello', origin: { kind: 'user' } } });
+			// The turn starts as the chat is added, so it cannot be subscribed to first; its state shows it ran.
+			await vi.waitFor(() => expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.turns).toHaveLength(1));
+			expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.turns[0]).toMatchObject({ state: 'complete', message: { text: 'hello' } });
+			expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('New session');
+		});
+
+		it('refuses source, workingDirectories, an unknown provider, an unknown session and a used chat URI', async () => {
+			const { server, client } = await withSession();
+			const refused: object[] = [
+				{ channel: 'ahp-session:/s1', chat: 'ahp-chat:/a', source: { kind: 'fork', chat: chatsOf(server)[0].resource, turnId: 't' } },
+				{ channel: 'ahp-session:/s1', chat: 'ahp-chat:/b', workingDirectories: [folder] },
+				{ channel: 'ahp-session:/s1', chat: 'ahp-chat:/c', provider: 'claude' },
+				{ channel: 'ahp-session:/none', chat: 'ahp-chat:/d' },
+				{ channel: 'ahp-session:/s1', chat: chatsOf(server)[0].resource },
+			];
+			for (const params of refused) {
+				await expect(client.call('createChat', params)).rejects.toMatchObject({ code: -32602 });
+			}
+			expect(chatsOf(server)).toHaveLength(1);
+		});
 	});
 });

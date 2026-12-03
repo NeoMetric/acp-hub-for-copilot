@@ -147,6 +147,11 @@ export class TurnFlow {
 		hooks.onClientToolComplete = event => this.clientToolCompleted(event);
 		hooks.onPendingMessageSet = event => this.consumeQueued(event.chat);
 		hooks.onSessionDisposed = (_session, chats) => this.disposed(chats);
+		hooks.onChatCreated = (_session, chat, initialMessage) => {
+			if (initialMessage) {
+				this.startTurn(chat, initialMessage);
+			}
+		};
 	}
 
 	/** The chat a top-level run answers. */

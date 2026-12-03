@@ -15,6 +15,7 @@ export function rootAgentsOf(runs: RunService, windows?: ContextWindows): AgentI
 		provider: HUB_PROVIDER,
 		displayName: 'ACP Hub',
 		description: '',
+		capabilities: { multipleChats: {} },
 		models: runs.models().map(model => {
 			const contextWindow = windows?.of(model.id);
 			return {

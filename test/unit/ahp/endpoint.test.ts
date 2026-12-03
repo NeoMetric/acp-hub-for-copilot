@@ -58,7 +58,7 @@ describe('the AHP endpoint', () => {
 		const [snapshot] = result.snapshots;
 		expect(snapshot.resource).toBe(ROOT);
 		expect(snapshot.state.agents).toEqual([{
-			provider: 'hub', displayName: 'ACP Hub', description: '',
+			provider: 'hub', displayName: 'ACP Hub', description: '', capabilities: { multipleChats: {} },
 			models: [{ id: 'mock/mock-1', name: 'mock/Mock One', provider: 'hub' }, { id: 'other/x', name: 'other/Other', provider: 'hub' }],
 		}]);
 	});

@@ -11,7 +11,7 @@ import type { RunService } from '../../engine/agentRuns/RunService';
 import type { ChannelStore } from './channels';
 import { INVALID_PARAMS, NOT_FOUND, RpcError, type AhpConnection } from './connection';
 import {
-	loadClientDispatchable, ROOT, type ActionEnvelope, type ChatState, type SessionConfigSchema, type SessionState,
+	loadClientDispatchable, ROOT, type ActionEnvelope, type ChatState, type Message, type SessionConfigSchema, type SessionState,
 	type SessionSummary, type StateAction, type TerminalState
 } from './protocol';
 import { CONTENT_SCHEME } from './edits';
@@ -122,6 +122,8 @@ export interface SessionHooks {
 	check?(event: Omit<ClientActionEvent, 'envelope'>): string | undefined;
 	/** Called when a session is disposed, before its runs are closed. */
 	onSessionDisposed?(session: string, chats: readonly string[]): void;
+	/** Called when a client's `createChat` has added a chat; `initialMessage` is the message it was created with. */
+	onChatCreated?(session: string, chat: string, initialMessage: Message | undefined): void;
 	onTurnStarted?: ClientActionHook;
 	onTurnCancelled?: ClientActionHook;
 	onConfirmed?: ClientActionHook;
@@ -250,6 +252,7 @@ export class Sessions {
 		const { handlers } = this.host;
 		handlers.set('resolveSessionConfig', (_connection, params) => Promise.resolve(this.resolveConfig(params)));
 		handlers.set('createSession', (_connection, params) => Promise.resolve(this.create(params)));
+		handlers.set('createChat', (_connection, params) => Promise.resolve(this.createChat(params)));
 		handlers.set('listSessions', () => Promise.resolve({ items: this.list() }));
 		handlers.set('fetchTurns', (_connection, params) => Promise.resolve(this.fetchTurns(params)));
 		handlers.set('disposeSession', (_connection, params) => this.dispose(params));
@@ -300,8 +303,32 @@ export class Sessions {
 	/** Adds a chat to the session of `parentChat` and tells its clients. */
 	addChat(parentChat: string, chat: ChatState): void {
 		const session = this.sessionOfChat.get(parentChat);
-		const entry = session === undefined ? undefined : this.entries.get(session);
-		if (!entry || session === undefined) {
+		if (session !== undefined) {
+			this.attachChat(session, chat);
+		}
+	}
+
+	/** Adds a chat a client could have made itself (origin `user`, idle) to the session and tells its clients; returns its URI. */
+	addPeerChat(session: string, options: { resource: string; title?: string; config?: Record<string, unknown> }): string {
+		const state = this.host.channels.state<SessionState>(session);
+		if (!this.entries.has(session) || !state) {
+			throw new RpcError(INVALID_PARAMS, `Unknown session ${session}`);
+		}
+		if (this.host.channels.has(options.resource)) {
+			throw new RpcError(INVALID_PARAMS, `The chat ${options.resource} already exists.`);
+		}
+		const chat = {
+			resource: options.resource, title: options.title ?? 'New chat', status: 1, modifiedAt: new Date().toISOString(),
+			origin: { kind: 'user' }, provider: HUB_PROVIDER, workingDirectories: [...(state.workingDirectories ?? [])], turns: [],
+			config: { values: options.config ?? {} },
+		} as unknown as ChatState;
+		this.attachChat(session, chat);
+		return options.resource;
+	}
+
+	private attachChat(session: string, chat: ChatState): void {
+		const entry = this.entries.get(session);
+		if (!entry) {
 			return;
 		}
 		this.host.channels.create(chat.resource, 'chat', chat);
@@ -310,8 +337,35 @@ export class Sessions {
 		const summary = {
 			resource: chat.resource, title: chat.title, status: chat.status, modifiedAt: chat.modifiedAt, origin: chat.origin,
 			...(chat.interactivity === undefined ? {} : { interactivity: chat.interactivity }),
+			...(chat.provider === undefined ? {} : { provider: chat.provider }),
+			...(chat.workingDirectories === undefined ? {} : { workingDirectories: chat.workingDirectories }),
 		};
 		this.host.channels.apply(session, { type: 'session/chatAdded', summary } as unknown as StateAction);
+	}
+
+	private createChat(params: Record<string, unknown>): null {
+		const { channel, chat, source, workingDirectories, provider, title, initialMessage } = params;
+		if (typeof channel !== 'string' || !this.entries.has(channel)) {
+			throw new RpcError(INVALID_PARAMS, `Unknown session ${String(channel)}`);
+		}
+		if (typeof chat !== 'string' || chat === '') {
+			throw new RpcError(INVALID_PARAMS, 'createChat needs a chat.');
+		}
+		if (source !== undefined) {
+			throw new RpcError(INVALID_PARAMS, 'The agent does not advertise fork or side chats.');
+		}
+		if (workingDirectories !== undefined) {
+			throw new RpcError(INVALID_PARAMS, 'The agent does not advertise multiple working directories.');
+		}
+		if (provider !== undefined && provider !== HUB_PROVIDER) {
+			throw new RpcError(INVALID_PARAMS, `No agent for provider ${String(provider)}`);
+		}
+		this.addPeerChat(channel, { resource: chat, ...(typeof title === 'string' && title !== '' ? { title } : {}) });
+		this.persist(channel);
+		if (typeof initialMessage === 'object' && initialMessage !== null) {
+			this.hooks.onChatCreated?.(channel, chat, initialMessage as Message);
+		}
+		return null;
 	}
 
 	/** The session a chat belongs to. */

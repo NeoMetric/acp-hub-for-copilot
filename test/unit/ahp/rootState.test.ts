@@ -18,6 +18,11 @@ describe('the AHP root agents', () => {
 			} });
 		}
 	});
+	it('advertises multipleChats on the hub agent', () => {
+		const runs = { models: () => [] } as unknown as RunService;
+		expect(rootAgentsOf(runs)[0].capabilities).toEqual({ multipleChats: {} });
+	});
+
 	it('offers one ACP Hub agent holding every model under its prefix', () => {
 		const runs = {
 			models: () => [
@@ -29,7 +34,7 @@ describe('the AHP root agents', () => {
 
 		expect(HUB_PROVIDER).toBe('hub');
 		expect(rootAgentsOf(runs)).toEqual([{
-			provider: 'hub', displayName: 'ACP Hub', description: '',
+			provider: 'hub', displayName: 'ACP Hub', description: '', capabilities: { multipleChats: {} },
 			models: [
 				{ id: 'claude/sonnet', name: 'claude/Sonnet', provider: 'hub' },
 				{ id: 'codex/gpt-6', name: 'codex/GPT-6', provider: 'hub' },
