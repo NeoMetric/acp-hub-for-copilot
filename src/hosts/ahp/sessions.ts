@@ -5,6 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import type { ClientFolders, PickerNames } from '../../core/clientFolders';
 import type { RunService } from '../../engine/agentRuns/RunService';
 import type { ChannelStore } from './channels';
@@ -28,6 +29,9 @@ const HOST_ONLY = 'Only the host sends this action.';
 
 /** The chat actions after which a session is written to the store; deltas and the like are left out. */
 const PERSISTED_CHAT_ACTIONS = new Set(['chat/turnStarted', 'chat/turnComplete', 'chat/turnCancelled', 'chat/error', 'chat/turnsLoaded', 'chat/configChanged']);
+
+/** The summary fields that never change, which `root/sessionSummaryChanged` leaves out. */
+const SUMMARY_IDENTITY = new Set(['resource', 'provider', 'createdAt']);
 
 // SessionStatus is a bit field (a const enum in the package, so its values are repeated here).
 const STATUS_ERROR = 2;
@@ -229,6 +233,8 @@ export class Sessions {
 	private readonly store: AhpSessionStore;
 	private readonly plugins: PluginLoader;
 	private readonly entries = new Map<string, Entry>();
+	/** The summary of each session as the clients were last told it, by `root/sessionAdded` or `root/sessionSummaryChanged`. */
+	private readonly announced = new Map<string, SessionSummary>();
 	private readonly sessionOfChat = new Map<string, string>();
 	private order = 0;
 
@@ -445,16 +451,35 @@ export class Sessions {
 			runs: record.runs, contents, pickers: record.pickers ?? NEUTRAL_PICKERS,
 		});
 		this.persist(record.resource);
+		this.announced.set(record.resource, this.summaryOf(this.entries.get(record.resource) as Entry));
 	}
 
 	private persistAfter(envelope: ActionEnvelope): void {
 		if (this.entries.has(envelope.channel)) {
 			this.persist(envelope.channel);
+			this.announce(envelope.channel);
 			return;
 		}
 		const session = this.sessionOfChat.get(envelope.channel);
 		if (session !== undefined && PERSISTED_CHAT_ACTIONS.has(envelope.action.type)) {
 			this.persist(session);
+			this.announce(session);
+		}
+	}
+
+	/** Tells every client the fields of a session's summary that changed since they were last told it. */
+	private announce(resource: string): void {
+		const entry = this.entries.get(resource);
+		const before = this.announced.get(resource);
+		if (!entry || !before) {
+			return;
+		}
+		const summary = this.summaryOf(entry);
+		const changes = Object.fromEntries(Object.entries(summary).filter(([key, value]) =>
+			!SUMMARY_IDENTITY.has(key) && !isDeepStrictEqual(value, (before as unknown as Record<string, unknown>)[key])));
+		this.announced.set(resource, summary);
+		if (Object.keys(changes).length > 0) {
+			this.notify('root/sessionSummaryChanged', { channel: ROOT, session: resource, changes });
 		}
 	}
 
@@ -541,7 +566,9 @@ export class Sessions {
 		this.entries.set(resource, { resource, createdAt: now, order: this.order++, chats: [chatUri], terminals: [], runs: {}, contents: {}, pickers });
 		this.sessionOfChat.set(chatUri, resource);
 		this.persist(resource);
-		this.notify('root/sessionAdded', { channel: ROOT, summary: this.summaryOf(this.entries.get(resource) as Entry) });
+		const summary = this.summaryOf(this.entries.get(resource) as Entry);
+		this.announced.set(resource, summary);
+		this.notify('root/sessionAdded', { channel: ROOT, summary });
 		setImmediate(() => {
 			if (this.entries.has(resource) && channels.state<SessionState>(resource)?.lifecycle === 'creating' as SessionState['lifecycle']) {
 				channels.apply(resource, { type: 'session/ready' } as StateAction);
@@ -563,6 +590,15 @@ export class Sessions {
 			resource: entry.resource, provider: session.provider, title: session.title, status: session.status,
 			...(session.activity === undefined ? {} : { activity: session.activity }),
 			workingDirectories: session.workingDirectories, createdAt: entry.createdAt, modifiedAt: this.modifiedAtOf(entry),
+			chats: session.chats.map(chat => ({
+				resource: chat.resource, title: chat.title,
+				...(chat.origin === undefined ? {} : { origin: chat.origin }),
+				...(chat.interactivity === undefined ? {} : { interactivity: chat.interactivity }),
+				...(chat.provider === undefined ? {} : { provider: chat.provider }),
+				...(chat.status === undefined ? {} : { status: chat.status }),
+				...(chat.changes === undefined ? {} : { changes: chat.changes }),
+			})),
+			...(session.defaultChat === undefined ? {} : { defaultChat: session.defaultChat }),
 		};
 	}
 
@@ -606,6 +642,7 @@ export class Sessions {
 			}
 		}
 		this.entries.delete(resource);
+		this.announced.delete(resource);
 		try {
 			this.store.remove(resource);
 		} catch (error) {

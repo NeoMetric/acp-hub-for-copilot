@@ -211,6 +211,38 @@ describe('AHP sessions', () => {
 		expect(client.notifications().map(notice => notice.method)).toContain('root/sessionAdded');
 	});
 
+	it('announces a changed session summary to the root channel, with only the fields that changed', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		await tick();
+		const changes = (): unknown[] => client.notifications().filter(notice => notice.method === 'root/sessionSummaryChanged').map(notice => notice.params);
+		const before = changes().length;
+
+		server.ahp.channels.apply('ahp-session:/s1', { type: 'session/titleChanged', title: 'Named' } as never);
+		await tick();
+		expect(changes().slice(before)).toEqual([{ channel: ROOT, session: 'ahp-session:/s1', changes: { title: 'Named' } }]);
+
+		server.ahp.channels.apply('ahp-session:/s1', { type: 'session/titleChanged', title: 'Named' } as never);
+		await tick();
+		expect(changes().slice(before)).toHaveLength(1);
+	});
+
+	it('sends the chat catalog with a summary change when a chat changes', async () => {
+		const server = await started();
+		const client = await open(server);
+		await create(client, 'ahp-session:/s1', { workingDirectories: ['file:///C:/w'] });
+		await tick();
+		const chat = server.ahp.channels.state<SessionState>('ahp-session:/s1')?.defaultChat as string;
+		const before = client.notifications().length;
+
+		server.ahp.channels.apply('ahp-session:/s1', { type: 'session/chatUpdated', chat, changes: { title: 'Renamed' } } as never);
+		await tick();
+		const sent = client.notifications().slice(before).filter(notice => notice.method === 'root/sessionSummaryChanged');
+		expect(sent).toHaveLength(1);
+		expect((sent[0].params as { changes: SessionSummary }).changes.chats).toEqual([expect.objectContaining({ resource: chat, title: 'Renamed' })]);
+	});
+
 	it('creates a session in the default folder when none is named', async () => {
 		const server = await started();
 		server.clientFolders.report('1', ['C:/a'], 1);
