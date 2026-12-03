@@ -126,9 +126,11 @@ export interface SessionHooks {
 	onTurnCancelled?: ClientActionHook;
 	onConfirmed?: ClientActionHook;
 	onClientToolComplete?: ClientActionHook;
+	onPendingMessageSet?: ClientActionHook;
 }
 
-const HOOK_OF: Record<string, 'onTurnStarted' | 'onTurnCancelled' | 'onConfirmed' | 'onClientToolComplete'> = {
+const HOOK_OF: Record<string, 'onTurnStarted' | 'onTurnCancelled' | 'onConfirmed' | 'onClientToolComplete' | 'onPendingMessageSet'> = {
+	'chat/pendingMessageSet': 'onPendingMessageSet',
 	'chat/turnStarted': 'onTurnStarted',
 	'chat/turnCancelled': 'onTurnCancelled',
 	'chat/toolCallConfirmed': 'onConfirmed',

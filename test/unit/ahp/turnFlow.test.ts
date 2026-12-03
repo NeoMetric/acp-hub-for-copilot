@@ -303,6 +303,98 @@ describe('AHP turns through the engine', () => {
 		expect(client.actions().find(envelope => envelope.rejectionReason !== undefined)?.rejectionReason).toBe('No confirmation is waiting for this tool call.');
 	});
 
+	describe('queued messages', () => {
+		const queue = (client: AhpClient, chat: string, id: string): void =>
+			client.dispatch(chat, { type: 'chat/pendingMessageSet', kind: 'queued', id, message: { text: 'hello', origin: { kind: 'user' } } } as unknown as StateAction);
+		const startedFor = (client: AhpClient, id: string) => client.actions().filter(({ action }) => action.type === 'chat/turnStarted' && (action as unknown as { queuedMessageId?: string }).queuedMessageId === id);
+		const noMore = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 300));
+
+		it('starts a queued message at once on an idle chat', async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			queue(client, chat, 'q1');
+			await client.waitFor(has('chat/turnComplete'));
+			expect(startedFor(client, 'q1')).toHaveLength(1);
+			expect(chatState(server, chat).queuedMessages).toBeUndefined();
+			expect(chatState(server, chat).turns).toHaveLength(1);
+		});
+
+		it('starts a message queued during a turn after that turn completes, once', async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const first = ask(client, chat, 'late-turn');
+			await client.waitFor(has('chat/turnStarted', first));
+			queue(client, chat, 'q2');
+			await client.waitFor(has('chat/pendingMessageSet'));
+			await client.waitFor(actions => actions.filter(({ action }) => action.type === 'chat/turnComplete').length === 2);
+			await noMore();
+			expect(startedFor(client, 'q2')).toHaveLength(1);
+			expect(chatState(server, chat).turns).toHaveLength(2);
+			expect(chatState(server, chat).queuedMessages).toBeUndefined();
+		});
+
+		it('a cancelled turn starts no queued message', async () => {
+			const server = await started('slow');
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const first = ask(client, chat, 'go');
+			await client.waitFor(has('chat/delta', first));
+			queue(client, chat, 'q3');
+			await client.waitFor(has('chat/pendingMessageSet'));
+			cancel(client, chat, first);
+			await client.waitFor(has('chat/turnCancelled', first));
+			await noMore();
+			expect(startedFor(client, 'q3')).toHaveLength(0);
+			expect(chatState(server, chat).queuedMessages?.map(entry => entry.id)).toEqual(['q3']);
+		});
+
+		it('a failed turn starts no queued message', async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const first = ask(client, chat, 'late-forget');
+			await client.waitFor(has('chat/turnStarted', first));
+			queue(client, chat, 'q4');
+			await client.waitFor(has('chat/pendingMessageSet'));
+			await vi.waitFor(() => expect(chatState(server, chat).turns[0]?.state).toBe('error'));
+			await noMore();
+			expect(chatState(server, chat).turns[0].state).not.toBe('complete');
+			expect(startedFor(client, 'q4')).toHaveLength(0);
+			expect(chatState(server, chat).queuedMessages?.map(entry => entry.id)).toEqual(['q4']);
+		});
+
+		it('ignores a queued message on a read-only chat and on a disposed session', async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const child = 'ahp-chat:/read-only';
+			server.ahp.sessions.addChat(chat, { resource: child, title: 'child', status: 8, modifiedAt: new Date().toISOString(), interactivity: 'read-only', origin: { kind: 'tool', chat, toolCallId: 'task' }, turns: [] } as unknown as ChatState);
+			expect(() => server.ahp.turns.queue(child, { text: 'hello', origin: { kind: 'agent' } } as never)).not.toThrow();
+			await noMore();
+			expect(chatState(server, child).turns).toHaveLength(0);
+			expect(chatState(server, child).activeTurn).toBeUndefined();
+
+			await client.call('disposeSession', { channel: 'ahp-session:/s1' });
+			expect(() => server.ahp.turns.queue(chat, { text: 'hello', origin: { kind: 'agent' } } as never)).not.toThrow();
+			expect(server.ahp.turns.startTurn(chat, { text: 'hello', origin: { kind: 'agent' } } as never)).toBeUndefined();
+		});
+
+		it('a non-default chat\'s first message does not rename the session', async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const other = 'ahp-chat:/other';
+			server.ahp.sessions.addChat(chat, { resource: other, title: 'New chat', status: 8, modifiedAt: new Date().toISOString(), origin: { kind: 'user' }, turns: [] } as unknown as ChatState);
+			const turnId = server.ahp.turns.startTurn(other, { text: 'elsewhere', origin: { kind: 'agent' } } as never);
+			expect(turnId).toBeTruthy();
+			await vi.waitFor(() => expect(chatState(server, other).turns[0]?.state).toBe('complete'));
+			expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).not.toBe('elsewhere');
+			expect(server.ahp.turns.chatOfRun(server.ahp.sessions.runOf(other)?.runId as string)).toBe(other);
+		});
+	});
+
 	it('continues in a new run after the run was closed', async () => {
 		const server = await started();
 		const client = await open(server);

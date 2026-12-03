@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { RunError, type RunService } from '../../engine/agentRuns/RunService';
 import { RUN_CLOSED_CODE } from '../http/wire';
@@ -57,7 +58,7 @@ export class TurnFlow {
 	private readonly edits: EditRecorder;
 	private readonly children: ChildChats;
 	/** The chat each top-level run answers, kept after its turns so a title the agent sends later still finds it. */
-	private readonly chatOfRun = new Map<string, string>();
+	private readonly runChats = new Map<string, string>();
 	private readonly stopTitles: () => void;
 
 	constructor(
@@ -92,7 +93,7 @@ export class TurnFlow {
 			...this.children.hooks,
 		};
 		this.stopTitles = this.runs.onTitle((runId, title) => {
-			const chat = this.chatOfRun.get(runId);
+			const chat = this.runChats.get(runId);
 			if (chat !== undefined) {
 				this.titleChat(chat, title);
 			}
@@ -144,7 +145,53 @@ export class TurnFlow {
 		hooks.onTurnCancelled = event => this.cancelled(event);
 		hooks.onConfirmed = event => this.confirmed(event);
 		hooks.onClientToolComplete = event => this.clientToolCompleted(event);
+		hooks.onPendingMessageSet = event => this.consumeQueued(event.chat);
 		hooks.onSessionDisposed = (_session, chats) => this.disposed(chats);
+	}
+
+	/** The chat a top-level run answers. */
+	chatOfRun(runId: string): string | undefined {
+		return this.runChats.get(runId);
+	}
+
+	/** Starts a turn on the chat as the server, and runs it like a client's; the turn's id, or nothing when the chat is unknown, read-only or busy. */
+	startTurn(chat: string, message: Message, queuedMessageId?: string): string | undefined {
+		const session = this.sessions.sessionOf(chat);
+		const state = this.channels.state<ChatState>(chat);
+		if (session === undefined || !state || state.interactivity === 'read-only' || state.activeTurn) {
+			return undefined;
+		}
+		const turnId = randomUUID();
+		const action = {
+			type: 'chat/turnStarted', turnId, startedAt: new Date().toISOString(), message,
+			...(queuedMessageId === undefined ? {} : { queuedMessageId }),
+		} as unknown as StateAction;
+		try {
+			this.channels.apply(chat, action);
+		} catch (error) {
+			this.log(`Could not start a turn on ${chat}: ${errorText(error)}`, 'debug');
+			return undefined;
+		}
+		void this.started({ chat, session, action } as unknown as ClientActionEvent);
+		return turnId;
+	}
+
+	/** Queues the message on the chat; it starts at once when the chat is idle, else after the running turn completes. */
+	queue(chat: string, message: Message): { id: string } {
+		const id = randomUUID();
+		this.apply(chat, { type: 'chat/pendingMessageSet', kind: 'queued', id, message } as unknown as StateAction);
+		this.consumeQueued(chat);
+		return { id };
+	}
+
+	/** Starts the chat's first queued message when nothing else is running on it. */
+	consumeQueued(chat: string): void {
+		const state = this.channels.state<ChatState>(chat);
+		const first = state?.queuedMessages?.[0];
+		if (!first || this.flows.has(chat) || state.activeTurn || state.interactivity === 'read-only') {
+			return;
+		}
+		this.startTurn(chat, first.message, first.id);
 	}
 
 	/** Stops every running turn; the host is going away. */
@@ -226,9 +273,9 @@ export class TurnFlow {
 
 	private disposed(chats: readonly string[]): void {
 		this.children.forget(chats);
-		for (const [runId, chat] of this.chatOfRun) {
+		for (const [runId, chat] of this.runChats) {
 			if (chats.includes(chat)) {
-				this.chatOfRun.delete(runId);
+				this.runChats.delete(runId);
 			}
 		}
 		for (const chat of chats) {
@@ -251,7 +298,7 @@ export class TurnFlow {
 		const flow: Flow = { turnId, translator, controller: new AbortController(), runId: undefined, cancelled: false, done: Promise.resolve() };
 		this.flows.set(chat, flow);
 		const first = (this.channels.state<ChatState>(chat)?.turns.length ?? 0) === 0;
-		if (first) {
+		if (first && this.sessionStateOf(chat)?.defaultChat === chat) {
 			this.titleFrom(session, chat, message);
 		}
 		flow.done = this.drive(flow, event, previous?.done);
@@ -281,6 +328,7 @@ export class TurnFlow {
 	private async drive(flow: Flow, event: ClientActionEvent, previous: Promise<void> | undefined): Promise<void> {
 		const { chat, session } = event;
 		const { message } = event.action as unknown as TurnAction;
+		let ended = false;
 		try {
 			// A cancelled turn may still be letting go of its run.
 			await previous;
@@ -289,7 +337,7 @@ export class TurnFlow {
 			}
 			const run = await this.begin(flow, chat, session, message);
 			flow.runId = run.runId;
-			this.chatOfRun.set(run.runId, chat);
+			this.runChats.set(run.runId, chat);
 			flow.translator.runId = run.runId;
 			const finished = run.start();
 			if (flow.cancelled) {
@@ -297,6 +345,7 @@ export class TurnFlow {
 			}
 			await finished;
 			flow.translator.end();
+			ended = !flow.cancelled;
 		} catch (error) {
 			this.log(`The turn ${flow.turnId} failed: ${errorText(error)}`, 'debug');
 			flow.translator.event({ type: 'error', message: errorText(error) });
@@ -307,6 +356,11 @@ export class TurnFlow {
 			this.edits.release(chat);
 			if (this.flows.get(chat) === flow) {
 				this.flows.delete(chat);
+				// Only a turn that completed hands the chat on to its next queued message.
+				const turns = this.channels.state<ChatState>(chat)?.turns;
+				if (ended && turns?.at(-1)?.state === 'complete') {
+					this.consumeQueued(chat);
+				}
 			}
 		}
 	}

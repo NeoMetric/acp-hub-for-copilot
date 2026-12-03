@@ -43,6 +43,8 @@ export interface AhpHost {
 	readonly handlers: Map<string, AhpHandler>;
 	/** The sessions, with the hooks the turn logic sets. */
 	readonly sessions: Sessions;
+	/** The turn flow, which starts turns and consumes queued messages. */
+	readonly turns: TurnFlow;
 	/** Sends the envelope to every connection that follows its channel. */
 	broadcast(envelope: ActionEnvelope): void;
 	connections(): Iterable<AhpConnection>;
@@ -56,7 +58,7 @@ export class Host implements AhpHost {
 	readonly channels: ChannelStore;
 	readonly handlers = new Map<string, AhpHandler>();
 	readonly sessions: Sessions;
-	private readonly turns: TurnFlow;
+	readonly turns: TurnFlow;
 	private readonly live = new Set<AhpConnection>();
 	private readonly ready: Promise<void>;
 	private readonly timer: NodeJS.Timeout;
