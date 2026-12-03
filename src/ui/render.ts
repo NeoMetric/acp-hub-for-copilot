@@ -625,7 +625,7 @@ function renderToolPanel(panel: ToolPanelView): string {
 		? `<button class="btn sm" data-action="rescanApps" data-account="${account}"${panel.scanning ? ' disabled' : ''}>${icon('refresh')}Look again</button>`
 		: '';
 	const switchable = panel.groups.filter(group => group.state !== 'readOnly');
-	const builtIn = renderToolGroupHead('Built in', switchable.length > 0 ? switchable.filter(group => group.on).length : undefined, switchable.length)
+	const builtIn = panel.groups.length === 0 ? '' : `<div class="tool-group">${renderToolGroupHead('Built in', switchable.length > 0 ? switchable.filter(group => group.on).length : undefined, switchable.length)}`
 		+ panel.groups.map(group => renderToolRow({
 			label: group.label,
 			names: group.names,
@@ -636,7 +636,20 @@ function renderToolPanel(panel: ToolPanelView): string {
 				disabled: group.state === 'required',
 				switchAttributes: `data-action="setToolGroup" data-account="${account}" data-group="${escapeHtml(group.id)}" data-on="${!group.on}"`,
 			}),
-		})).join('');
+		})).join('') + '</div>';
+	const hubSwitchable = panel.hubGroups.filter(group => group.state === 'switchable');
+	const hub = panel.hubGroups.length === 0
+		? ''
+		: `<div class="tool-group">${renderToolGroupHead('ACP Hub', hubSwitchable.filter(group => group.on).length, hubSwitchable.length)}`
+			+ panel.hubGroups.map(group => renderToolRow({
+				label: group.label,
+				names: group.names,
+				count: String(group.names.length),
+				on: group.on,
+				...(group.state === 'required'
+					? { tag: 'Required', disabled: true }
+					: { switchAttributes: `data-action="setHubGroup" data-account="${account}" data-group="${escapeHtml(group.id)}" data-on="${!group.on}"` }),
+			})).join('') + '</div>';
 	const items = panel.apps?.items ?? [];
 	const appsNote = panel.scanning
 		? '<p class="caption">Looking for apps…</p>'
@@ -652,13 +665,13 @@ function renderToolPanel(panel: ToolPanelView): string {
 			})).join('')
 			+ appsNote + '</div>'
 		: '';
-	const readOnly = switchable.length === 0 && items.length === 0
+	const readOnly = switchable.length === 0 && items.length === 0 && hubSwitchable.length === 0
 		? `<p class="caption">This agent’s tools can’t be switched off yet.</p>`
 		: '';
 	const off = readOnly ? '' : panel.offCount === 0 ? 'Nothing is off. ' : `${plural(panel.offCount, 'tool')} off. `;
 	return `<article class="panel tools-panel"><div class="panel-head"><h2>${escapeHtml(panel.title)}</h2>`
 		+ (meta ? `<span class="subtitle">${escapeHtml(meta)}</span>` : '') + look + `</div>`
-		+ `<div class="tool-group">${builtIn}</div>${apps}${readOnly}`
+		+ `${builtIn}${hub}${apps}${readOnly}`
 		+ `<p class="caption tool-foot">${off}Tools your client sends are chosen in the client.</p></article>`;
 }
 

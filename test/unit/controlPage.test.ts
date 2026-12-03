@@ -180,7 +180,7 @@ describe('ControlPage server', () => {
 
 describe('ControlPage agent host', () => {
 	const VIEW: AgentHostToolsView = {
-		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], offCount: 0 }],
+		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], hubGroups: [], offCount: 0 }],
 	};
 
 	function withTools() {
@@ -189,6 +189,7 @@ describe('ControlPage agent host', () => {
 			view: vi.fn(() => VIEW),
 			onDidChange: vi.fn(listener => { change = listener; return () => { }; }),
 			setGroup: vi.fn(async () => { }),
+			setHubGroup: vi.fn(async () => { }),
 			setApp: vi.fn(async () => { }),
 			scan: vi.fn(async () => { }),
 			markSeen: vi.fn(async () => { }),
@@ -211,6 +212,10 @@ describe('ControlPage agent host', () => {
 		await page.handle({ type: 'setToolGroup', accountId: 'codex', groupId: 'web', on: false });
 		await page.handle({ type: 'setToolApp', accountId: 'codex', appId: 'github', on: true });
 		await page.handle({ type: 'rescanApps', accountId: 'codex' });
+		await page.handle({ type: 'setHubGroup', accountId: 'codex', groupId: 'sessions', on: false });
+		await page.handle({ type: 'setHubGroup', accountId: 'codex', groupId: '', on: false });
+		expect(tools.setHubGroup).toHaveBeenCalledTimes(1);
+		expect(tools.setHubGroup).toHaveBeenCalledWith('codex', 'sessions', false);
 		expect(tools.setGroup).toHaveBeenCalledWith('codex', 'web', false);
 		expect(tools.setApp).toHaveBeenCalledWith('codex', 'github', true);
 		expect(tools.scan).toHaveBeenCalledWith('codex');

@@ -184,7 +184,7 @@ export class ControlPage {
 			return;
 		}
 
-		if (action.type === 'showAgentHost' || action.type === 'setToolGroup' || action.type === 'setToolApp' || action.type === 'rescanApps') {
+		if (action.type === 'showAgentHost' || action.type === 'setToolGroup' || action.type === 'setHubGroup' || action.type === 'setToolApp' || action.type === 'rescanApps') {
 			await this.handleAgentHost(action);
 			return;
 		}
@@ -339,7 +339,7 @@ export class ControlPage {
 		};
 	}
 
-	private async handleAgentHost(action: Extract<ControlAction, { type: 'showAgentHost' | 'setToolGroup' | 'setToolApp' | 'rescanApps' }>): Promise<void> {
+	private async handleAgentHost(action: Extract<ControlAction, { type: 'showAgentHost' | 'setToolGroup' | 'setHubGroup' | 'setToolApp' | 'rescanApps' }>): Promise<void> {
 		const tools = this.control.agentHostTools?.();
 		if (!tools) {
 			return;
@@ -353,6 +353,11 @@ export class ControlPage {
 			case 'setToolGroup':
 				if (strings('accountId', 'groupId') && typeof raw.on === 'boolean') {
 					await tools.setGroup(action.accountId, action.groupId, action.on);
+				}
+				return;
+			case 'setHubGroup':
+				if (strings('accountId', 'groupId') && typeof raw.on === 'boolean') {
+					await tools.setHubGroup(action.accountId, action.groupId, action.on);
 				}
 				return;
 			case 'setToolApp':

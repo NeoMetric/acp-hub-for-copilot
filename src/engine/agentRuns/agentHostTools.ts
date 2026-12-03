@@ -18,6 +18,7 @@ export interface ToolPanelView {
 	scanning: boolean;
 	scanError?: string;
 	groups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable' | 'readOnly'; on: boolean }>;
+	hubGroups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable'; on: boolean }>;
 	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; on: boolean; isNew: boolean }> };
 	offCount: number;
 }
@@ -42,11 +43,16 @@ export interface AgentHostToolsDeps {
 	scanTimeoutMs?: number;
 	/** How an agent's apps are listed; the native adapters' by default. */
 	scanAppsOf?(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined;
+	/** The hub's own tool groups, offered to every account's agent. */
+	hubGroups?(): ReadonlyArray<{ id: string; label: string; required: boolean; names: readonly string[] }>;
+	/** Calls the listener when the hub's tool groups change; returns how to stop. */
+	onHubGroupsChange?(listener: () => void): () => void;
 }
 
 interface StoredTools {
 	offGroups: string[];
 	offApps: string[];
+	offHubGroups: string[];
 	seenApps?: string[];
 }
 
@@ -73,8 +79,11 @@ export class AgentHostTools {
 	private readonly listeners = new Set<() => void>();
 	private readonly aborter = new AbortController();
 	private disposed = false;
+	private readonly stopHubGroups: (() => void) | undefined;
 
-	constructor(private readonly deps: AgentHostToolsDeps) { }
+	constructor(private readonly deps: AgentHostToolsDeps) {
+		this.stopHubGroups = deps.onHubGroupsChange?.(() => this.fire());
+	}
 
 	view(): AgentHostToolsView {
 		return { panels: this.accounts().map(account => this.panelOf(account)) };
@@ -109,6 +118,26 @@ export class AgentHostTools {
 		}
 		await this.save(accountId, { ...stored, offGroups });
 		this.applyChange(accountId);
+	}
+
+	/** The hub groups an account switched off; read when a run opens. */
+	hubGroupsOff(accountId: string): string[] {
+		return this.read(accountId).offHubGroups;
+	}
+
+	/** Takes effect at the next run, so the agent's process is not restarted. */
+	async setHubGroup(accountId: string, groupId: string, on: boolean): Promise<void> {
+		const known = this.deps.accounts().some(account => account.id === accountId);
+		const group = this.deps.hubGroups?.().find(candidate => candidate.id === groupId);
+		if (!known || !group || group.required) {
+			return;
+		}
+		const stored = this.read(accountId);
+		const offHubGroups = withMembership(stored.offHubGroups, groupId, !on);
+		if (offHubGroups.length === stored.offHubGroups.length) {
+			return;
+		}
+		await this.save(accountId, { ...stored, offHubGroups });
 	}
 
 	async setApp(accountId: string, appId: string, on: boolean): Promise<void> {
@@ -153,7 +182,7 @@ export class AgentHostTools {
 	}
 
 	private accounts(): Array<{ id: string; typeId: string; title: string }> {
-		return this.deps.accounts().filter(account => catalogueOf(account.typeId) !== undefined);
+		return this.deps.accounts();
 	}
 
 	private scannerOf(typeId: string): ReturnType<NonNullable<AgentHostToolsDeps['scanAppsOf']>> {
@@ -165,6 +194,7 @@ export class AgentHostTools {
 		return {
 			offGroups: stringsOf(value?.offGroups),
 			offApps: stringsOf(value?.offApps),
+			offHubGroups: stringsOf(value?.offHubGroups),
 			...(Array.isArray(value?.seenApps) ? { seenApps: stringsOf(value.seenApps) } : {}),
 		};
 	}
@@ -183,6 +213,7 @@ export class AgentHostTools {
 	/** Cancels the running scans, so no process outlives the hub. */
 	dispose(): void {
 		this.disposed = true;
+		this.stopHubGroups?.();
 		this.aborter.abort();
 	}
 
@@ -247,10 +278,10 @@ export class AgentHostTools {
 	}
 
 	private panelOf(account: { id: string; typeId: string; title: string }): ToolPanelView {
-		const catalogue = catalogueOf(account.typeId)!;
+		const catalogue = catalogueOf(account.typeId);
 		const stored = this.read(account.id);
 		const scanned = this.scans.get(account.id);
-		const groups = catalogue.groups.map(group => {
+		const groups = (catalogue?.groups ?? []).map(group => {
 			const state = groupState(group);
 			return { id: group.id, label: group.label, names: [...group.names], state, on: state !== 'switchable' || !stored.offGroups.includes(group.id) };
 		});
@@ -262,18 +293,26 @@ export class AgentHostTools {
 			on: !stored.offApps.includes(app.id),
 			isNew: stored.seenApps !== undefined && !stored.seenApps.includes(app.id),
 		}));
-		const offNames = groups.filter(group => !group.on).reduce((count, group) => count + group.names.length, 0);
+		const hubGroups = (this.deps.hubGroups?.() ?? []).map(group => ({
+			id: group.id,
+			label: group.label,
+			names: [...group.names],
+			state: group.required ? 'required' as const : 'switchable' as const,
+			on: group.required || !stored.offHubGroups.includes(group.id),
+		}));
+		const offNames = [...groups, ...hubGroups].filter(group => !group.on).reduce((count, group) => count + group.names.length, 0);
 		const offTools = items.filter(item => !item.on).reduce((count, item) => count + item.tools, 0);
 		return {
 			accountId: account.id,
 			title: account.title,
-			total: catalogue.groups.reduce((count, group) => count + group.names.length, 0) + apps.reduce((count, app) => count + app.tools, 0),
+			total: [...groups, ...hubGroups].reduce((count, group) => count + group.names.length, 0) + apps.reduce((count, app) => count + app.tools, 0),
 			...(scanned?.foundAt === undefined ? {} : { foundAt: scanned.foundAt }),
 			scans: this.scannerOf(account.typeId) !== undefined,
 			scanning: scanned?.scanning ?? false,
 			...(scanned?.error === undefined ? {} : { scanError: scanned.error }),
 			groups,
-			...(catalogue.apps ? { apps: { label: catalogue.apps.label, items } } : {}),
+			hubGroups,
+			...(catalogue?.apps ? { apps: { label: catalogue.apps.label, items } } : {}),
 			offCount: offNames + offTools,
 		};
 	}

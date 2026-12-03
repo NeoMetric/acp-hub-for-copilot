@@ -42,7 +42,7 @@ function mount(state: ControlState) {
 }
 
 describe('the Settings tab', () => {
-	const AGENT_HOST: ControlState['agentHost'] = { panels: [{ accountId: 'codex', title: 'Codex', scans: false, scanning: false, offCount: 0,
+	const AGENT_HOST: ControlState['agentHost'] = { panels: [{ accountId: 'codex', title: 'Codex', scans: false, scanning: false, offCount: 0, hubGroups: [],
 		groups: [{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: true }] }] };
 	const pressed = (html: string) => /data-position="([^"]+)" aria-pressed="true"/.exec(html)?.[1];
 

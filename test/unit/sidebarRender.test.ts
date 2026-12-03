@@ -84,6 +84,7 @@ describe('the Agent host view', () => {
 			{ id: 'github', name: 'GitHub', tools: 38, on: true, isNew: false },
 			{ id: 'pets', name: 'Pets', tools: 11, on: false, isNew: true },
 		] },
+		hubGroups: [],
 		offCount: 12,
 	};
 	const google: ToolPanelView = {
@@ -92,6 +93,7 @@ describe('the Agent host view', () => {
 		scans: false,
 		scanning: false,
 		groups: [{ id: 'files', label: 'Files', names: ['read_file', 'edit_file'], state: 'readOnly', on: true }],
+		hubGroups: [],
 		offCount: 0,
 	};
 	const switches = (html: string) => [...html.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(match => match[0]);
@@ -122,6 +124,28 @@ describe('the Agent host view', () => {
 		expect(html).toContain('Tools your client sends are chosen in the client.');
 	});
 
+	it('draws an ACP Hub section with required tags and a sessions switch', () => {
+		const hub: ToolPanelView['hubGroups'] = [
+			{ id: 'autopilot', label: 'Autopilot', names: ['task_complete'], state: 'required', on: true },
+			{ id: 'sessions', label: 'Sessions', names: ['create_session'], state: 'switchable', on: true },
+		];
+		const html = renderAgentHostPanels({ panels: [{ ...codex, hubGroups: hub }] });
+		expect(html).toContain('ACP Hub');
+		const found = switches(html);
+		const of = (label: string) => found.find(item => item.includes(`aria-label="${label}"`))!;
+		expect(of('Autopilot')).toContain('disabled');
+		expect(of('Autopilot')).toContain('aria-checked="true"');
+		expect(of('Sessions')).toContain('data-action="setHubGroup"');
+		expect(of('Sessions')).toContain('data-group="sessions"');
+		expect(of('Sessions')).toContain('data-on="false"');
+		expect(html).toMatch(/<span class="tag">Required<\/span>/);
+
+		const bare = renderAgentHostPanels({ panels: [{ ...codex, groups: [], apps: undefined, hubGroups: hub }] });
+		expect(bare).not.toContain('Built in');
+		expect(bare).not.toContain('can’t be switched off');
+		expect(bare).toContain('ACP Hub');
+	});
+
 	it('says a read-only agent cannot be switched', () => {
 		const html = renderAgentHostPanels({ panels: [google] });
 		expect(switches(html)).toEqual([]);
@@ -150,7 +174,7 @@ describe('the Agent host view', () => {
 
 describe('the new-apps attention line', () => {
 	const view: AgentHostToolsView = {
-		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], offCount: 0,
+		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], hubGroups: [], offCount: 0,
 			apps: { label: 'Apps', items: [{ id: 'm', name: 'Metricool', tools: 3, on: true, isNew: true }, { id: 'g', name: 'GitHub', tools: 9, on: true, isNew: false }] } }],
 	};
 
@@ -182,7 +206,7 @@ describe('the Agent host page', () => {
 		const listeners = new Map<string, (event: unknown) => void>();
 		const root = { innerHTML: '', addEventListener: (name: string, fn: (event: unknown) => void) => { listeners.set(name, fn); } };
 		mountPage(transport, root as unknown as HTMLElement);
-		deliver({ agents: [card()], agentHost: { panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, offCount: 0,
+		deliver({ agents: [card()], agentHost: { panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, offCount: 0, hubGroups: [],
 			groups: [{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: true }] }] } });
 		const click = (dataset: Record<string, string>) => listeners.get('click')?.({ target: { closest: () => ({ disabled: false, dataset }) } });
 		expect(root.innerHTML).toContain('data-action="showSettings"');

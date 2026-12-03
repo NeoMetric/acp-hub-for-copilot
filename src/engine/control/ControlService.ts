@@ -96,6 +96,8 @@ export interface ToolPanelView {
 	scanning: boolean;
 	scanError?: string;
 	groups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable' | 'readOnly'; on: boolean }>;
+	/** The hub's own tool groups, offered to every agent. */
+	hubGroups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable'; on: boolean }>;
 	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; on: boolean; isNew: boolean }> };
 	offCount: number;
 }
@@ -109,6 +111,7 @@ export interface AgentHostToolsPort {
 	view(): AgentHostToolsView;
 	onDidChange(listener: () => void): () => void;
 	setGroup(accountId: string, groupId: string, on: boolean): Promise<void>;
+	setHubGroup(accountId: string, groupId: string, on: boolean): Promise<void>;
 	setApp(accountId: string, appId: string, on: boolean): Promise<void>;
 	scan(accountId?: string): Promise<void>;
 	markSeen(): Promise<void>;

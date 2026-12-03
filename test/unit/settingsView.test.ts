@@ -37,7 +37,7 @@ const RESTORED = (detail: string): SettingView[] => [
 ];
 
 const AGENT_HOST: AgentHostToolsView = {
-	panels: [{ accountId: 'codex', title: 'Codex', scans: false, scanning: false, offCount: 0,
+	panels: [{ accountId: 'codex', title: 'Codex', scans: false, scanning: false, offCount: 0, hubGroups: [],
 		groups: [{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: true }] }],
 };
 

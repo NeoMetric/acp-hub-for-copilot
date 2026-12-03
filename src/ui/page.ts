@@ -628,13 +628,15 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			draw();
 			return;
 		}
-		if (action === 'setToolGroup' || action === 'setToolApp' || action === 'rescanApps') {
+		if (action === 'setToolGroup' || action === 'setHubGroup' || action === 'setToolApp' || action === 'rescanApps') {
 			const { account, group, app, on } = target.dataset;
 			if (!account) {
 				return;
 			}
 			if (action === 'setToolGroup' && group) {
 				transport.send({ type: 'setToolGroup', accountId: account, groupId: group, on: on === 'true' });
+			} else if (action === 'setHubGroup' && group) {
+				transport.send({ type: 'setHubGroup', accountId: account, groupId: group, on: on === 'true' });
 			} else if (action === 'setToolApp' && app) {
 				transport.send({ type: 'setToolApp', accountId: account, appId: app, on: on === 'true' });
 			} else if (action === 'rescanApps') {

@@ -277,6 +277,7 @@ export type FromWebview =
 	/** Opening the Agent host view; the apps found so far count as seen. */
 	| { type: 'showAgentHost' }
 	| { type: 'setToolGroup'; accountId: string; groupId: string; on: boolean }
+	| { type: 'setHubGroup'; accountId: string; groupId: string; on: boolean }
 	| { type: 'setToolApp'; accountId: string; appId: string; on: boolean }
 	| { type: 'rescanApps'; accountId: string }
 	| { type: 'setRetentionDays'; days: number }

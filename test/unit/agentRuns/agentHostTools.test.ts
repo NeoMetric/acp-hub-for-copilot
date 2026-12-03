@@ -22,6 +22,11 @@ function memoryState(): StateStore & { values: Map<string, unknown> } {
 const gmail: ScannedApp = { id: 'gmail', name: 'Gmail', tools: 3 };
 const drive: ScannedApp = { id: 'drive', name: 'Drive', tools: 2 };
 
+const hubGroups = [
+	{ id: 'autopilot', label: 'Autopilot', required: true, names: ['task_complete'] },
+	{ id: 'sessions', label: 'Sessions', required: false, names: ['create_session', 'list_sessions', 'send_message'] },
+];
+
 function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () => Promise<void>; isBusy?: () => boolean; accounts?: Array<{ id: string; typeId: string; title: string }> } = {}) {
 	const state = memoryState();
 	const restart = vi.fn(async (_id: string) => undefined);
@@ -35,6 +40,7 @@ function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () =>
 		whenIdle,
 		isBusy: options.isBusy,
 		log: () => undefined,
+		hubGroups: () => hubGroups,
 		scanAppsOf: typeId => typeId === 'codex' ? () => apps.current() : undefined,
 	});
 	return { tools, state, restart, whenIdle, apps };
@@ -230,7 +236,8 @@ describe('AgentHostTools', () => {
 		expect(tools.newApps()).toEqual([{ accountId: 'codex', title: 'Codex', names: ['Drive'] }]);
 		const panel = tools.view().panels[0];
 		expect(panel.apps?.items.find(item => item.id === 'drive')?.isNew).toBe(true);
-		expect(panel.total).toBe(catalogueOf('codex')!.groups.reduce((count, group) => count + group.names.length, 0) + 5);
+		const hubNames = hubGroups.reduce((count, group) => count + group.names.length, 0);
+		expect(panel.total).toBe(catalogueOf('codex')!.groups.reduce((count, group) => count + group.names.length, 0) + hubNames + 5);
 
 		await tools.setApp('codex', 'drive', false);
 		expect(tools.toolConfigOf('codex')).toEqual(expect.objectContaining({ apps: expect.anything() }));
@@ -276,6 +283,78 @@ describe('AgentHostTools', () => {
 		expect(panel.scanError).toBe('timed out');
 		expect(panel.apps?.items.map(item => item.id)).toEqual(['gmail']);
 		expect(panel.scanning).toBe(false);
+	});
+
+	it('lists an account whose agent has no catalogue, with only the hub groups', () => {
+		const { tools } = toolsOf({ accounts: [{ id: 'acc', typeId: 'nocat', title: 'Nocat' }] });
+
+		const panels = tools.view().panels;
+
+		expect(panels).toHaveLength(1);
+		expect(panels[0].groups).toEqual([]);
+		expect(panels[0].apps).toBeUndefined();
+		expect(panels[0].hubGroups).toEqual([
+			{ id: 'autopilot', label: 'Autopilot', names: ['task_complete'], state: 'required', on: true },
+			{ id: 'sessions', label: 'Sessions', names: ['create_session', 'list_sessions', 'send_message'], state: 'switchable', on: true },
+		]);
+		expect(tools.toolConfigOf('acc')).toEqual({});
+	});
+
+	it('switches a hub group off without restarting', async () => {
+		const { tools, state, restart } = toolsOf({ accounts: [{ id: 'acc', typeId: 'nocat', title: 'Nocat' }] });
+		const changed = vi.fn();
+		tools.onDidChange(changed);
+
+		await tools.setHubGroup('acc', 'sessions', false);
+
+		expect(state.get('ahp.tools.acc')).toMatchObject({ offHubGroups: ['sessions'] });
+		expect(tools.hubGroupsOff('acc')).toEqual(['sessions']);
+		expect(changed).toHaveBeenCalled();
+		expect(tools.view().panels[0].hubGroups.find(group => group.id === 'sessions')?.on).toBe(false);
+		expect(tools.view().panels[0].offCount).toBe(3);
+		await new Promise(resolve => setTimeout(resolve, 5));
+		expect(restart).not.toHaveBeenCalled();
+
+		await tools.setHubGroup('acc', 'sessions', true);
+		expect(tools.hubGroupsOff('acc')).toEqual([]);
+	});
+
+	it('ignores switching a required or unknown hub group', async () => {
+		const { tools, state } = toolsOf();
+
+		await tools.setHubGroup('codex', 'autopilot', false);
+		await tools.setHubGroup('codex', 'nope', false);
+
+		expect(state.get('ahp.tools.codex')).toBeUndefined();
+		expect(tools.hubGroupsOff('codex')).toEqual([]);
+	});
+
+	it('keeps offGroups and offApps when a hub group changes', async () => {
+		const { tools, state } = toolsOf({ apps: async () => [gmail] });
+		await tools.scan();
+		await tools.setGroup('codex', 'image-generation', false);
+		await tools.setApp('codex', 'gmail', false);
+
+		await tools.setHubGroup('codex', 'sessions', false);
+
+		expect(state.get('ahp.tools.codex')).toMatchObject({ offGroups: ['image-generation'], offApps: ['gmail'], offHubGroups: ['sessions'] });
+		await tools.setGroup('codex', 'web-search', false);
+		expect(tools.hubGroupsOff('codex')).toEqual(['sessions']);
+	});
+
+	it('draws again when the hub groups change', () => {
+		const listeners: Array<() => void> = [];
+		const tools = new AgentHostTools({
+			accounts: () => [], state: memoryState(), launchOf: async () => undefined, restart: async () => undefined,
+			whenIdle: async () => undefined, log: () => undefined,
+			onHubGroupsChange: listener => { listeners.push(listener); return () => undefined; },
+		});
+		const changed = vi.fn();
+		tools.onDidChange(changed);
+
+		listeners.forEach(listener => listener());
+
+		expect(changed).toHaveBeenCalledTimes(1);
 	});
 
 	it('skips an account whose agent has no app scan', async () => {

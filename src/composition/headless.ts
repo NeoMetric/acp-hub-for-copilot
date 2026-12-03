@@ -24,7 +24,6 @@ import { RunService } from '../engine/agentRuns/RunService';
 import { RunLogStore } from '../engine/agentRuns/runLog';
 import { AgentHostTools } from '../engine/agentRuns/agentHostTools';
 import { NativeAgents } from '../engine/agentRuns/nativeAgents';
-import { catalogueOf } from '../engine/agentRuns/toolCatalogue';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
 import { ChatService } from '../engine/chat/ChatService';
 import { readHandoffOptions } from '../engine/agentRuns/handoffOptions';
@@ -520,6 +519,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		log,
 		allTargets: () => runTargetsOf(targets),
 		handoffOptions: () => readHandoffOptions(key => host.settings.get(key)),
+		hubGroupsOff: key => agentHostTools.hubGroupsOff(key),
 		// The saved model lists: a run's tool description reads them without starting an agent.
 		models: () => prefixOwners().flatMap(owner => {
 			const saved = owner.kind === 'agent' && nativeAgents.agentOf(owner.key)?.enabled ? host.state.get<unknown>(modelsStateKey(owner.key)) : undefined;
@@ -538,7 +538,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		accounts: () => {
 			const owners = prefixOwners().filter(owner => owner.kind === 'agent');
 			return owners.flatMap(owner => {
-				if (!nativeAgents.agentOf(owner.key)?.enabled || !catalogueOf(owner.base)) {
+				if (!nativeAgents.agentOf(owner.key)?.enabled) {
 					return [];
 				}
 				const typeName = bases.find(base => typeIdOf(base) === owner.base)?.displayName ?? owner.displayName;
@@ -554,6 +554,8 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		restart: accountId => nativeAgents.restart(accountId),
 		whenIdle: accountId => runs.whenAgentIdle(accountId),
 		isBusy: accountId => runs.isAgentBusy(accountId),
+		hubGroups: () => runs.hubGroups.list(),
+		onHubGroupsChange: listener => runs.hubGroups.onDidChange(listener),
 		log,
 	});
 	// The app scan runs once the startup work is done, and never holds it up.
