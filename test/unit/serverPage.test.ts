@@ -36,28 +36,83 @@ function mount(state: ControlState) {
 	mountPage(transport, root as unknown as HTMLElement);
 	deliver(state);
 	const button = (action: string) => ({ closest: () => ({ disabled: false, dataset: { action } }) });
+	const at = (position: string) => ({ closest: () => ({ disabled: false, dataset: { action: 'showSettingsAt', position } }) });
 	const type = (value: string) => root.fire('input', { dataset: { serverPort: 'true' }, value });
-	return { root, sent, button, deliver, type };
+	return { root, sent, button, at, deliver, type };
 }
 
+describe('the Settings tab', () => {
+	const AGENT_HOST: ControlState['agentHost'] = { panels: [{ accountId: 'codex', title: 'Codex', scans: false, scanning: false, offCount: 0,
+		groups: [{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: true }] }] };
+	const pressed = (html: string) => /data-position="([^"]+)" aria-pressed="true"/.exec(html)?.[1];
+
+	it('opens Settings from the tab, at Chat completions first', () => {
+		const { root, button } = mount(STATE);
+		root.fire('click', button('showSettings'));
+		expect(root.innerHTML).toContain('<h1>Settings</h1>');
+		expect(pressed(root.innerHTML)).toBe('chat');
+	});
+
+	it('moves between positions and keeps a half-typed port', () => {
+		const { root, at, type } = mount(STATE);
+		root.fire('click', at('server'));
+		type('9000');
+		root.fire('click', at('chat'));
+		expect(root.innerHTML).not.toContain('data-server-port');
+		root.fire('click', at('server'));
+		expect(root.innerHTML).toMatch(/data-server-port[^>]*value="9000"/);
+	});
+
+	it('marks the apps seen when the Agent host position opens, from the switch or from Review', () => {
+		const { root, sent, button, at } = mount({ ...STATE, agentHost: AGENT_HOST });
+		sent.length = 0;
+		root.fire('click', at('agentHost'));
+		expect(sent).toEqual([{ type: 'showAgentHost' }]);
+		expect(root.innerHTML).toContain('class="panel tools-panel"');
+
+		root.fire('click', button('showAgents'));
+		sent.length = 0;
+		root.fire('click', button('showAgentHost'));
+		expect(sent).toEqual([{ type: 'showAgentHost' }]);
+		expect(pressed(root.innerHTML)).toBe('agentHost');
+	});
+
+	it('falls back to Chat completions when the agent host goes away', () => {
+		const { root, at, deliver } = mount({ ...STATE, agentHost: AGENT_HOST });
+		root.fire('click', at('agentHost'));
+		deliver(STATE);
+		expect(pressed(root.innerHTML)).toBe('chat');
+		expect(root.innerHTML).not.toContain('tools-panel');
+	});
+
+	it('reaches the settings on a host with no server, agent host, models or usage', () => {
+		const { root, button, at } = mount({ agents: [], globalSettings: [{ key: 'resume.transcriptDetail', label: 'Restored chat detail', description: '', type: 'enum', value: 'full', options: ['compact', 'full'] }] });
+		expect(root.innerHTML).toContain('data-action="showSettings"');
+		root.fire('click', button('showSettings'));
+		expect(pressed(root.innerHTML)).toBe('chat');
+		root.fire('click', at('server'));
+		expect(root.innerHTML).toContain('data-key="resume.transcriptDetail"');
+	});
+});
+
 describe('the server header and views of the page', () => {
-	it('draws the header and the nav, with Docs and Server settings, when the host has a server', () => {
+	it('draws the header and the nav, with Docs and Settings, when the host has a server', () => {
 		const { root } = mount(STATE);
 
 		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).toContain('data-action="showDocs"');
-		expect(root.innerHTML).toContain('data-action="showServer"');
+		expect(root.innerHTML).toContain('data-action="showSettings"');
 		expect(root.innerHTML.indexOf('class="tabs"')).toBeLessThan(root.innerHTML.indexOf('class="status"'));
 	});
 
 	it('keeps the header on every view', () => {
-		const { root, button } = mount(STATE);
+		const { root, button, at } = mount(STATE);
 
 		root.fire('click', button('showDocs'));
 		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).toContain('docs-view');
 
-		root.fire('click', button('showServer'));
+		root.fire('click', at('server'));
 		expect(root.innerHTML).toContain('class="mono" href="http://127.0.0.1:8791/?token=abc"');
 		expect(root.innerHTML).toContain('data-server-port');
 	});
@@ -72,8 +127,8 @@ describe('the server header and views of the page', () => {
 	});
 
 	it('sends the port that was typed when Save is clicked', () => {
-		const { root, sent, button, type } = mount(STATE);
-		root.fire('click', button('showServer'));
+		const { root, sent, button, at, type } = mount(STATE);
+		root.fire('click', at('server'));
 
 		type('9100');
 		root.fire('click', button('saveServerPort'));
@@ -82,8 +137,8 @@ describe('the server header and views of the page', () => {
 	});
 
 	it('keeps a half-typed port through a redraw', () => {
-		const { root, button, deliver, type } = mount(STATE);
-		root.fire('click', button('showServer'));
+		const { root, at, deliver, type } = mount(STATE);
+		root.fire('click', at('server'));
 
 		type('91');
 		deliver({ ...STATE, server: { ...SERVER } });
@@ -92,8 +147,8 @@ describe('the server header and views of the page', () => {
 	});
 
 	it.each(['', '0', '70000', '80.5', 'abc'])('sends nothing and says so when the port is "%s"', draft => {
-		const { root, sent, button, type } = mount(STATE);
-		root.fire('click', button('showServer'));
+		const { root, sent, button, at, type } = mount(STATE);
+		root.fire('click', at('server'));
 
 		type(draft);
 		sent.length = 0;
@@ -104,8 +159,8 @@ describe('the server header and views of the page', () => {
 	});
 
 	it('sends restartServer when Restart is clicked', () => {
-		const { root, sent, button } = mount(STATE);
-		root.fire('click', button('showServer'));
+		const { root, sent, button, at } = mount(STATE);
+		root.fire('click', at('server'));
 
 		sent.length = 0;
 		root.fire('click', button('restartServer'));

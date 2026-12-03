@@ -235,7 +235,7 @@ describe('the control transport', () => {
 		mountPage(http.transport, httpRoot as unknown as HTMLElement);
 		await vi.waitFor(() => expect(httpRoot.innerHTML).not.toBe(''));
 
-		expect(webviewRoot.innerHTML).toBe(renderCards(SAMPLE.agents));
+		expect(webviewRoot.innerHTML).toContain(renderCards(SAMPLE.agents));
 		expect(httpRoot.innerHTML).toBe(webviewRoot.innerHTML);
 	});
 

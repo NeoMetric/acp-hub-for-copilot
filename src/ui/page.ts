@@ -8,7 +8,8 @@
 import { attentionOf } from './attention';
 import { renderDocsView } from './docs';
 import type { AgentCardState, AgentHostToolsView, ModelsView, ProviderCardState, ProviderTypeView, ServerView, SettingValue, SettingView, UsageHistoryView } from './messages';
-import { accountDisabled, accountRowsOf, agentNameCheck, agentRenameCheck, renderAgentHost, providerNameCheck, providerRenameCheck, renderAttention, renderNameError, renderNameIds, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerSettings, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { accountDisabled, accountRowsOf, agentNameCheck, agentRenameCheck, providerNameCheck, providerRenameCheck, renderAttention, renderNameError, renderNameIds, type NameCheck, renderCards, renderModels, renderProviders, renderServerDown, renderServerPanels, renderTopBar, renderUsageView, type PageView, type UsageRange } from './render';
+import { renderSettingsPage, settingsPositionsOf, type SettingsPosition } from './settingsView';
 import type { ControlTransport } from './transport';
 
 /**
@@ -32,6 +33,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	let notice: string | undefined;
 	let refreshing = false;
 	let view: PageView = 'agents';
+	/** Where the Settings view stands; kept while the page shows another view, so coming back lands there. */
+	let settingsAt: SettingsPosition = 'chat';
 	/** The agent whose provider and model names are inputs in the Models view, if any. */
 	let editing: string | undefined;
 	/** The range and the filters of the Usage view; they stay here, so changing one costs no round trip. */
@@ -257,6 +260,27 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		(root.querySelector?.(selector) as HTMLInputElement | null | undefined)?.focus();
 	}
 
+	function renderSettings(): string {
+		return renderSettingsPage({
+			position: settingsAt,
+			agents: agents.filter(agent => agent.accountOf === undefined && agent.visible),
+			restored: globalSettings,
+			models: models && renderModels(models, notice, { refreshing, editing }),
+			agentHost,
+			server: server && renderServerPanels(server, draftPort, portError),
+		});
+	}
+
+	/** Opens Settings at a position; opening the agent host's counts its apps as seen. */
+	function openSettings(position: SettingsPosition): void {
+		view = 'settings';
+		settingsAt = settingsPositionsOf(agentHost !== undefined).includes(position) ? position : 'chat';
+		if (settingsAt === 'agentHost') {
+			transport.send({ type: 'showAgentHost' });
+		}
+		draw();
+	}
+
 	function renderAgents(): string {
 		const cards = renderCards(agents, { confirmRemove, nameDrafts, addOpen, renameOpen, renameDrafts });
 		if (!providers) {
@@ -430,24 +454,13 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			return;
 		}
 		const available = { models: models !== undefined, usage: usage !== undefined, server: server !== undefined, agentHost: agentHost !== undefined };
-		if (!available.models && !available.usage && !available.server && !available.agentHost) {
-			root.innerHTML = renderAgents();
-			restoreCodeDrafts();
-			restoreNameDrafts();
-			restoreProviderKeys();
-			return;
-		}
-		const body = view === 'models' && models
-			? renderModels(models, notice, { refreshing, editing })
-			: view === 'usage' && usage
-				? renderUsageView(usage, { range: usageRange, agents: usageAgents, workspaces: usageWorkspaces })
-				: view === 'docs'
-					? renderDocsView()
-					: view === 'server' && server
-						? renderServerSettings(server, draftPort, portError)
-						: view === 'agentHost' && agentHost
-							? renderAgentHost(agentHost)
-							: renderAgents();
+		const body = view === 'usage' && usage
+			? renderUsageView(usage, { range: usageRange, agents: usageAgents, workspaces: usageWorkspaces })
+			: view === 'docs'
+				? renderDocsView()
+				: view === 'settings'
+					? renderSettings()
+					: renderAgents();
 		const attention = attentionOf(agents, providers, agentHost);
 		const signingIn = attention?.kind === 'signIn' && Boolean(agents.find(agent => agent.id === attention.targetId)?.busy);
 		root.innerHTML = `<div class="app">${renderTopBar(view, available, server, false)}${renderAttention(attention, signingIn)}<main>${body}</main></div>`;
@@ -591,12 +604,23 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (target.dataset.provider !== undefined && providerClick(action, target.dataset.provider, Number(target.dataset.index), target.dataset.alias)) {
 			return;
 		}
-		if (action === 'showAgents' || action === 'showModels' || action === 'showAgentHost' || action === 'showUsage' || action === 'showDocs' || action === 'showServer') {
-			const views: Record<string, PageView> = { showAgents: 'agents', showModels: 'models', showAgentHost: 'agentHost', showUsage: 'usage', showDocs: 'docs', showServer: 'server' };
+		if (action === 'showSettings') {
+			openSettings(settingsAt);
+			return;
+		}
+		if (action === 'showSettingsAt') {
+			const position = target.dataset.position;
+			openSettings(position === 'agentHost' || position === 'server' ? position : 'chat');
+			return;
+		}
+		// The attention line's Review for new apps.
+		if (action === 'showAgentHost') {
+			openSettings('agentHost');
+			return;
+		}
+		if (action === 'showAgents' || action === 'showUsage' || action === 'showDocs') {
+			const views: Record<string, PageView> = { showAgents: 'agents', showUsage: 'usage', showDocs: 'docs' };
 			view = views[action];
-			if (action === 'showAgentHost') {
-				transport.send({ type: 'showAgentHost' });
-			}
 			draw();
 			return;
 		}

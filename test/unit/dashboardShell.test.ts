@@ -97,7 +97,7 @@ describe('the attention line', () => {
 		expect(root.innerHTML).toContain('Agent a needs you: sign in');
 		expect(root.innerHTML).toMatch(/<button class="btn signal" data-action="signIn" data-agent="a">/);
 
-		click({ action: 'showModels' });
+		click({ action: 'showSettings' });
 		expect(root.innerHTML).toContain('class="attention"');
 		expect(root.innerHTML).toContain('data-action="signIn" data-agent="a"');
 	});
@@ -119,7 +119,7 @@ describe('the attention line', () => {
 		const { root, click } = mount({
 			agents: [], server: SERVER, models: MODELS, providers: [provider('p', { keyStatus: 'rejected' })],
 		});
-		click({ action: 'showModels' });
+		click({ action: 'showSettings' });
 		expect(root.innerHTML).not.toContain('data-provider-card');
 
 		expect(root.innerHTML).toMatch(/<button class="btn signal" data-action="showCard" data-target="p">/);

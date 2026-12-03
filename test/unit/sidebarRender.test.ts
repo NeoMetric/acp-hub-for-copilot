@@ -185,11 +185,11 @@ describe('the Agent host page', () => {
 		deliver({ agents: [card()], agentHost: { panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, offCount: 0,
 			groups: [{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: true }] }] } });
 		const click = (dataset: Record<string, string>) => listeners.get('click')?.({ target: { closest: () => ({ disabled: false, dataset }) } });
-		expect(root.innerHTML).toContain('data-action="showAgentHost"');
+		expect(root.innerHTML).toContain('data-action="showSettings"');
 		sent.length = 0;
-		click({ action: 'showAgentHost' });
+		click({ action: 'showSettingsAt', position: 'agentHost' });
 		expect(sent).toEqual([{ type: 'showAgentHost' }]);
-		expect(root.innerHTML).toContain('<h1>Agent host</h1>');
+		expect(root.innerHTML).toContain('data-position="agentHost" aria-pressed="true"');
 		click({ action: 'setToolGroup', account: 'codex', group: 'sleep', on: 'false' });
 		click({ action: 'rescanApps', account: 'codex' });
 		expect(sent.slice(1)).toEqual([

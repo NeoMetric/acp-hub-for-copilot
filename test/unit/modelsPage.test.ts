@@ -143,15 +143,15 @@ function mount(state: ControlState) {
 describe('the Models view of the page', () => {
 	const STATE: ControlState = { agents: [], models: VIEW, notice: 'Reload it.' };
 
-	it('offers the Models view only when the host has models, and switches to it', () => {
+	it('shows the models in Settings, at Chat completions, only when the host has them', () => {
 		const withoutModels = mount({ agents: [] });
-		expect(withoutModels.root.innerHTML).not.toContain('showModels');
+		withoutModels.root.fire('click', withoutModels.button('showSettingsAt', { position: 'chat' }));
+		expect(withoutModels.root.innerHTML).not.toContain('editNames');
 
 		const { root, button } = mount(STATE);
-		expect(root.innerHTML).toContain('data-action="showModels"');
 		expect(root.innerHTML).not.toContain('editNames');
 
-		root.fire('click', button('showModels'));
+		root.fire('click', button('showSettingsAt', { position: 'chat' }));
 
 		expect(root.innerHTML).toContain('data-action="editNames"');
 		expect(root.innerHTML).toContain('Reload it.');
@@ -159,7 +159,7 @@ describe('the Models view of the page', () => {
 
 	it('sends refreshModels when Refresh is clicked', () => {
 		const { root, sent, button } = mount(STATE);
-		root.fire('click', button('showModels'));
+		root.fire('click', button('showSettingsAt', { position: 'chat' }));
 
 		root.fire('click', button('refreshModels'));
 
@@ -168,7 +168,7 @@ describe('the Models view of the page', () => {
 
 	it('opens the inputs when the pencil is clicked, and drops them on Cancel or Escape', () => {
 		const { root, button } = mount(STATE);
-		root.fire('click', button('showModels'));
+		root.fire('click', button('showSettingsAt', { position: 'chat' }));
 
 		root.fire('click', button('editNames', { agent: 'claude' }));
 		expect(root.innerHTML.match(/<input/g)).toHaveLength(3);
@@ -189,7 +189,7 @@ describe('the Models view of the page', () => {
 			input({ models: 'model', agent: 'claude', model: 'sonnet' }, '', ''),
 			input({ models: 'model', agent: 'claude', model: 'opus' }, '', 'Fast one'),
 		];
-		root.fire('click', button('showModels'));
+		root.fire('click', button('showSettingsAt', { position: 'chat' }));
 		root.fire('click', button('editNames', { agent: 'claude' }));
 		sent.length = 0;
 
@@ -212,7 +212,7 @@ describe('the Models view of the page', () => {
 		vi.stubGlobal('navigator', { clipboard: { writeText: async (text: string) => { copied.push(text); } } });
 		try {
 			const { root, sent, button } = mount(STATE);
-			root.fire('click', button('showModels'));
+			root.fire('click', button('showSettingsAt', { position: 'chat' }));
 			sent.length = 0;
 			const copy = button('copyModelId', { id: 'claude/opus' });
 
@@ -228,7 +228,7 @@ describe('the Models view of the page', () => {
 
 	it('shows the progress bar while the host reports that it is refreshing', () => {
 		const { root, button, deliver } = mount(STATE);
-		root.fire('click', button('showModels'));
+		root.fire('click', button('showSettingsAt', { position: 'chat' }));
 
 		deliver({ ...STATE, refreshing: true });
 
