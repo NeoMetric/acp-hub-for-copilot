@@ -41,6 +41,8 @@ export function nativeAdapterOf(adapter: AgentAdapter, toolConfig: () => Record<
 		...Object.getOwnPropertyDescriptors(adapter),
 		clientCapabilities: { value: { ...adapter.clientCapabilities, ...profile?.clientCapabilities }, enumerable: true },
 		toolNameOf: { value: profile?.toolNameOf ?? adapter.toolNameOf, enumerable: true },
+		// Client tools always reach the agent directly; the catalog is a chat-completions choice.
+		toolPresentation: { value: undefined, enumerable: true },
 		launch: { value: launch, enumerable: true },
 		// An agent with no profile is called exactly as before; only a profile takes the fragment.
 		mergeConfig: { value: profile?.mergeConfig ? (settings: AgentSettings, env: Record<string, string>) => profile.mergeConfig!(settings, env, toolConfig()) : hooks.mergeConfig, enumerable: true },

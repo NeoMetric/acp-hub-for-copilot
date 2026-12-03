@@ -498,11 +498,17 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}
 	})().catch(error => log(`Could not remove the saved agent API keys: ${error instanceof Error ? error.message : String(error)}`, 'warn')));
 
+	// The AHP path reads no agent setting: each agent runs on its CLI's defaults.
+	const resolveAhpLaunch = async (adapter: AgentAdapter): Promise<LaunchContext | undefined> => {
+		const launch = await resolveLaunch(adapter);
+		return launch && { ...launch, settings: {} };
+	};
+
 	// The AHP runs have processes of their own; the account-wrapped adapter is the one the chat service uses.
 	const nativeAgents = new NativeAgents({
 		adapterOf: id => services.get(id)?.adapter,
 		isEnabled: adapter => isServing(adapter, host.settings),
-		resolveLaunch,
+		resolveLaunch: resolveAhpLaunch,
 		toolConfigOf: id => agentHostTools.toolConfigOf(id),
 		log,
 	});
@@ -543,7 +549,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		state: host.state,
 		launchOf: async accountId => {
 			const adapter = services.get(accountId)?.adapter;
-			return adapter ? resolveLaunch(adapter) : undefined;
+			return adapter ? resolveAhpLaunch(adapter) : undefined;
 		},
 		restart: accountId => nativeAgents.restart(accountId),
 		whenIdle: accountId => runs.whenAgentIdle(accountId),

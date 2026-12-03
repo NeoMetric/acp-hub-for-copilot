@@ -220,6 +220,18 @@ describe('switched-off tools in the native profiles', () => {
 		expect(optionsOf(adapter.sessionParams?.(input)).disallowedTools).toEqual(['Bash']);
 	});
 
+	it('never presents client tools through the catalog on AHP', () => {
+		for (const adapter of [googleAdapter, claudeAdapter, codexAdapter]) {
+			expect(nativeAdapterOf(adapter, () => ({})).toolPresentation).toBeUndefined();
+		}
+	});
+
+	it('always asks Claude for thinking text on AHP, whatever the chat-completions setting says', () => {
+		const adapter = nativeAdapterOf(claudeAdapter, () => ({}));
+		expect(optionsOf(adapter.sessionParams?.({ ...input, settings: { showThinking: false } })).thinking).toEqual({ type: 'adaptive', display: 'summarized' });
+		expect(optionsOf(adapter.sessionParams?.({ ...input, ephemeral: true }))).not.toHaveProperty('thinking');
+	});
+
 	it('leaves Antigravity as it is', () => {
 		const adapter = nativeAdapterOf(googleAdapter, () => ({ disallowedTools: ['x'] }));
 		expect(adapter.sessionParams?.(input)).toEqual({});

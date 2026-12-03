@@ -1,7 +1,6 @@
 import * as path from 'node:path';
 import type { AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { TOOL_SERVER_NAME } from '../../core/toolServer';
-import { booleanSetting } from '../settingValues';
 import { mergeInto } from './merge';
 import type { NativeHooks } from './hooks';
 
@@ -42,7 +41,8 @@ function sessionParams(input: SessionParamsInput, tools: Record<string, unknown>
 	}
 	if (input.ephemeral) {
 		options.persistSession = false;
-	} else if (booleanSetting(input.settings ?? {}, 'showThinking', true)) {
+	} else {
+		// Recent models leave the thinking text out of the stream unless asked.
 		options.thinking = { type: 'adaptive', display: 'summarized' };
 	}
 

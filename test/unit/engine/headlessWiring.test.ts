@@ -131,6 +131,41 @@ describe('headless composition wiring', () => {
 		expect(seen.some(dir => dir.startsWith(path.join(root, 'agents')))).toBe(false);
 	});
 
+	it('starts AHP agents with no settings, while chat completions keeps reading them', async () => {
+		const seen: Array<Record<string, unknown>> = [];
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-wiring-'));
+		fs.writeFileSync(path.join(root, 'config.json'), JSON.stringify({ acpHub: {
+			agentAccounts: { mock: [{ id: 'mock', name: '', prefix: 'mock', aliases: [] }] },
+			agents: { mock: { probe: true } },
+		} }));
+		const base = mockAdapter();
+		const composition = createHeadlessComposition({
+			root,
+			log: () => undefined,
+			adapters: [{
+				...base,
+				settings: [{ key: 'probe', label: 'Probe', description: '', type: 'boolean', default: false }],
+				launch: ctx => { seen.push({ ...ctx.settings }); return base.launch(ctx); },
+			}],
+			bridge: {
+				registerSession: () => Promise.resolve({ url: 'http://127.0.0.1:1/mcp', token: 'token' }),
+				updateTools: () => undefined,
+				unregisterSession: () => undefined,
+			},
+		});
+		cleanups.push(async () => {
+			await composition.close();
+			fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+		});
+
+		await composition.serviceOf('mock')!.respond(request('chat-settings'), () => undefined, new AbortController().signal);
+		expect(seen[0]).toMatchObject({ probe: true });
+
+		const native = composition.nativeAgents.agentOf('mock')!;
+		await native.client();
+		expect(native.settings).toEqual({});
+	});
+
 	it('lists the prefixes of accounts that are not serving, and of the providers', () => {
 		const composition = accountGateway({
 			agentAccounts: { mock: [
