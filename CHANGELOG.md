@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Hub tool groups on the agent host.** Settings → Agent host has an **ACP Hub** section listing the hub's own tools in three groups: Autopilot and Subagents (always on) and Sessions (on by default, switchable per account). Switching Sessions never restarts the agent.
+- **Nine session tools.** With Sessions on, an agent can use `create_session`, `list_sessions`, `get_current_session`, `list_models`, `send_message`, `get_session_context`, `rename_chat`, `archive_chat` and `delete_session`. They name sessions and chats by their hub URIs. Steering a running turn and worktrees are not supported.
+- **Queued messages and multiple chats.** The hub now consumes messages queued on a chat, and a session can hold more than one chat (`multipleChats`, `createChat`).
 - **One Settings tab.** The control page's tabs are now Agents, Usage, Settings and Docs. Settings has a switch between **Chat completions** (each agent's settings and the model names), **Agent host** (each agent's tools) and **Server** (port, restart and the restored-chat settings). The Chat completions, Agent host and Server settings tabs are gone.
 - **Agent cards show agents, accounts and usage only.** Their Settings button and drawer are gone, and **Settings for all ACP agents** is gone from the page head. **Uninstall agent** moves to the ⋯ menu in the card's head.
 - **Agent-host chats no longer follow the chat-completions settings.** Each agent runs on its own CLI's defaults there. Antigravity no longer uses the tool catalog on the agent host, so it gets the client's tools directly and keeps at most 35 of them. Claude on the agent host always shows its thinking. Changing a chat-completions setting no longer restarts agent-host agents.

@@ -17,7 +17,7 @@ Rules:
 - A change for one path must leave the other path's behaviour byte-for-byte the same, and its tests must prove that.
 - The AHP path is `src/hosts/ahp`, `src/engine/agentRuns` and `src/adapters/native`. `test/unit/pathBoundary.test.ts` fails if either path imports the other.
 - On the AHP path, an agent's permission behaviour is data in `registry/agents.json` (`sessionModes`), never code per agent. Autopilot is the hub's own loop, the same for every agent.
-- The only model text the hub writes on the AHP path is the `task_complete` description, the Autopilot nudge and the handoff framing line, all neutral.
+- The only model text the hub writes on the AHP path is the descriptions of its own tool groups (Autopilot, Subagents, Sessions), the Autopilot nudge and the handoff framing line, all neutral. A new tool group's text follows the same rule.
 - `/v1/runs` is dormant. It is not a client of either path; do not build on it.
 - Settings come in three kinds: chat-completions settings, AHP settings and server settings. A setting of one path never affects the other path.
 - Server settings (today the port and the restored-chat settings, `resume.*`) apply to both paths on purpose. A setting may be a server setting only if it means the same thing on both paths.
