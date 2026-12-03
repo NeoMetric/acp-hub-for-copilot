@@ -710,6 +710,20 @@ describe('AHP subagent chats through the reducers', () => {
 		expect(child?.usage).toMatchObject({ model: 'codex/terra', inputTokens: 12 });
 	});
 
+	it('makes a card for a call that learns it started a subagent only when it completes', async () => {
+		const { channels, parent, calls, summaries } = await reduced('google/gemini-4-hydrogen');
+		parent.event({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: 'inv-1', title: 'Run invoke_subagent', kind: 'other', status: 'in_progress' } });
+		parent.event({ type: 'update', subagent: { name: 'Pinger', task: 'Say PONG' }, update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv-1' } });
+		const child = summaries()[1].resource;
+		parent.event({ type: 'update', parentToolCallId: 'inv-1', update: { sessionUpdate: 'config_option_update', configOptions: [
+			{ id: 'model', category: 'model', type: 'select', currentValue: 'gemini-4-hydrogen', options: [] },
+			{ id: 'thought_level', category: 'thought_level', type: 'select', currentValue: 'high', options: [] },
+		] } });
+		parent.event({ type: 'update', parentToolCallId: 'inv-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PONG' } } });
+		expect(channels.state<ChatState>(child)?.activeTurn?.message).toEqual({ text: 'Say PONG', origin: { kind: 'tool' }, model: { id: 'google/gemini-4-hydrogen', config: { thinkingLevel: 'high' } } });
+		expect(calls(PARENT)[0].content).toContainEqual(expect.objectContaining({ type: 'subagent', resource: child }));
+	});
+
 	it('does not report a failed native child as a successful turn', async () => {
 		const { parent, state, summaries } = await reduced();
 		parent.event(agentCall);

@@ -456,6 +456,19 @@ describe('RunService', () => {
 		expect(turn.events.filter(event => event.type === 'update' && 'clientTool' in event && event.update.toolCallId === 't2')).toEqual([]);
 	});
 
+	it('passes on the task a reported subagent names', async () => {
+		const { server, runId } = await open(mockAdapter({ id: 'claude' }));
+		const steps = [
+			{ sessionUpdate: 'tool_call_update', toolCallId: 'c', subagent: { name: 'Pinger', task: 'Say PONG' } },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		await turn.done;
+
+		const subagents = turn.events.flatMap(event => event.type === 'update' && event.update.toolCallId === 'c' ? [event.subagent] : []);
+		expect(subagents).toEqual([{ name: 'Pinger', task: 'Say PONG' }]);
+	});
+
 	it('a native child\'s tool calls carry the parent call\'s id, and the Agent call is marked as a subagent', async () => {
 		const adapter: AgentAdapter = { ...mockAdapter({ id: 'claude' }), toolNameOf: claudeAdapter.toolNameOf, parentToolCallOf: claudeAdapter.parentToolCallOf, subagentOf: claudeAdapter.subagentOf };
 		const { server, runId } = await open(adapter);

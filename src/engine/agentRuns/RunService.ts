@@ -136,7 +136,7 @@ interface Turn {
 	/** The tool call each tool call of a native subagent belongs to, by tool call id. */
 	readonly parents: Map<string, string>;
 	/** What each tool call that starts a subagent is known to be, by tool call id. */
-	readonly subagents: Map<string, { name?: string; model?: string }>;
+	readonly subagents: Map<string, { name?: string; model?: string; task?: string }>;
 	/** Whether the agent called `task_complete` in this turn. */
 	completed: boolean;
 	/** How many nudges Autopilot has sent in this turn. */
@@ -614,7 +614,7 @@ export class RunService {
 	 * what a call that starts a subagent is. The first parent seen for a tool call id is kept, and what
 	 * later updates say of the subagent is merged into what is known.
 	 */
-	private nativeSubagentOfCall(run: Run, turn: Turn, update: Record<string, unknown>): { parentToolCallId?: string; subagent?: { name?: string; model?: string } } {
+	private nativeSubagentOfCall(run: Run, turn: Turn, update: Record<string, unknown>): { parentToolCallId?: string; subagent?: { name?: string; model?: string; task?: string } } {
 		const parentToolCallId = typeof update.parentToolCallId === 'string' ? update.parentToolCallId : undefined;
 		const id = update.toolCallId;
 		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
@@ -629,7 +629,12 @@ export class RunService {
 		}
 		const reported = update.subagent;
 		const own = typeof reported === 'object' && reported !== null
-			? { ...('name' in reported && typeof reported.name === 'string' ? { name: reported.name } : {}), ...('model' in reported && typeof reported.model === 'string' ? { model: reported.model } : {}) }
+			? {
+				...('name' in reported && typeof reported.name === 'string' ? { name: reported.name } : {}),
+				...('model' in reported && typeof reported.model === 'string' ? { model: reported.model } : {}),
+				...('reasoningEffort' in reported && typeof reported.reasoningEffort === 'string' ? { reasoningEffort: reported.reasoningEffort } : {}),
+				...('task' in reported && typeof reported.task === 'string' ? { task: reported.task } : {}),
+			}
 			: adapter.subagentOf?.(update);
 		if (own) {
 			turn.subagents.set(id, { ...turn.subagents.get(id), ...own });

@@ -221,7 +221,7 @@ export interface RunEditWire {
  * client answers on that run (`agentId`); `toolCallId` is the parent's tool call that started it.
  */
 export type RunEventWire =
-	| { type: 'update'; update: Record<string, unknown>; clientTool?: string; hubTool?: string; parentToolCallId?: string; subagent?: { name?: string; model?: string } }
+	| { type: 'update'; update: Record<string, unknown>; clientTool?: string; hubTool?: string; parentToolCallId?: string; subagent?: { name?: string; model?: string; task?: string } }
 	| { type: 'child'; agentId: string; toolCallId?: string; event: RunEventWire }
 	| { type: 'edit'; edit: RunEditWire }
 	| { type: 'request'; request: RunRequestWire }

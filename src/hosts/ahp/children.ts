@@ -246,7 +246,7 @@ export class ChildChats {
 			const info: ChildInfo = {
 				name: event.subagent?.name ?? stringOf(input.name), model: event.subagent?.model ?? stringOf(input.model) ?? (event.hubTool === 'task' ? context.model : undefined),
 				reasoningEffort: stringOf(input.reasoning_effort),
-				description: stringOf(input.description), prompt: stringOf(input.prompt),
+				description: stringOf(input.description) ?? event.subagent?.task, prompt: event.subagent?.task ?? stringOf(input.prompt),
 				native: event.subagent !== undefined && event.hubTool === undefined ? true : undefined,
 			};
 			// The chat exists from the start of the call, so a call that completes before its subagent speaks still links to it.
