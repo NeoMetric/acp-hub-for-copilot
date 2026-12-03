@@ -45,11 +45,21 @@ export function agentToolNameOf(adapter: Pick<AgentAdapter, 'toolNameOf'>, updat
 	return typeof update.title === 'string' ? update.title : undefined;
 }
 
+/** The input an agent shows of a call, without the arguments it adds there and does not pass to the tool. */
+function withoutExtras(rawInput: unknown, extras: readonly string[]): unknown {
+	if (extras.length === 0 || typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) {
+		return rawInput;
+	}
+	return Object.fromEntries(Object.entries(rawInput).filter(([key]) => !extras.includes(key)));
+}
+
 /**
  * Whether a tool call of the agent is a call of the hub tool `name` with `input`: the agent names it
- * as it renders the tool, or reaches it through the catalog's call tool, with an equal input.
+ * as it renders the tool, or reaches it through the catalog's call tool, with an equal input. The
+ * `extras` the agent adds to the input it shows are left out of the comparison.
  */
-export function isHubCall(toolName: string | undefined, template: string | undefined, name: string, rawInput: unknown, input: unknown): boolean {
+export function isHubCall(toolName: string | undefined, template: string | undefined, name: string, rawInput: unknown, input: unknown, extras: readonly string[] = []): boolean {
+	rawInput = withoutExtras(rawInput, extras);
 	if (toolName === undefined) {
 		return false;
 	}

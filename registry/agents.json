@@ -72,6 +72,7 @@
 			},
 			"exampleModels": ["gemini-4-hydrogen", "gemini-3.8-flash"],
 			"mcpToolName": "mcp_{server}_{tool}",
+			"mcpToolInputExtras": ["toolSummary", "toolAction"],
 			"listRequiredArguments": true,
 			"settings": [
 				{ "key": "defaultEffort", "type": "enum", "label": "Default thinking effort", "description": "Thinking effort for a request that names none (such as a subagent). Default leaves it to the agent. An effort a request names is kept; levels the model lacks are ignored.", "default": "medium", "options": ["default", "low", "medium", "high"], "optionDescriptions": ["The agent decides.", "Fastest, minimal reasoning.", "Balanced, for everyday tasks.", "Deeper, for involved tasks."] },

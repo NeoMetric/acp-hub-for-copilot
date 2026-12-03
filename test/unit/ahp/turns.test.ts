@@ -119,6 +119,14 @@ describe('AHP turn translation', () => {
 		expect(actions[2].result).toEqual({ success: true, pastTenseMessage: 'Read a.txt', content: [{ type: 'text', text: 'onetwo' }] });
 	});
 
+	it('names a tool call by the agent\'s tool name and shows its title', () => {
+		const { turn, actions } = translator();
+		turn.event({ type: 'update', toolName: 'Skill', update: { sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Load skill', kind: 'other', rawInput: { skill: 'brainstorming' } } });
+
+		expect(actions[0]).toMatchObject({ type: 'chat/toolCallStart', toolName: 'Skill', displayName: 'Load skill' });
+		expect(actions[1]).toMatchObject({ type: 'chat/toolCallReady', invocationMessage: 'Load skill' });
+	});
+
 	it('fails a tool call that failed', () => {
 		const { turn, actions } = translator();
 		turn.event(update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'Run', kind: 'execute' }));
@@ -631,7 +639,7 @@ describe('AHP subagent chats through the reducers', () => {
 	const inner: RunEventWire = { type: 'update', parentToolCallId: 'agent-1', update: { sessionUpdate: 'tool_call', toolCallId: 'inner-1', title: 'Write a', kind: 'edit' } };
 	const innerPermission: RunEventWire = { type: 'request', request: { kind: 'permission', id: 'req-1', title: 'Write a', permissionKind: 'edit', toolCallId: 'inner-1', options: OPTIONS } };
 
-	async function reduced() {
+	async function reduced(model?: string) {
 		const channels = new ChannelStore(await loadReducers());
 		channels.create(SESSION, 'session', { resource: SESSION, title: 's', status: 1, chats: [{ resource: PARENT, title: 'p', status: 1 }] });
 		channels.create(PARENT, 'chat', { resource: PARENT, title: 'p', status: 1, turns: [], workingDirectories: ['file:///w'] });
@@ -649,7 +657,7 @@ describe('AHP subagent chats through the reducers', () => {
 			summary: (chat, changes) => { channels.apply(SESSION, { type: 'session/chatUpdated', chat, changes } as never); },
 		});
 		Object.assign(hooks, chats.hooks);
-		const parent = new TurnTranslator(PARENT, 't1', action => { channels.apply(PARENT, action); }, hooks);
+		const parent = new TurnTranslator(PARENT, 't1', action => { channels.apply(PARENT, action); }, hooks, model);
 		parent.runId = 'run-1';
 		const state = (chat: string): any => channels.state(chat);
 		const calls = (chat: string): Array<Record<string, any>> =>
@@ -674,26 +682,45 @@ describe('AHP subagent chats through the reducers', () => {
 		expect(child?.confirm('inner-1', 'allow', true)).toEqual({ id: 'req-1', permission: { optionId: 'allow' } });
 	});
 
-	it('starts the native child turn before any output, so its linked pill is active', async () => {
-		const { channels, parent } = await reduced();
+	it('starts the native child turn with its first output, once the call has said what the subagent runs', async () => {
+		const { channels, parent, summaries } = await reduced('claude/opus');
+		parent.event({ type: 'update', subagent: {}, update: { sessionUpdate: 'tool_call', toolCallId: 'agent-1', title: 'Task', kind: 'think' } });
+		const child = summaries()[1].resource;
+		expect(channels.state<ChatState>(child)?.activeTurn).toBeUndefined();
+		expect(summaries()[1].status).toBe(IN_PROGRESS);
+
+		parent.event({ type: 'update', subagent: { name: 'Greet', model: 'haiku', reasoningEffort: 'high' }, update: { sessionUpdate: 'tool_call_update', toolCallId: 'agent-1', rawInput: { description: 'Greet', prompt: 'Say hi', model: 'haiku', effort: 'high' } } });
+		parent.event({ type: 'update', parentToolCallId: 'agent-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } } });
+		expect(channels.state<ChatState>(child)?.activeTurn?.message).toEqual({ text: 'Say hi', origin: { kind: 'tool' }, model: { id: 'claude/haiku', config: { thinkingLevel: 'high' } } });
+	});
+
+	it('gives a native child that ends before it speaks its one turn', async () => {
+		const { parent, state, summaries } = await reduced();
 		parent.event(agentCall);
-		const child = channels.state<{ chats: Array<{ resource: string }> }>(SESSION)?.chats[1].resource as string;
-		expect(channels.state<ChatState>(child)?.activeTurn).toMatchObject({ message: { text: 'look' } });
+		parent.event({ type: 'update', subagent: { name: 'explorer' }, update: { sessionUpdate: 'tool_call_update', toolCallId: 'agent-1', status: 'completed' } });
+		const child = state(summaries()[1].resource);
+		expect(child.turns).toHaveLength(1);
+		expect(child.turns[0]).toMatchObject({ state: 'complete', message: { text: 'look' } });
 	});
 
 	it('renders the unified Codex lifecycle as a linked child instead of losing its events', async () => {
-		const { channels, parent, summaries, calls } = await reduced();
+		const { channels, parent, summaries, calls } = await reduced('codex/gpt-6.1-terra');
 		const router = new NativeSessionUpdates();
 		const feed = (sessionId: string, fields: Record<string, unknown>) => {
 			for (const { update } of router.route({ sessionId, update: fields })) {
 				parent.event({ type: 'update', update, ...(update.subagent ? { subagent: update.subagent as { name: string } } : {}), ...(typeof update.parentToolCallId === 'string' ? { parentToolCallId: update.parentToolCallId } : {}) });
 			}
 		};
-		feed('root', { sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Terra', capabilities: {} });
+		feed('root', { sessionUpdate: 'subagent_update', sessionId: 'child', title: 'Terra', description: 'Check the repo', capabilities: {} });
 		const child = summaries()[1].resource;
 		expect(calls(PARENT)[0].content).toContainEqual(expect.objectContaining({ type: 'subagent', resource: child }));
-		expect(channels.state<ChatState>(child)?.activeTurn).toBeDefined();
+		feed('child', { sessionUpdate: 'config_option_update', configOptions: [
+			{ id: 'model', category: 'model', type: 'select', currentValue: 'gpt-6.1-sol', options: [] },
+			{ id: 'reasoning_effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [] },
+		] });
+		expect(channels.state<ChatState>(child)?.activeTurn).toBeUndefined();
 		feed('child', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OK' } });
+		expect(channels.state<ChatState>(child)?.activeTurn?.message).toEqual({ text: 'Check the repo', origin: { kind: 'tool' }, model: { id: 'codex/gpt-6.1-sol', config: { thinkingLevel: 'high' } } });
 		feed('root', { sessionUpdate: 'subagent_update', sessionId: 'child', state: { state: 'idle', stopReason: 'end_turn' } });
 		expect(calls(PARENT)[0].status).toBe('completed');
 		expect(channels.state<ChatState>(child)?.activeTurn).toBeUndefined();

@@ -36,7 +36,7 @@ export class NativeSessionUpdates {
 			const child: Child = { root: this.children.get(sessionId)?.root ?? sessionId, parent: sessionId, callId: `native-subagent:${childId}` };
 			this.children.set(childId, child);
 			const name = typeof update.title === 'string' ? update.title : typeof update.name === 'string' ? update.name : 'Subagent';
-			const task = typeof update.task === 'string' ? update.task : '';
+			const task = typeof update.task === 'string' ? update.task : typeof update.description === 'string' ? update.description : '';
 			return this.routed(sessionId, {
 				sessionUpdate: 'tool_call', toolCallId: child.callId, title: name, kind: 'other', status: 'in_progress',
 				rawInput: { name, description: task, prompt: task }, subagent: { name },

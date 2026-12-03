@@ -165,7 +165,7 @@ export class TurnTranslator {
 				if ((event.parentToolCallId !== undefined || event.subagent !== undefined || event.hubTool !== undefined) && this.hooks.childChat?.(event, this.context)) {
 					return;
 				}
-				this.update(event.update, event.clientTool);
+				this.update(event.update, event.clientTool, event.toolName);
 				break;
 			case 'child':
 				this.hooks.childChat?.(event, this.context);
@@ -249,7 +249,7 @@ export class TurnTranslator {
 		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
 	}
 
-	private update(update: Record<string, unknown>, clientTool?: string): void {
+	private update(update: Record<string, unknown>, clientTool?: string, toolName?: string): void {
 		switch (update.sessionUpdate) {
 			case 'agent_message_chunk':
 				this.chunk('markdown', update.content);
@@ -258,10 +258,10 @@ export class TurnTranslator {
 				this.chunk('reasoning', update.content);
 				break;
 			case 'tool_call':
-				this.toolCall(update, clientTool);
+				this.toolCall(update, clientTool, toolName);
 				break;
 			case 'tool_call_update':
-				this.toolCallUpdate(update, clientTool);
+				this.toolCallUpdate(update, clientTool, toolName);
 				break;
 			case 'usage_update':
 				this.usage(update);
@@ -298,8 +298,8 @@ export class TurnTranslator {
 		this.emit({ type: kind === 'markdown' ? 'chat/delta' : 'chat/reasoning', partId: this.part.id, content: text } as unknown as StateAction);
 	}
 
-	private start(toolCallId: string, title: string | undefined, kind: string | undefined, contributor?: Contributor): Tool {
-		const name = title ?? kind ?? toolCallId;
+	private start(toolCallId: string, title: string | undefined, kind: string | undefined, contributor?: Contributor, toolName?: string): Tool {
+		const name = toolName ?? title ?? kind ?? toolCallId;
 		const tool: Tool = { status: 'streaming', title: title ?? name };
 		this.tools.set(toolCallId, tool);
 		if (contributor) {
@@ -325,14 +325,14 @@ export class TurnTranslator {
 	}
 
 	/** Starts and readies the call of an agent's update; a shell command also gets its terminal. */
-	private open(toolCallId: string, update: Record<string, unknown>, clientTool?: string): Tool {
+	private open(toolCallId: string, update: Record<string, unknown>, clientTool?: string, toolName?: string): Tool {
 		const contributor = clientTool === undefined ? undefined : this.contributorOf(clientTool);
 		if (contributor) {
 			// Client execution is owned from the start; the client runs the call once it is ready, when the engine's request arrives.
 			this.deferred.add(toolCallId);
 			return this.start(toolCallId, stringOf(update.title), stringOf(update.kind), contributor);
 		}
-		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind));
+		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind), undefined, toolName);
 		this.ready(toolCallId, tool, update.rawInput);
 		this.changeContent(toolCallId, [
 			...(update.kind === 'execute' ? this.hooks.terminals?.start(toolCallId, update, this.context) ?? [] : []),
@@ -341,19 +341,19 @@ export class TurnTranslator {
 		return tool;
 	}
 
-	private toolCall(update: Record<string, unknown>, clientTool?: string): void {
+	private toolCall(update: Record<string, unknown>, clientTool?: string, toolName?: string): void {
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId !== undefined && !this.tools.has(toolCallId)) {
-			this.open(toolCallId, update, clientTool);
+			this.open(toolCallId, update, clientTool, toolName);
 		}
 	}
 
-	private toolCallUpdate(update: Record<string, unknown>, clientTool?: string): void {
+	private toolCallUpdate(update: Record<string, unknown>, clientTool?: string, toolName?: string): void {
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId === undefined) {
 			return;
 		}
-		const tool = this.tools.get(toolCallId) ?? this.open(toolCallId, update, clientTool);
+		const tool = this.tools.get(toolCallId) ?? this.open(toolCallId, update, clientTool, toolName);
 		if (tool.status === 'cancelled' || tool.status === 'done') {
 			return;
 		}

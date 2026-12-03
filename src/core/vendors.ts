@@ -20,6 +20,8 @@ export interface RegistryAgent {
 	id: string;
 	displayName: string;
 	mcpToolName?: string;
+	/** Arguments the agent adds to the input it shows of an MCP tool call and does not pass to the tool; read by the agent runs only. */
+	mcpToolInputExtras?: string[];
 	listRequiredArguments?: boolean;
 	/** The ACP config options (id to value) that put the agent's own session in each approval level; read by the agent runs only. */
 	sessionModes?: { manual?: Record<string, string>; allowAll?: Record<string, string> };
