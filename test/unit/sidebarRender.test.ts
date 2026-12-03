@@ -9,7 +9,7 @@ import { attentionOf } from '../../src/ui/attention';
 import { mountPage } from '../../src/ui/page';
 import type { ControlTransport } from '../../src/ui/transport';
 import { renderDocsView } from '../../src/ui/docs';
-import { renderAgentHost, renderAttention, renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderSetting, renderUsageView } from '../../src/ui/render';
+import { renderAgentHostPanels, renderAttention, renderCards, renderNav, renderServerDown, renderServerHeader, renderServerPanels, renderSetting, renderUsageView } from '../../src/ui/render';
 import type { ServerView, UsageHistoryView } from '../../src/ui/messages';
 
 function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
@@ -48,39 +48,22 @@ describe('managed runtime notices', () => {
 });
 
 describe('the page nav', () => {
-	it('always offers Docs, right after Usage, and Server settings last when the host has a server', () => {
-		const nav = renderNav('agents', { models: true, usage: true, server: true });
-		const order = ['showAgents', 'showModels', 'showUsage', 'showDocs', 'showServer'].map(action => nav.indexOf(`data-action="${action}"`));
-		expect(order.every(index => index >= 0)).toBe(true);
-		expect([...order].sort((a, b) => a - b)).toEqual(order);
-		expect(nav).toContain('>Docs<');
-		expect(nav).toContain('>Server settings<');
+	const labelsOf = (nav: string) => [...nav.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
+
+	it('offers Agents, Usage, Settings and Docs, in that order', () => {
+		const nav = renderNav('agents', { models: true, usage: true, server: true, agentHost: true });
+		expect(labelsOf(nav)).toEqual(['Agents', 'Usage', 'Settings', 'Docs']);
+		expect(nav).toContain('data-action="showSettings"');
+		expect(nav).not.toMatch(/showModels|showAgentHost|showServer/);
 	});
 
-	it('offers Docs even when the host fills no other tab, and no Server settings without a server', () => {
-		const nav = renderNav('agents', { models: false, usage: false });
-		expect(nav).toContain('data-action="showDocs"');
-		expect(nav).not.toContain('data-action="showServer"');
+	it('offers Settings even when the host fills no other view', () => {
+		expect(labelsOf(renderNav('agents', { models: false, usage: false }))).toEqual(['Agents', 'Settings', 'Docs']);
 	});
 
 	it('marks the view being shown as pressed', () => {
 		expect(renderNav('docs', { models: false, usage: false })).toMatch(/aria-current="page">Docs</);
-		expect(renderNav('server', { models: false, usage: false, server: true })).toMatch(/aria-current="page">Server settings</);
-	});
-});
-
-describe('the tabs follow the paths', () => {
-	const labelsOf = (nav: string) => [...nav.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(match => match[1]);
-
-	it('lists Chat completions and Agent host between Agents and Usage', () => {
-		expect(labelsOf(renderNav('agents', { models: true, usage: true, server: true, agentHost: true })))
-			.toEqual(['Agents', 'Chat completions', 'Agent host', 'Usage', 'Docs', 'Server settings']);
-	});
-
-	it('has no Agent host tab when the host reports no tools', () => {
-		const nav = renderNav('agents', { models: true, usage: true, server: true });
-		expect(nav).not.toContain('Agent host');
-		expect(nav).not.toContain('showAgentHost');
+		expect(renderNav('settings', { models: false, usage: false, server: true })).toMatch(/aria-current="page">Settings</);
 	});
 });
 
@@ -114,7 +97,7 @@ describe('the Agent host view', () => {
 	const switches = (html: string) => [...html.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(match => match[0]);
 
 	it('shows a panel with a switch per switchable group, and a required one that stays on', () => {
-		const html = renderAgentHost({ panels: [codex] });
+		const html = renderAgentHostPanels({ panels: [codex] });
 		const found = switches(html);
 		const of = (label: string) => found.find(item => item.includes(`aria-label="${label}"`))!;
 		expect(of('Image viewer')).toContain('aria-checked="true"');
@@ -129,7 +112,7 @@ describe('the Agent host view', () => {
 	});
 
 	it('names the tools in a mono element, the app group, the time found and the off count', () => {
-		const html = renderAgentHost({ panels: [codex] });
+		const html = renderAgentHostPanels({ panels: [codex] });
 		expect(html).toMatch(/<span class="mono ids">exec_command · apply_patch<\/span>/);
 		expect(html).toContain('Apps from your ChatGPT account');
 		expect(html).toContain('found 17:58');
@@ -140,27 +123,27 @@ describe('the Agent host view', () => {
 	});
 
 	it('says a read-only agent cannot be switched', () => {
-		const html = renderAgentHost({ panels: [google] });
+		const html = renderAgentHostPanels({ panels: [google] });
 		expect(switches(html)).toEqual([]);
 		expect(html).toContain('can’t be switched off yet');
 		expect(html).not.toContain('rescanApps');
 	});
 
 	it('shows a scan error and a scan in progress in the app group', () => {
-		const failed = renderAgentHost({ panels: [{ ...codex, apps: undefined, scanError: 'The scan timed out.' }] });
+		const failed = renderAgentHostPanels({ panels: [{ ...codex, apps: undefined, scanError: 'The scan timed out.' }] });
 		expect(failed).toContain('The scan timed out.');
 		expect(failed).toContain('Image viewer');
-		const running = renderAgentHost({ panels: [{ ...codex, apps: undefined, scanning: true }] });
+		const running = renderAgentHostPanels({ panels: [{ ...codex, apps: undefined, scanning: true }] });
 		expect(running).toMatch(/Looking for apps/);
 		expect(running).toMatch(/data-action="rescanApps"[^>]*disabled/);
 	});
 
 	it('shows no app group for an account with no apps and no error', () => {
-		expect(renderAgentHost({ panels: [{ ...codex, apps: undefined }] })).not.toContain('Apps from your ChatGPT account');
+		expect(renderAgentHostPanels({ panels: [{ ...codex, apps: undefined }] })).not.toContain('Apps from your ChatGPT account');
 	});
 
 	it('names no client product in its copy', () => {
-		const html = renderAgentHost({ panels: [codex, google] }) + renderNav('agentHost', { models: true, usage: true, server: true, agentHost: true });
+		const html = renderAgentHostPanels({ panels: [codex, google] }) + renderNav('settings', { models: true, usage: true, server: true, agentHost: true });
 		expect(html).not.toMatch(/VS Code|Copilot|editor/i);
 	});
 });
@@ -305,7 +288,7 @@ describe('the server-down panel', () => {
 
 describe('the server settings view', () => {
 	it('offers the saved port, a Save button, and a Restart button that says it ends the sessions', () => {
-		const html = renderServerSettings(SERVER, undefined);
+		const html = renderServerPanels(SERVER, undefined);
 		expect(html).toMatch(/<input[^>]*data-server-port[^>]*value="8791"/);
 		expect(html).toContain('data-action="saveServerPort"');
 		expect(html).toContain('data-action="restartServer"');
@@ -313,27 +296,27 @@ describe('the server settings view', () => {
 	});
 
 	it('shows a half-typed port instead of the saved one', () => {
-		expect(renderServerSettings(SERVER, '90')).toMatch(/data-server-port[^>]*value="90"/);
+		expect(renderServerPanels(SERVER, '90')).toMatch(/data-server-port[^>]*value="90"/);
 	});
 
 	it('says the running and the saved port differ until a restart', () => {
-		const html = renderServerSettings({ ...SERVER, savedPort: 9100 }, undefined);
+		const html = renderServerPanels({ ...SERVER, savedPort: 9100 }, undefined);
 		expect(html).toContain('Running on 8791; 9100 is used after a restart.');
 	});
 
 	it('names no difference when the ports agree', () => {
-		expect(renderServerSettings(SERVER, undefined)).not.toContain('is used after a restart');
+		expect(renderServerPanels(SERVER, undefined)).not.toContain('is used after a restart');
 	});
 
 	it('disables the port when ACP_HUB_PORT names it', () => {
-		const html = renderServerSettings({ ...SERVER, portFromEnv: true }, undefined);
+		const html = renderServerPanels({ ...SERVER, portFromEnv: true }, undefined);
 		expect(html).toContain('ACP_HUB_PORT');
 		expect(html).toMatch(/data-server-port[^>]*disabled/);
 		expect(html).toMatch(/data-action="saveServerPort"[^>]*disabled/);
 	});
 
 	it('tells the user to sync the models again after a port change', () => {
-		const html = renderServerSettings(SERVER, undefined);
+		const html = renderServerPanels(SERVER, undefined);
 		expect(html).toContain('ACP Hub: Sync Models');
 		expect(html).toContain('providers.json');
 	});

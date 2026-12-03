@@ -485,10 +485,10 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], ui: Acc
 		+ `</section>`;
 }
 
-/** The views of the page; a tab is drawn only for the ones the host can fill. */
-export type PageView = 'agents' | 'models' | 'agentHost' | 'usage' | 'docs' | 'server';
+/** The views of the page. Usage is drawn only when the host keeps a history; the others always are. */
+export type PageView = 'agents' | 'usage' | 'settings' | 'docs';
 
-/** Which views this page can show: renaming models needs a Models surface, the chart a usage history, the port a server that describes itself, the tools an agent host. */
+/** What this host can fill: renaming models needs a Models surface, the chart a usage history, the port a server that describes itself, the tools an agent host. */
 export interface PageViews {
 	readonly models: boolean;
 	readonly usage: boolean;
@@ -497,16 +497,14 @@ export interface PageViews {
 }
 
 export function renderNav(view: PageView, available: PageViews = { models: true, usage: false }): string {
-	const actions: Record<PageView, string> = { agents: 'showAgents', models: 'showModels', agentHost: 'showAgentHost', usage: 'showUsage', docs: 'showDocs', server: 'showServer' };
+	const actions: Record<PageView, string> = { agents: 'showAgents', usage: 'showUsage', settings: 'showSettings', docs: 'showDocs' };
 	const tab = (target: PageView, label: string): string =>
 		`<button data-action="${actions[target]}"${view === target ? ' aria-current="page"' : ''}>${label}</button>`;
 	const tabs = [
 		tab('agents', 'Agents'),
-		...(available.models ? [tab('models', 'Chat completions')] : []),
-		...(available.agentHost ? [tab('agentHost', 'Agent host')] : []),
 		...(available.usage ? [tab('usage', 'Usage')] : []),
+		tab('settings', 'Settings'),
 		tab('docs', 'Docs'),
-		...(available.server ? [tab('server', 'Server settings')] : []),
 	];
 	return `<nav class="tabs" aria-label="Views">${tabs.join('')}</nav>`;
 }
@@ -571,8 +569,8 @@ export function renderServerDown(reason: string, starting = false): string {
 		+ `<p class="caption">Or set <code>acpHub.server.autoStart</code> to on, and a window starts it for you.</p>`
 		+ `</div></main>`;
 }
-/** The Server settings view: the port, which applies after a restart, and the restart itself. */
-export function renderServerSettings(server: ServerView, draftPort: string | undefined, error?: string): string {
+/** The server's own panels of Settings → Server: the port, which applies after a restart, and the restart itself. */
+export function renderServerPanels(server: ServerView, draftPort: string | undefined, error?: string): string {
 	const locked = server.portFromEnv ? ' disabled' : '';
 	const value = draftPort ?? String(server.savedPort);
 	const pending = server.savedPort !== server.port
@@ -593,8 +591,7 @@ export function renderServerSettings(server: ServerView, draftPort: string | und
 	const restart = `<article class="panel wide"><div class="panel-head"><h2>Restart</h2>`
 		+ `<button class="btn" data-action="restartServer">${icon('refresh')}Restart server</button></div>`
 		+ '<p class="caption">Restarting stops the server and ends any existing sessions.</p></article>';
-	return `<div class="page-head"><div><h1>Server</h1><p class="subtitle">Local address and port</p></div></div>`
-		+ `<div class="grid-2">${address}${port}${restart}</div>`;
+	return `<div class="grid-2">${address}${port}${restart}</div>`;
 }
 
 function plural(count: number, noun: string): string {
@@ -665,11 +662,9 @@ function renderToolPanel(panel: ToolPanelView): string {
 		+ `<p class="caption tool-foot">${off}Tools your client sends are chosen in the client.</p></article>`;
 }
 
-/** The Agent host view: each account's agent tools, with a switch for every group the hub can switch off. */
-export function renderAgentHost(view: AgentHostToolsView): string {
-	return `<div class="page-head"><div><h1>Agent host</h1></div></div>`
-		+ `<p class="caption tools-lead">These tools apply to chats that run through the agent host. A change applies from each chat’s next message; an open chat reloads its session once, which starts its cache over.</p>`
-		+ `<div class="tools-grid">${view.panels.map(renderToolPanel).join('')}</div>`;
+/** The panels of Settings → Agent host: each account's agent tools, with a switch for every group that can be switched off. */
+export function renderAgentHostPanels(view: AgentHostToolsView): string {
+	return `<div class="tools-grid">${view.panels.map(renderToolPanel).join('')}</div>`;
 }
 
 /** The range of the chart, and the agents and workspaces it leaves in; an empty set means every one. */
@@ -828,7 +823,7 @@ export function renderModels(models: ModelsView, notice?: string, options: { ref
 				+ `<span class="acts"><button class="btn sm" data-action="editNames" data-agent="${id}" aria-label="Rename ${escapeHtml(agent.provider.name)} and its models">Rename</button>${refresh}</span></div>`;
 		return `<section class="panel group" data-agent="${id}" tabindex="-1">${head}${table}${empty}</section>`;
 	}).join('');
-	return `<div class="page-head"><div><h1>Models</h1><p class="subtitle">Rename changes the names in model pickers; ids stay fixed.</p></div></div>`
+	return `<div class="page-head"><div><h2>Models</h2><p class="subtitle">Rename changes the names in model pickers; ids stay fixed.</p></div></div>`
 		+ status
 		+ sections;
 }

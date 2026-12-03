@@ -691,7 +691,8 @@ main {
 }
 
 /* The title and its count or note share a line; a long note wraps under the title. */
-.page-head > div:has(> h1) {
+.page-head > div:has(> h1),
+.page-head > div:has(> h2) {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
@@ -1399,13 +1400,18 @@ main {
 	margin-top: 8px;
 }
 
-.global-settings {
-	margin-top: 12px;
+/* Settings: the path switch sits beside the title and wraps under it in a narrow panel. */
+.settings-path {
+	max-width: 75ch;
+	margin-top: 4px;
 }
 
-.global-settings > .drawer {
-	border-top: 0;
-	margin-top: 0;
+.settings-models {
+	margin-top: 20px;
+}
+
+.settings-restored {
+	margin-top: 8px;
 }
 
 .provider-section {
@@ -1747,11 +1753,6 @@ progress {
 }
 
 /* Agent host: one panel per account; a switch per tool group */
-.tools-lead {
-	max-width: 75ch;
-	margin-top: 4px;
-}
-
 .tools-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));

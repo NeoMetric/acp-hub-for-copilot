@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { renderDocsView } from '../../src/ui/docs';
 import type { ControlAction, ControlState, ModelsView, ServerView, UsageHistoryView } from '../../src/ui/messages';
 import { mountPage } from '../../src/ui/page';
-import { renderModels, renderServerSettings, renderUsageView } from '../../src/ui/render';
+import { renderModels, renderServerPanels, renderUsageView } from '../../src/ui/render';
 import type { ControlTransport } from '../../src/ui/transport';
 
 const MODELS: ModelsView = {
@@ -108,7 +108,7 @@ describe('the Server view', () => {
 	const server: ServerView = { port: 8791, savedPort: 8791, url: 'http://127.0.0.1:8791/?token=abc', portFromEnv: false, alive: true };
 
 	it('sets the base URL in mono and keeps the port hook', () => {
-		const html = renderServerSettings(server, undefined);
+		const html = renderServerPanels(server, undefined);
 		expect(html).toMatch(/class="[^"]*\bmono\b[^"]*"[^>]*>http:\/\/127\.0\.0\.1:8791\/v1</);
 		expect(html).toMatch(/<input[^>]*data-server-port="true"/);
 		expect(html).not.toContain('token=');
