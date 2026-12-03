@@ -1401,6 +1401,15 @@ main {
 }
 
 /* Settings: the path switch sits beside the title and wraps under it in a narrow panel. */
+.settings-head .seg {
+	flex-wrap: wrap;
+	max-width: 100%;
+}
+
+.settings-head .seg button {
+	white-space: nowrap;
+}
+
 .settings-path {
 	max-width: 75ch;
 	margin-top: 4px;
