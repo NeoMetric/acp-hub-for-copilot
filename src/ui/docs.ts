@@ -18,27 +18,28 @@ const SERVER = section('Server', `
 <p>To run it without a window, in a terminal:</p>
 <pre><code>${SERVER_COMMAND}</code></pre>
 <p>That is PowerShell; on macOS or Linux use <code>${SERVER_SCRIPT_POSIX}</code>. It shares VS Code's token, settings and agents, prints this page's address, and runs until Ctrl+C (or <code>ACP_HUB_IDLE_MINUTES</code>). If a server already answers on the port, it exits.</p>
-<p>Server settings:</p>
+<p>Settings come in three places. <strong>Settings → Chat completions</strong> holds each agent's settings for chat completions only. <strong>Settings → Agent host</strong> holds the agent-host tools; there each agent runs on its own CLI's defaults. <strong>Settings → Server</strong> holds what applies to the server and to both paths.</p>
+<p>The server's settings:</p>
 <ul>
-<li><strong>Port</strong> (Server settings): applied after a restart. <code>ACP_HUB_PORT</code> overrides it on a hand-started server.</li>
+<li><strong>Port</strong> (Settings → Server): applied after a restart. <code>ACP_HUB_PORT</code> overrides it on a hand-started server.</li>
 <li><code>acpHub.server.idleTimeoutMinutes</code>: idle minutes before the server closes (default 30; <code>0</code> never).</li>
 <li><code>acpHub.server.detached</code>: run outside VS Code so it survives closing a window (default on).</li>
 <li><code>acpHub.server.autoStart</code>: start when a window loads (default on).</li>
-<li><strong>Settings for all ACP agents</strong> (ACP agents section): how earlier chats are restored, and their size limits. Does not apply to API Key providers.</li>
+<li><strong>Restored chats</strong> (Settings → Server): how much of an earlier conversation is carried forward, on chat completions when a saved chat restarts its session, and on the agent host when a chat switches to another agent. Does not apply to API Key providers.</li>
 <li><strong>Keep history for</strong> (Usage tab): days of token usage kept.</li>
 </ul>
 <p>The idle limit and <strong>Detached</strong> apply to the next server that starts; run <strong>ACP Hub: Stop Server</strong> to apply them.</p>`);
 
 const AGENT_HOST = section('Agent host', `
-<p>The <strong>Agent host</strong> tab lists the tools of each agent that runs chats through the agent host, with a switch for every group the hub can turn off. Chat completions never carries agent tools.</p>
+<p><strong>Settings → Agent host</strong> lists the tools of each agent that runs chats through the agent host, with a switch for every group the hub can turn off. Chat completions never carries agent tools. The agent host reads none of the chat-completions settings: each agent runs on its own CLI's defaults.</p>
 <p>Tools a group marks <strong>Required</strong> stay on. An agent whose tools can't be switched off yet is listed without switches. Tools your client sends are chosen in the client.</p>
-<p>Apps from an account, such as the ones a ChatGPT account has, are found when the hub starts; <strong>Look again</strong> reads them again. An app the hub has not seen before is marked <strong>New</strong>; it starts on, and opening the tab marks it seen.</p>
+<p>Apps from an account, such as the ones a ChatGPT account has, are found when the hub starts; <strong>Look again</strong> reads them again. An app the hub has not seen before is marked <strong>New</strong>; it starts on, and opening Settings → Agent host marks it seen.</p>
 <p>A change applies from each chat's next message: the agent restarts once no turn is running, and an open chat reloads its session once, which starts its cache over.</p>`);
 
 const VSCODE = section('VS Code Copilot client', `
 <p>Each agent appears as a provider in the Copilot Chat model picker.</p>
 <p>VS Code only holds <code>acpHub.server.idleTimeoutMinutes</code>, <code>acpHub.server.detached</code> and <code>acpHub.server.autoStart</code>; everything else is set in this dashboard.</p>
-<p>Run <strong>ACP Hub: Sync Models</strong> from the Command Palette to update Copilot with the agents' models and the names set in the Chat completions tab. Reload the window after renaming a provider.</p>`);
+<p>Run <strong>ACP Hub: Sync Models</strong> from the Command Palette to update Copilot with the agents' models and the names set in Settings → Chat completions. Reload the window after renaming a provider.</p>`);
 
 const CLI = section('Copilot CLI', `
 <ol>

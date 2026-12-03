@@ -19,6 +19,10 @@ Rules:
 - On the AHP path, an agent's permission behaviour is data in `registry/agents.json` (`sessionModes`), never code per agent. Autopilot is the hub's own loop, the same for every agent.
 - The only model text the hub writes on the AHP path is the `task_complete` description, the Autopilot nudge and the handoff framing line, all neutral.
 - `/v1/runs` is dormant. It is not a client of either path; do not build on it.
+- Settings come in three kinds: chat-completions settings, AHP settings and server settings. A setting of one path never affects the other path.
+- Server settings (today the port and the restored-chat settings, `resume.*`) apply to both paths on purpose. A setting may be a server setting only if it means the same thing on both paths.
+- The AHP path reads no agent setting and no common setting (`agents.<id>.*`); each agent runs on its CLI's defaults. An AHP setting, when one is needed, gets its own definitions and keys, never a chat-completions key.
+- Install, sign-in, accounts and the on/off switches are shared by both paths, and are not settings.
 
 ## The server stays client-neutral
 

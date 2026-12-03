@@ -35,7 +35,7 @@ Run **ACP Hub: Sync Models** from the VS Code Command Palette, then restart the 
 
 ### Any OpenAI-compatible client
 
-- **Base URL:** `http://127.0.0.1:8791/v1` (port set in **Server settings** or `ACP_HUB_PORT`).
+- **Base URL:** `http://127.0.0.1:8791/v1` (port set in **Settings → Server** or `ACP_HUB_PORT`).
 - **Auth:** `Authorization: Bearer <token>`, from `~/.acp-hub/server.token` or `ACP_HUB_TOKEN`.
 - **Model:** an id from `GET /v1/models`; `reasoning_effort` picks the thinking level.
 - **Fields:** `tools`, `tool_choice`, `response_format` and `stream_options.include_usage` are honoured; sampling and length fields are ignored, and `n` above 1 is refused.
@@ -84,12 +84,12 @@ It is the same extension as the Marketplace one (`NeoMetric.acp-hub-for-copilot`
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `ACP_HUB_PORT` | The port the server answers on, on `127.0.0.1`; it wins over the port saved in **Server settings** | the saved port, else `8791` |
+| `ACP_HUB_PORT` | The port the server answers on, on `127.0.0.1`; it wins over the port saved in **Settings → Server** | the saved port, else `8791` |
 | `ACP_HUB_TOKEN` | The bearer token clients send; otherwise the stored token is used, or made | `<root>/server.token` |
 | `ACP_HUB_HOME` | The shared store: token, `config.json`, secrets, state and installed agents | `~/.acp-hub` |
 
 - **Token.** Required on every API request. Any local process that can read the token file can use your plans, so protect the store folder like a credential.
-- **Server settings** set the port; after changing it, run **ACP Hub: Sync Models** again.
+- **Settings → Server** sets the port; after changing it, run **ACP Hub: Sync Models** again.
 - **Models** renames providers and models; **Refresh** asks the agents for their models again.
 - **Usage** charts input, cache and output tokens per agent and workspace, kept for 30 days by default.
 - **Docs** explains the server, the VS Code client and the Copilot CLI setup.
@@ -124,7 +124,7 @@ A key-based provider is a plain HTTP model API that you reach with an API key. I
 
 Configure each agent from its card or in `~/.acp-hub/config.json`. The cards show plan limits, cache hit rates and cache misses where the agent reports them.
 
-The control page distinguishes **ACP agents**, which run local processes, from **API Key providers**, which call model APIs. **Settings for all ACP agents** opens above the ACP agent cards and does not apply to API Key providers.
+The control page distinguishes **ACP agents**, which run local processes, from **API Key providers**, which call model APIs. Settings live on the **Settings** tab, apart from the cards: **Chat completions** holds each agent's settings for `/v1/chat/completions` only, **Agent host** holds the agent-host tools (there each agent runs on its own CLI's defaults), and **Server** holds the port and the restored-chat settings, which apply to both paths. None of them applies to API Key providers.
 
 - **Replace the system prompt** (off by default; the extension reads it on every request). The server writes no prompt text; the VS Code extension builds the prompt and sends it as sections:
   - **On**: Copilot's system prompt as it is, plus the extension's functional notes, replaces the agent's built-in prompt.

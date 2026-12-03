@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **One Settings tab.** The control page's tabs are now Agents, Usage, Settings and Docs. Settings has a switch between **Chat completions** (each agent's settings and the model names), **Agent host** (each agent's tools) and **Server** (port, restart and the restored-chat settings). The Chat completions, Agent host and Server settings tabs are gone.
+- **Agent cards show agents, accounts and usage only.** Their Settings button and drawer are gone, and **Settings for all ACP agents** is gone from the page head. **Uninstall agent** moves to the ⋯ menu in the card's head.
+- **Agent-host chats no longer follow the chat-completions settings.** Each agent runs on its own CLI's defaults there. Antigravity no longer uses the tool catalog on the agent host, so it gets the client's tools directly and keeps at most 35 of them. Claude on the agent host always shows its thinking. Changing a chat-completions setting no longer restarts agent-host agents.
+- The restored-chat settings (how much of an earlier conversation is carried forward) are shared by both paths and now live in Settings → Server.
+
 ## 2.0.0
 
 - **Every account has its own folder.** Each account runs from `accounts/<key>/` in the store, with its own sign-in (`claude-config` for Claude, `codex-home` for Codex), workspace, logs and chats. The hub no longer uses `~/.claude` (the update reads it once, read-only, to copy your saved chats), so it cannot sign you out of, or be signed out by, other Claude apps.

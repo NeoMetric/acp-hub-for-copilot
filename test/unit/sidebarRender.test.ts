@@ -215,7 +215,15 @@ describe('the docs view', () => {
 		expect(html).toContain('acpHub.server.idleTimeoutMinutes');
 		expect(html).toContain('acpHub.server.detached');
 		expect(html).toContain('ACP_HUB_PORT');
-		expect(html).toContain('Server settings');
+		expect(html).toContain('<strong>Port</strong> (Settings → Server)');
+		expect(html).toContain('<strong>Restored chats</strong> (Settings → Server)');
+		expect(html).not.toContain('Settings for all ACP agents');
+		expect(html).not.toContain('Server settings');
+	});
+
+	it('says which settings each path reads', () => {
+		expect(html).toContain('Settings → Chat completions');
+		expect(html).toContain('Settings → Agent host');
 	});
 
 	it('names the command that syncs the models into Copilot', () => {
