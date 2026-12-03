@@ -28,7 +28,7 @@ const NO_AGENT_FOR_PROVIDER = -32002;
 const HOST_ONLY = 'Only the host sends this action.';
 
 /** The chat actions after which a session is written to the store; deltas and the like are left out. */
-const PERSISTED_CHAT_ACTIONS = new Set(['chat/turnStarted', 'chat/turnComplete', 'chat/turnCancelled', 'chat/error', 'chat/turnsLoaded', 'chat/configChanged']);
+const PERSISTED_CHAT_ACTIONS = new Set(['chat/turnStarted', 'chat/turnComplete', 'chat/turnCancelled', 'chat/error', 'chat/turnsLoaded', 'chat/configChanged', 'chat/pendingMessageSet', 'chat/pendingMessageRemoved', 'chat/queuedMessagesReordered']);
 
 /** The summary fields that never change, which `root/sessionSummaryChanged` leaves out. */
 const SUMMARY_IDENTITY = new Set(['resource', 'provider', 'createdAt']);

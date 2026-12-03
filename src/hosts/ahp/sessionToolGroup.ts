@@ -63,6 +63,7 @@ export interface SessionToolDeps {
 	readonly turns: TurnFlow;
 	readonly channels: ChannelStore;
 	readonly runs: RunService;
+	readonly log: (message: string, level?: 'debug' | 'info' | 'warn' | 'error') => void;
 }
 
 const errorResult = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
@@ -90,7 +91,7 @@ const sameFolder = (a: string, b: string): boolean => {
 
 /** The hub's session tools: they start, list and inspect sessions and chats from inside a chat's run. */
 export function sessionToolGroup(deps: SessionToolDeps): HubToolGroup {
-	const { sessions, turns, channels, runs } = deps;
+	const { sessions, turns, channels, runs, log } = deps;
 	/** How many levels of `create_session` a chat stands under; a chat nobody made that way is not in it. */
 	const depthOf = new Map<string, number>();
 	/** How many chats and sessions each session has made. */
@@ -535,6 +536,7 @@ export function sessionToolGroup(deps: SessionToolDeps): HubToolGroup {
 						return errorResult(`Unknown tool ${name}.`);
 				}
 			} catch (error) {
+				log(`The tool ${name} failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`, 'debug');
 				return errorResult(error instanceof Error ? error.message : String(error));
 			}
 		},

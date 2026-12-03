@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Hub tool groups on the agent host.** Settings → Agent host has an **ACP Hub** section listing the hub's own tools in three groups: Autopilot and Subagents (always on) and Sessions (on by default, switchable per account). Switching Sessions never restarts the agent.
+- **Hub tool groups on the agent host.** Settings → Agent host has an **ACP Hub** section listing the hub's own tools in three groups: Autopilot and Subagents (always on) and Sessions (on by default, switchable per account). Switching Sessions never restarts the agent; the change applies to new runs, and a chat already open keeps its tools until its run reopens.
 - **Nine session tools.** With Sessions on, an agent can use `create_session`, `list_sessions`, `get_current_session`, `list_models`, `send_message`, `get_session_context`, `rename_chat`, `archive_chat` and `delete_session`. They name sessions and chats by their hub URIs. Steering a running turn and worktrees are not supported.
 - **Queued messages and multiple chats.** The hub now consumes messages queued on a chat, and a session can hold more than one chat (`multipleChats`, `createChat`).
 - **One Settings tab.** The control page's tabs are now Agents, Usage, Settings and Docs. Settings has a switch between **Chat completions** (each agent's settings and the model names), **Agent host** (each agent's tools) and **Server** (port, restart and the restored-chat settings). The Chat completions, Agent host and Server settings tabs are gone.

@@ -350,6 +350,26 @@ describe('AHP turns through the engine', () => {
 			expect(chatState(server, chat).queuedMessages?.map(entry => entry.id)).toEqual(['q3']);
 		});
 
+		it('a steering message neither starts a turn nor consumes a leftover queued message', async () => {
+			const server = await started('slow');
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			const first = ask(client, chat, 'go');
+			await client.waitFor(has('chat/delta', first));
+			queue(client, chat, 'q5');
+			await client.waitFor(has('chat/pendingMessageSet'));
+			cancel(client, chat, first);
+			await client.waitFor(has('chat/turnCancelled', first));
+			await noMore();
+			const before = client.actions().filter(({ action }) => action.type === 'chat/turnStarted').length;
+			client.dispatch(chat, { type: 'chat/pendingMessageSet', kind: 'steering', id: 's1', message: { text: 'steer', origin: { kind: 'user' } } } as unknown as StateAction);
+			await client.waitFor(actions => actions.filter(({ action }) => action.type === 'chat/pendingMessageSet').length === 2);
+			await noMore();
+			expect(client.actions().filter(({ action }) => action.type === 'chat/turnStarted')).toHaveLength(before);
+			// The protocol's reducer lists a steering message among the pending ones too; the queued entry is still there, untouched.
+			expect(chatState(server, chat).queuedMessages?.map(entry => entry.id)).toEqual(['q5', 's1']);
+		});
+
 		it('a failed turn starts no queued message', async () => {
 			const server = await started();
 			const client = await open(server);

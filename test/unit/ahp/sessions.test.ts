@@ -8,7 +8,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachAhp } from '../../../src/hosts/ahp/endpoint';
-import { ROOT, type ChatState, type SessionConfigSchema, type SessionState, type SessionSummary } from '../../../src/hosts/ahp/protocol';
+import { ROOT, type ChatState, type SessionConfigSchema, type SessionState, type SessionSummary, type StateAction } from '../../../src/hosts/ahp/protocol';
 import { AhpSessionStore, type StoredSession } from '../../../src/hosts/ahp/sessionStore';
 import { closeServers, mockAdapter, start, type RunningServer } from '../engine/serverHarness';
 import { connect, type AhpClient } from './ahpClient';
@@ -593,6 +593,38 @@ describe('AHP sessions', () => {
 			await vi.waitFor(() => expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.turns).toHaveLength(1));
 			expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.turns[0]).toMatchObject({ state: 'complete', message: { text: 'hello' } });
 			expect(server.ahp.channels.state<SessionState>('ahp-session:/s1')?.title).toBe('New session');
+		});
+
+		it('keeps a peer chat and its summary after a restart', async () => {
+			const { server, client } = await withSession();
+			await client.call('createChat', { channel: 'ahp-session:/s1', chat: 'ahp-chat:/peer', title: 'Side work' });
+			await tick();
+			await restart(server);
+
+			const again = await open(server);
+			expect(await snapshotOf<ChatState>(again, 'ahp-chat:/peer')).toMatchObject({ title: 'Side work', origin: { kind: 'user' } });
+			expect(chatsOf(server).find(chat => chat.resource === 'ahp-chat:/peer')).toMatchObject({ title: 'Side work' });
+		});
+
+		it('keeps a message queued during a turn queued after a restart, and starts none', async () => {
+			const { server, client } = await withSession();
+			await client.call('createChat', { channel: 'ahp-session:/s1', chat: 'ahp-chat:/peer' });
+			await client.call('subscribe', { channel: 'ahp-chat:/peer' });
+			// A busy chat keeps the queued message from starting, as a running turn would.
+			server.ahp.channels.update<ChatState>('ahp-chat:/peer', state => ({
+				...state, activeTurn: { id: 'busy', startedAt: new Date().toISOString(), message: { text: 'x', origin: { kind: 'user' } }, responseParts: [], usage: undefined },
+			} as unknown as ChatState));
+			client.dispatch('ahp-chat:/peer', { type: 'chat/pendingMessageSet', kind: 'queued', id: 'q1', message: { text: 'later', origin: { kind: 'user' } } } as unknown as StateAction);
+			await vi.waitFor(() => expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.queuedMessages).toHaveLength(1));
+			await tick();
+			await restart(server);
+
+			const again = await open(server);
+			const restored = await snapshotOf<ChatState>(again, 'ahp-chat:/peer');
+			expect(restored.queuedMessages?.map(entry => entry.id)).toEqual(['q1']);
+			await new Promise(resolve => setTimeout(resolve, 300));
+			expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.turns.some(turn => turn.message.text === 'later')).toBe(false);
+			expect(server.ahp.channels.state<ChatState>('ahp-chat:/peer')?.queuedMessages?.map(entry => entry.id)).toEqual(['q1']);
 		});
 
 		it('refuses source, workingDirectories, an unknown provider, an unknown session and a used chat URI', async () => {

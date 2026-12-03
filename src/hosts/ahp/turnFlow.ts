@@ -160,7 +160,12 @@ export class TurnFlow {
 		hooks.onTurnCancelled = event => this.cancelled(event);
 		hooks.onConfirmed = event => this.confirmed(event);
 		hooks.onClientToolComplete = event => this.clientToolCompleted(event);
-		hooks.onPendingMessageSet = event => this.consumeQueued(event.chat);
+		hooks.onPendingMessageSet = event => {
+			// Only a queued message starts a turn; a steering message is left alone.
+			if ((event.action as unknown as { kind?: string }).kind === 'queued') {
+				this.consumeQueued(event.chat);
+			}
+		};
 		hooks.onSessionDisposed = (session, chats) => {
 			this.inheritedPlugins.delete(session);
 			this.disposed(chats);
@@ -200,7 +205,11 @@ export class TurnFlow {
 			this.log(`Could not start a turn on ${chat}: ${errorText(error)}`, 'debug');
 			return undefined;
 		}
-		void this.started({ chat, session, action } as unknown as ClientActionEvent);
+		try {
+			this.started({ chat, session, action } as unknown as ClientActionEvent).catch((error: unknown) => this.log(`The turn ${turnId} failed to run: ${errorText(error)}`, 'debug'));
+		} catch (error) {
+			this.log(`The turn ${turnId} failed to start: ${errorText(error)}`, 'debug');
+		}
 		return turnId;
 	}
 

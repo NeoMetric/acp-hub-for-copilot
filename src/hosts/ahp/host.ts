@@ -97,7 +97,7 @@ export class Host implements AhpHost {
 			}
 		});
 		this.turns.install();
-		this.unregisterSessions = deps.runs.hubGroups.register(sessionToolGroup({ sessions: this.sessions, turns: this.turns, channels: this.channels, runs: deps.runs }));
+		this.unregisterSessions = deps.runs.hubGroups.register(sessionToolGroup({ sessions: this.sessions, turns: this.turns, channels: this.channels, runs: deps.runs, log: deps.log }));
 		// Stored sessions come back as soon as the reducers are there, so no frame sees a half-restored host.
 		this.ready = loadReducers().then(reducers => {
 			this.loaded = reducers;
