@@ -35,7 +35,33 @@ const SUMMARY_IDENTITY = new Set(['resource', 'provider', 'createdAt']);
 
 // SessionStatus is a bit field (a const enum in the package, so its values are repeated here).
 const STATUS_ERROR = 2;
+const STATUS_IN_PROGRESS = 1 << 3;
+const STATUS_INPUT_NEEDED = STATUS_IN_PROGRESS | (1 << 4);
+const STATUS_ARCHIVED = 1 << 6;
 const STATUS_ACTIVITY_MASK = (1 << 5) - 1;
+
+/** The name of a status bit field's activity: idle, inProgress, inputNeeded or error. */
+function statusNameOf(status: number): string {
+	if ((status & STATUS_INPUT_NEEDED) === STATUS_INPUT_NEEDED) {
+		return 'inputNeeded';
+	}
+	if ((status & STATUS_IN_PROGRESS) !== 0) {
+		return 'inProgress';
+	}
+	return (status & STATUS_ERROR) !== 0 ? 'error' : 'idle';
+}
+
+/** A session as the session tools read it. */
+export interface SessionRecord {
+	readonly session: string;
+	readonly title: string;
+	readonly status: string;
+	readonly workingDirectories: string[];
+	readonly createdAt: string;
+	readonly modifiedAt: string;
+	readonly archived: boolean;
+	readonly chats: Array<{ chat: string; title: string; main: boolean; status: string }>;
+}
 
 type FieldKind = 'string' | 'boolean' | 'object' | 'array';
 
@@ -599,21 +625,34 @@ export class Sessions {
 			throw new RpcError(INVALID_PARAMS, 'Choose a folder for the session.');
 		}
 
-		const folderPath = folderOf(folder);
 		// The session keeps the names it is created under.
 		const pickers = this.deps.clientFolders.latestPickers() ?? NEUTRAL_PICKERS;
+		const activeClients = typeof params.activeClient === 'object' && params.activeClient !== null ? [params.activeClient] : [];
+		this.openSession({ resource, folder, pickers, configValues: config, activeClients });
+		return null;
+	}
+
+	/**
+	 * Makes a session with a default chat in the folder (a `file:` URL), tells the clients, and returns their URIs.
+	 * `configValues` holds the values chosen for the two pickers; the session has the URI `resource` when given, else one of the hub's own.
+	 */
+	openSession(options: { folder: string; pickers: PickerNames; configValues: Record<string, unknown>; resource?: string; activeClients?: unknown[] }): { session: string; chat: string } {
+		const { channels } = this.host;
+		const { folder, pickers, configValues } = options;
+		const resource = options.resource ?? `ahp-session:/${randomUUID()}`;
+		const provider = HUB_PROVIDER;
+		const folderPath = folderOf(folder);
 		const resolved = withPickers(sessionConfigOf([...(folderPath === undefined ? [] : [folderPath]), ...this.folderChoices()], folderPath), pickers);
-		applyChosen(resolved, config, [pickers.approval.key, pickers.mode.key]);
+		applyChosen(resolved, configValues, [pickers.approval.key, pickers.mode.key]);
 		const now = new Date().toISOString();
 		const chatUri = `ahp-chat:/${randomUUID()}`;
 		const chat = {
 			resource: chatUri, title: 'New chat', status: 1, modifiedAt: now, origin: { kind: 'user' }, provider,
 			workingDirectories: [folder], turns: [], config: { values: {} },
 		} as unknown as ChatState;
-		const activeClient = typeof params.activeClient === 'object' && params.activeClient !== null ? [params.activeClient] : [];
 		const session = {
 			provider, title: 'New session', status: 1, lifecycle: 'creating', workingDirectories: [folder],
-			activeClients: activeClient, chats: [{ resource: chatUri, title: chat.title, status: chat.status, modifiedAt: now, origin: chat.origin, provider, workingDirectories: [folder] }],
+			activeClients: options.activeClients ?? [], chats: [{ resource: chatUri, title: chat.title, status: chat.status, modifiedAt: now, origin: chat.origin, provider, workingDirectories: [folder] }],
 			defaultChat: chatUri, config: resolved,
 		} as unknown as SessionState;
 
@@ -630,7 +669,7 @@ export class Sessions {
 				channels.apply(resource, { type: 'session/ready' } as StateAction);
 			}
 		});
-		return null;
+		return { session: resource, chat: chatUri };
 	}
 
 	private modifiedAtOf(entry: Entry): string {
@@ -662,6 +701,25 @@ export class Sessions {
 		return [...this.entries.values()]
 			.sort((a, b) => this.modifiedAtOf(b).localeCompare(this.modifiedAtOf(a)) || b.order - a.order)
 			.map(entry => this.summaryOf(entry));
+	}
+
+	/** Every session, the most recently changed first, as the session tools read them. */
+	records(): SessionRecord[] {
+		return [...this.entries.values()]
+			.sort((a, b) => this.modifiedAtOf(b).localeCompare(this.modifiedAtOf(a)) || b.order - a.order)
+			.map(entry => {
+				const state = this.host.channels.state<SessionState>(entry.resource) as SessionState;
+				return {
+					session: entry.resource, title: state.title, status: statusNameOf(state.status), workingDirectories: [...(state.workingDirectories ?? [])],
+					createdAt: entry.createdAt, modifiedAt: this.modifiedAtOf(entry), archived: (state.status & STATUS_ARCHIVED) !== 0,
+					chats: state.chats.map(chat => ({ chat: chat.resource, title: chat.title, main: chat.resource === state.defaultChat, status: statusNameOf(chat.status ?? 1) })),
+				};
+			});
+	}
+
+	/** The names the session's approval and mode pickers were created under. */
+	pickersOf(session: string): PickerNames | undefined {
+		return this.entries.get(session)?.pickers;
 	}
 
 	private fetchTurns(params: Record<string, unknown>): Record<string, never> {

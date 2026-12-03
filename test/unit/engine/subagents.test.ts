@@ -39,6 +39,8 @@ async function open(adapter: AgentAdapter = mockAdapter(), clientTools: RunClien
 
 const NEVER = new AbortController().signal;
 
+const SESSION_TOOLS = ['create_session', 'get_current_session', 'list_sessions', 'list_models', 'send_message', 'get_session_context', 'rename_chat', 'archive_chat', 'delete_session'];
+
 /** A mock agent whose name gives its tools the rendered names of a real agent, so a hub call can be matched to its tool call. */
 function named(): AgentAdapter {
 	return mockAdapter({ id: 'claude' });
@@ -112,7 +114,8 @@ describe('the task tool', () => {
 		const rootTools = JSON.parse(messageOf(await turnOf(root.server.runs, root.runId, 'tools'))) as Array<{ name: string }>;
 		const deepTools = JSON.parse(messageOf(await turnOf(deep.server.runs, deep.runId, 'tools'))) as Array<{ name: string }>;
 
-		expect(rootTools.map(tool => tool.name).sort()).toEqual(['list_agents', 'read_agent', 'stop_agent', 'task', 'task_complete', 'write_agent']);
+		// The harness's server hosts the AHP path, whose Sessions group offers its tools to a top-level run.
+		expect(rootTools.map(tool => tool.name).sort()).toEqual(['list_agents', 'read_agent', 'stop_agent', 'task', 'task_complete', 'write_agent', ...SESSION_TOOLS].sort());
 		expect(deepTools.map(tool => tool.name)).toEqual(['task_complete']);
 	});
 
@@ -123,7 +126,7 @@ describe('the task tool', () => {
 
 		const tools = JSON.parse(messageOf(await turnOf(server.runs, runId, 'tools'))) as Array<{ name: string; description: string }>;
 
-		expect(tools.map(tool => tool.name).sort()).toEqual(['do_a_thing', 'list_agents', 'read_agent', 'stop_agent', 'task', 'task_complete', 'write_agent']);
+		expect(tools.map(tool => tool.name).sort()).toEqual(['do_a_thing', 'list_agents', 'read_agent', 'stop_agent', 'task', 'task_complete', 'write_agent', ...SESSION_TOOLS].sort());
 		expect(tools.find(tool => tool.name === 'task')?.description).not.toContain('The client\'s own task');
 	});
 

@@ -59,6 +59,8 @@ export class TurnFlow {
 	private readonly children: ChildChats;
 	/** The chat each top-level run answers, kept after its turns so a title the agent sends later still finds it. */
 	private readonly runChats = new Map<string, string>();
+	/** The session whose plugins a session without a client of its own opens its runs with; kept in memory only. */
+	private readonly inheritedPlugins = new Map<string, string>();
 	private readonly stopTitles: () => void;
 
 	constructor(
@@ -101,7 +103,7 @@ export class TurnFlow {
 	}
 
 	/** Names the session and its default chat after the agent's title; the title of any other chat leaves both alone. */
-	private titleChat(chat: string, title: string): void {
+	titleChat(chat: string, title: string): void {
 		const state = this.sessionStateOf(chat);
 		const session = this.sessions.sessionOf(chat);
 		if (session === undefined || state?.defaultChat !== chat) {
@@ -146,12 +148,20 @@ export class TurnFlow {
 		hooks.onConfirmed = event => this.confirmed(event);
 		hooks.onClientToolComplete = event => this.clientToolCompleted(event);
 		hooks.onPendingMessageSet = event => this.consumeQueued(event.chat);
-		hooks.onSessionDisposed = (_session, chats) => this.disposed(chats);
+		hooks.onSessionDisposed = (session, chats) => {
+			this.inheritedPlugins.delete(session);
+			this.disposed(chats);
+		};
 		hooks.onChatCreated = (_session, chat, initialMessage) => {
 			if (initialMessage) {
 				this.startTurn(chat, initialMessage);
 			}
 		};
+	}
+
+	/** Has the session open its runs with the plugins of `from`'s clients, for as long as it has no client of its own. */
+	inheritPlugins(session: string, from: string): void {
+		this.inheritedPlugins.set(session, from);
 	}
 
 	/** The chat a top-level run answers. */
@@ -407,8 +417,13 @@ export class TurnFlow {
 		const sessionState = this.channels.state<SessionState>(session);
 		const folder = sessionState?.workingDirectories?.[0];
 		const model = message.model?.id ?? this.runs.models()[0]?.id ?? '';
-		const loaded = await this.sessions.loadPlugins(sessionState);
-		this.apply(session, { type: 'session/customizationsChanged', customizations: loaded.report } as unknown as StateAction);
+		const from = this.inheritedPlugins.get(session);
+		const inherited = from !== undefined && !sessionState?.activeClients?.length ? this.channels.state<SessionState>(from) : undefined;
+		const loaded = await this.sessions.loadPlugins(inherited ?? sessionState);
+		// What a session borrows is not its own clients' customizations, so it is not reported as such.
+		if (!inherited) {
+			this.apply(session, { type: 'session/customizationsChanged', customizations: loaded.report } as unknown as StateAction);
+		}
 		const created = await this.runs.create(
 			{ model, cwd: folder === undefined ? '' : fileURLToPath(folder), preset: '', clientTools: clientToolsOf(activeToolsOf(sessionState)), instructions: loaded.rules },
 			{

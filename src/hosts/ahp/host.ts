@@ -17,6 +17,7 @@ import { ContextWindows } from './contextWindows';
 import { loadReducers, negotiateVersion, ROOT, SUPPORTED_VERSIONS, type ActionEnvelope, type Reducers, type RootState } from './protocol';
 import { Resources } from './resources';
 import { initialRootState, rootAgentsOf } from './rootState';
+import { sessionToolGroup } from './sessionToolGroup';
 import { Sessions } from './sessions';
 import { TurnFlow } from './turnFlow';
 
@@ -64,6 +65,7 @@ export class Host implements AhpHost {
 	private readonly timer: NodeJS.Timeout;
 	private loaded: Reducers | undefined;
 	private readonly windows = new ContextWindows();
+	private readonly unregisterSessions: () => void;
 
 	constructor(private readonly deps: AhpDeps) {
 		// The store wants its reducers at construction, and they come from an ESM package that loads
@@ -95,6 +97,7 @@ export class Host implements AhpHost {
 			}
 		});
 		this.turns.install();
+		this.unregisterSessions = deps.runs.hubGroups.register(sessionToolGroup({ sessions: this.sessions, turns: this.turns, channels: this.channels, runs: deps.runs }));
 		// Stored sessions come back as soon as the reducers are there, so no frame sees a half-restored host.
 		this.ready = loadReducers().then(reducers => {
 			this.loaded = reducers;
@@ -129,6 +132,7 @@ export class Host implements AhpHost {
 
 	dispose(): Promise<void> {
 		clearInterval(this.timer);
+		this.unregisterSessions();
 		this.turns.dispose();
 		for (const connection of [...this.live]) {
 			connection.close();

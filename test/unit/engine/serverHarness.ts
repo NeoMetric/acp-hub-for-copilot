@@ -151,6 +151,8 @@ export interface ServerOptions {
 	readonly runClock?: { readonly now: () => number; readonly idleMs: number };
 	/** The saved models the runs use case lists. */
 	readonly models?: ReadonlyArray<SubagentModel>;
+	/** The hub tool groups an account has switched off; none by default. */
+	readonly hubGroupsOff?: (accountKey: string) => readonly string[];
 }
 
 /** A server that is listening, with what the test needs to drive it. */
@@ -262,6 +264,7 @@ export async function start(agents: HarnessAgent[] = [{ adapter: mockAdapter() }
 		now: options.runClock?.now,
 		idleMs: options.runClock?.idleMs,
 		models: options.models && (() => options.models ?? []),
+		hubGroupsOff: options.hubGroupsOff,
 	});
 	const clientFolders = new ClientFolders();
 	let ahp: AhpHost | undefined;
