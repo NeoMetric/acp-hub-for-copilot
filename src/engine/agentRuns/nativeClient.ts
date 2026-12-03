@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { nativeSubagentsOf, nativeToolUpdateOf } from '../../adapters/native';
+import { nativeSubagentsOf, nativeToolUpdateOf, pluginInstallerOf } from '../../adapters/native';
 import type { AgentAdapter, LaunchContext } from '../../core/adapter';
 import { AgentClient, type AcpSessionUpdate, type AgentClientDeps, type CreateSessionOptions, type ForkPoint, type PromptHandlers, type PromptResult } from '../acp/agentClient';
 import type { AcpContentBlock, AgentSession } from '../acp/protocol';
@@ -20,8 +20,8 @@ export class NativeClient extends AgentClient {
 	private readonly loadedChildren = new Set<string>();
 	private readonly loader: NativeSubagentLoader | undefined;
 
-	constructor(private readonly nativeAdapter: AgentAdapter, ctx: LaunchContext, deps: AgentClientDeps) {
-		super(nativeAdapter, ctx, deps);
+	constructor(private readonly nativeAdapter: AgentAdapter, private launchContext: LaunchContext, deps: AgentClientDeps) {
+		super(nativeAdapter, launchContext, deps);
 		const subagents = nativeSubagentsOf(nativeAdapter);
 		this.loader = subagents && new NativeSubagentLoader({
 			subagents,
@@ -46,15 +46,23 @@ export class NativeClient extends AgentClient {
 		});
 	}
 
+	override async updateContext(ctx: LaunchContext): Promise<void> {
+		this.launchContext = ctx;
+		await super.updateContext(ctx);
+	}
+
 	override async createSession(options: CreateSessionOptions): Promise<AgentSession> {
+		await this.installPlugins(options.plugins);
 		return this.opening(await super.createSession(options), options);
 	}
 
 	override async resumeSession(sessionId: string, options: CreateSessionOptions): Promise<AgentSession> {
+		await this.installPlugins(options.plugins);
 		return this.opening(await super.resumeSession(sessionId, options), options);
 	}
 
 	override async forkSession(sessionId: string, options: CreateSessionOptions, point?: ForkPoint): Promise<AgentSession> {
+		await this.installPlugins(options.plugins);
 		return this.opening(await super.forkSession(sessionId, options, point), options);
 	}
 
@@ -81,6 +89,21 @@ export class NativeClient extends AgentClient {
 			if (this.loadedChildren.has(child)) {
 				super.cancel(child);
 			}
+		}
+	}
+
+	/**
+	 * Gives an agent that takes no plugins with a session the session's plugins before it opens one. A running
+	 * agent read them when it started, so it is stopped once nothing uses it, and the session starts it again;
+	 * one still busy takes them at its next start.
+	 */
+	private async installPlugins(plugins: readonly string[] | undefined): Promise<void> {
+		const install = pluginInstallerOf(this.nativeAdapter);
+		if (!install || plugins === undefined) {
+			return;
+		}
+		if (install(this.launchContext, plugins) && this.isRunning) {
+			await this.stopWhenIdle();
 		}
 	}
 

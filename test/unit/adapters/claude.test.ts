@@ -352,6 +352,14 @@ describe('claude native subagents', () => {
 		expect(claudeAdapter.subagentOf?.(agentCall({}))).toEqual({});
 	});
 
+	it('reads the later updates of an Agent call, which do not name the tool, and its effort', () => {
+		const update = { sessionUpdate: 'tool_call_update', toolCallId: 't1', rawInput: { description: 'List files', prompt: 'List them', model: 'haiku', effort: 'high' } };
+
+		expect(claudeAdapter.subagentOf?.(update, 'Agent')).toEqual({ name: 'List files', model: 'haiku', reasoningEffort: 'high' });
+		expect(claudeAdapter.subagentOf?.(update)).toBeUndefined();
+		expect(claudeAdapter.subagentOf?.(update, 'Read')).toBeUndefined();
+	});
+
 	it('answers nothing for a call that is not an Agent call', () => {
 		expect(claudeAdapter.subagentOf?.({ sessionUpdate: 'tool_call', toolCallId: 'c1', rawInput: { description: 'x' }, _meta: { claudeCode: { toolName: 'Read' } } })).toBeUndefined();
 		expect(claudeAdapter.subagentOf?.({ sessionUpdate: 'agent_message_chunk' })).toBeUndefined();

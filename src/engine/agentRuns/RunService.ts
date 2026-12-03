@@ -136,7 +136,7 @@ interface Turn {
 	/** The tool call each tool call of a native subagent belongs to, by tool call id. */
 	readonly parents: Map<string, string>;
 	/** What each tool call that starts a subagent is known to be, by tool call id. */
-	readonly subagents: Map<string, { name?: string; model?: string; task?: string }>;
+	readonly subagents: Map<string, { name?: string; model?: string; reasoningEffort?: string; task?: string }>;
 	/** Whether the agent called `task_complete` in this turn. */
 	completed: boolean;
 	/** How many nudges Autopilot has sent in this turn. */
@@ -171,6 +171,8 @@ interface Run {
 	readonly hubToolNames: readonly string[];
 	/** How the agent names a tool of an MCP server, with `{server}` and `{tool}`. */
 	readonly toolTemplate: string | undefined;
+	/** The arguments the agent adds to the input it shows of an MCP tool call. */
+	readonly toolInputExtras: readonly string[];
 	/** The model id the client named, which a later prompt may change. */
 	model: string;
 	agentModel: string;
@@ -288,6 +290,7 @@ export class RunService {
 				clientToolNames: clientDefs.map(tool => tool.name),
 				hubToolNames: hubTools.map(tool => tool.name),
 				toolTemplate: registryAgentOf(target.key)?.mcpToolName,
+				toolInputExtras: registryAgentOf(target.key)?.mcpToolInputExtras ?? [],
 				model: input.model, agentModel: target.agentModel,
 				turns: 0, requests: 0, turn: undefined, changed: false, closed: false, lastActive: this.now(),
 			};
@@ -606,7 +609,8 @@ export class RunService {
 			this.deps.log(`Could not read the edits of run ${run.id}: ${error instanceof Error ? error.message : String(error)}`, 'debug');
 		}
 		const { parentToolCallId, subagent } = this.nativeSubagentOfCall(run, turn, update);
-		this.push(run, turn, { type: 'update', update, ...(clientTool === undefined ? {} : { clientTool }), ...(hubTool === undefined ? {} : { hubTool }), ...(parentToolCallId === undefined ? {} : { parentToolCallId }), ...(subagent === undefined ? {} : { subagent }) });
+		const toolName = typeof callId === 'string' ? turn.toolNames.get(callId) : undefined;
+		this.push(run, turn, { type: 'update', update, ...(toolName === undefined ? {} : { toolName }), ...(clientTool === undefined ? {} : { clientTool }), ...(hubTool === undefined ? {} : { hubTool }), ...(parentToolCallId === undefined ? {} : { parentToolCallId }), ...(subagent === undefined ? {} : { subagent }) });
 	}
 
 	/**
@@ -614,7 +618,7 @@ export class RunService {
 	 * what a call that starts a subagent is. The first parent seen for a tool call id is kept, and what
 	 * later updates say of the subagent is merged into what is known.
 	 */
-	private nativeSubagentOfCall(run: Run, turn: Turn, update: Record<string, unknown>): { parentToolCallId?: string; subagent?: { name?: string; model?: string; task?: string } } {
+	private nativeSubagentOfCall(run: Run, turn: Turn, update: Record<string, unknown>): { parentToolCallId?: string; subagent?: { name?: string; model?: string; reasoningEffort?: string; task?: string } } {
 		const parentToolCallId = typeof update.parentToolCallId === 'string' ? update.parentToolCallId : undefined;
 		const id = update.toolCallId;
 		if ((update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') || typeof id !== 'string') {
@@ -635,7 +639,7 @@ export class RunService {
 				...('reasoningEffort' in reported && typeof reported.reasoningEffort === 'string' ? { reasoningEffort: reported.reasoningEffort } : {}),
 				...('task' in reported && typeof reported.task === 'string' ? { task: reported.task } : {}),
 			}
-			: adapter.subagentOf?.(update);
+			: adapter.subagentOf?.(update, turn.toolNames.get(id));
 		if (own) {
 			turn.subagents.set(id, { ...turn.subagents.get(id), ...own });
 		}
@@ -897,7 +901,7 @@ export class RunService {
 	 */
 	private async matchCall(run: Run, turn: Turn, name: string, input: unknown): Promise<string | undefined> {
 		for (let attempt = 0; attempt < 4; attempt++) {
-			const found = [...turn.calls].find(([id, seen]) => !turn.matched.has(id) && isHubCall(turn.toolNames.get(id), run.toolTemplate, name, seen.rawInput, input));
+			const found = [...turn.calls].find(([id, seen]) => !turn.matched.has(id) && isHubCall(turn.toolNames.get(id), run.toolTemplate, name, seen.rawInput, input, run.toolInputExtras));
 			if (found) {
 				turn.matched.add(found[0]);
 				return found[0];

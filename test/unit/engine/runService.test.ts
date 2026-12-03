@@ -456,6 +456,37 @@ describe('RunService', () => {
 		expect(turn.events.filter(event => event.type === 'update' && 'clientTool' in event && event.update.toolCallId === 't2')).toEqual([]);
 	});
 
+	it('update events of a tool call carry the tool name the agent gave it', async () => {
+		const adapter: AgentAdapter = { ...mockAdapter({ id: 'claude' }), toolNameOf: update => typeof update.fakeName === 'string' ? update.fakeName : undefined };
+		const { server, runId } = await open(adapter);
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Load skill', kind: 'other', status: 'pending', fakeName: 'Skill' },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' },
+			{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		await turn.done;
+
+		const named = turn.events.flatMap(event => event.type === 'update' ? [[event.update.sessionUpdate, event.toolName]] : []);
+		expect(named.slice(0, 3)).toEqual([['tool_call', 'Skill'], ['tool_call_update', 'Skill'], ['agent_message_chunk', undefined]]);
+	});
+
+	it('learns an Agent call\'s subagent from its later updates, which only the first names the tool in', async () => {
+		const adapter: AgentAdapter = { ...mockAdapter({ id: 'claude' }), toolNameOf: claudeAdapter.toolNameOf, subagentOf: claudeAdapter.subagentOf };
+		const { server, runId } = await open(adapter);
+		const steps = [
+			{ sessionUpdate: 'tool_call', toolCallId: 't1', kind: 'think', title: 'Task', status: 'pending', _meta: { claudeCode: { toolName: 'Agent' } } },
+			{ sessionUpdate: 'tool_call_update', toolCallId: 't1', rawInput: { description: 'Greet', prompt: 'Say hi', model: 'haiku', effort: 'high' } },
+		];
+
+		const turn = turnOf(server.runs, runId, `emit:${JSON.stringify(steps)}`);
+		await turn.done;
+
+		const subagents = turn.events.flatMap(event => event.type === 'update' && event.update.toolCallId === 't1' ? [event.subagent] : []);
+		expect(subagents).toEqual([{}, { name: 'Greet', model: 'haiku', reasoningEffort: 'high' }]);
+	});
+
 	it('passes on the task a reported subagent names', async () => {
 		const { server, runId } = await open(mockAdapter({ id: 'claude' }));
 		const steps = [

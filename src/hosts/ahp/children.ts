@@ -63,6 +63,19 @@ const stringOf = (value: unknown): string | undefined => typeof value === 'strin
 
 const keyOf = (parentChat: string, toolCallId: string): string => `${parentChat}\n${toolCallId}`;
 
+/** A model the agent names on its own, as the hub names it: under the account of the parent's model. */
+function hubModelOf(model: string | undefined, parentModel: string | undefined): string | undefined {
+	const slash = parentModel?.indexOf('/') ?? -1;
+	return model === undefined || model.includes('/') || slash <= 0 ? model : `${(parentModel as string).slice(0, slash)}/${model}`;
+}
+
+/** The model and effort a `config_option_update` sets, by the categories ACP gives its options. */
+function configOf(update: Record<string, unknown>, parentModel: string | undefined): ChildInfo {
+	const options = Array.isArray(update.configOptions) ? update.configOptions as Array<Record<string, unknown>> : [];
+	const valueOf = (category: string): string | undefined => stringOf(options.find(option => option.category === category)?.currentValue);
+	return { model: hubModelOf(valueOf('model'), parentModel), reasoningEffort: valueOf('thought_level') };
+}
+
 /** The chats of the subagents of a session's chats: a hub child run, or an agent's own subagent, each in a chat of its own. */
 export class ChildChats {
 	private readonly byKey = new Map<string, Child>();
@@ -84,6 +97,7 @@ export class ChildChats {
 			finish: (toolCallId, context, error) => {
 				const child = this.byKey.get(keyOf(context.chat, toolCallId));
 				if (child?.native) {
+					this.beginSilent(child);
 					this.close(child, translator => error === undefined ? translator.end() : translator.event({ type: 'error', message: error }));
 				}
 			},
@@ -146,6 +160,9 @@ export class ChildChats {
 	release(parentChat: string): void {
 		for (const child of [...this.byChat.values()]) {
 			if (child.parentChat === parentChat) {
+				if (child.native) {
+					this.beginSilent(child);
+				}
 				this.close(child, translator => translator.end());
 				this.release(child.chat);
 			}
@@ -215,6 +232,13 @@ export class ChildChats {
 		const child = this.byChat.get(chat) as Child;
 		child.native = true;
 		child.parentRunId = context.runId;
+		if (event.update.sessionUpdate === 'config_option_update') {
+			// The model and effort the agent runs the subagent on, which its turn names when it starts.
+			if (!child.translator) {
+				this.learn(keyOf(context.chat, event.parentToolCallId), configOf(event.update, context.model));
+			}
+			return true;
+		}
 		const innerCall = stringOf(event.update.toolCallId);
 		if (innerCall !== undefined) {
 			this.inner.set(keyOf(context.chat, innerCall), child);
@@ -222,6 +246,7 @@ export class ChildChats {
 		// The update goes on as the child's own, so it is not sent on again.
 		const own: RunEventWire = {
 			type: 'update', update: event.update,
+			...(event.toolName === undefined ? {} : { toolName: event.toolName }),
 			...(event.clientTool === undefined ? {} : { clientTool: event.clientTool }),
 			...(event.hubTool === undefined ? {} : { hubTool: event.hubTool }),
 			...(event.subagent === undefined ? {} : { subagent: event.subagent }),
@@ -243,18 +268,20 @@ export class ChildChats {
 		}
 		const toolCallId = stringOf(update.toolCallId);
 		if (toolCallId !== undefined && (event.subagent !== undefined || event.hubTool === 'task')) {
+			const native = event.subagent !== undefined && event.hubTool === undefined;
+			const model = event.subagent?.model ?? stringOf(input.model) ?? (event.hubTool === 'task' ? context.model : undefined);
 			const info: ChildInfo = {
-				name: event.subagent?.name ?? stringOf(input.name), model: event.subagent?.model ?? stringOf(input.model) ?? (event.hubTool === 'task' ? context.model : undefined),
-				reasoningEffort: stringOf(input.reasoning_effort),
+				name: event.subagent?.name ?? stringOf(input.name), model: native ? hubModelOf(model, context.model) : model,
+				reasoningEffort: event.subagent?.reasoningEffort ?? stringOf(input.reasoning_effort),
 				description: stringOf(input.description) ?? event.subagent?.task, prompt: event.subagent?.task ?? stringOf(input.prompt),
-				native: event.subagent !== undefined && event.hubTool === undefined ? true : undefined,
+				native: native ? true : undefined,
 			};
 			// The chat exists from the start of the call, so a call that completes before its subagent speaks still links to it.
+			// Its turn starts with the subagent's first output, by when the call has said what it runs.
 			const chat = this.chatFor(context.chat, toolCallId, info);
 			const child = this.byChat.get(chat) as Child;
-			if (child.native && !child.translator) {
+			if (child.native) {
 				child.parentRunId = context.runId;
-				this.begin(child);
 			}
 		}
 	}
@@ -305,6 +332,13 @@ export class ChildChats {
 		const state = this.deps.stateOf(child.chat);
 		if (state) {
 			this.deps.summary(child.chat, { status: state.status, modifiedAt: state.modifiedAt ?? new Date().toISOString() });
+		}
+	}
+
+	/** Starts the one turn of a native subagent that ends without having said anything. */
+	private beginSilent(child: Child): void {
+		if (!child.translator && child.turns === 0 && !child.stopped) {
+			this.begin(child);
 		}
 	}
 

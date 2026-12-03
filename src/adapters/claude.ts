@@ -130,17 +130,22 @@ function parentToolCallOf(update: Readonly<Record<string, unknown>>): string | u
 	return typeof parent === 'string' && parent !== '' ? parent : undefined;
 }
 
-/** The name and model of the subagent an `Agent` call starts; the model the agent resolved wins over the one asked for. */
-function subagentOf(update: Readonly<Record<string, unknown>>): { name?: string; model?: string } | undefined {
+/**
+ * The name, model and effort of the subagent an `Agent` call starts; the model the agent resolved wins
+ * over the one asked for. Only the call's first update names the tool, so later ones go by `toolName`.
+ */
+function subagentOf(update: Readonly<Record<string, unknown>>, toolName?: string): { name?: string; model?: string; reasoningEffort?: string } | undefined {
 	const meta = claudeMetaOf(update);
-	if (meta?.toolName !== 'Agent') {
+	if ((meta?.toolName ?? toolName) !== 'Agent') {
 		return undefined;
 	}
-	const input = update.rawInput as { description?: unknown; model?: unknown } | undefined;
-	const resolved = (meta.toolResponse as { resolvedModel?: unknown } | undefined)?.resolvedModel;
-	const name = typeof input?.description === 'string' && input.description !== '' ? input.description : undefined;
-	const model = typeof resolved === 'string' && resolved !== '' ? resolved : typeof input?.model === 'string' && input.model !== '' ? input.model : undefined;
-	return { ...(name === undefined ? {} : { name }), ...(model === undefined ? {} : { model }) };
+	const input = update.rawInput as { description?: unknown; model?: unknown; effort?: unknown } | undefined;
+	const resolved = (meta?.toolResponse as { resolvedModel?: unknown } | undefined)?.resolvedModel;
+	const text = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined;
+	const name = text(input?.description);
+	const model = text(resolved) ?? text(input?.model);
+	const reasoningEffort = text(input?.effort);
+	return { ...(name === undefined ? {} : { name }), ...(model === undefined ? {} : { model }), ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
 }
 /**
  * Reads the token usage of one model call, from the raw `assistant` message the
