@@ -151,9 +151,34 @@ it('limits walking to depth six and reports each child type', async () => {
 	} } as unknown as AhpConnection;
 	const result = await new PluginLoader(dir).load(conn, [plugin('p:/depth')]);
 	const children = (result.report[0] as unknown as { children: Array<{ type: string; id: string }> }).children;
-	expect(children.map(c => c.type)).toEqual(['skill', 'skill', 'skill', 'skill', 'skill', 'skill', 'skill', 'agent', 'prompt', 'rule']);
-	expect(children.some(c => c.id.endsWith('/at6'))).toBe(true);
-	expect(children.some(c => c.id.endsWith('/at7'))).toBe(false);
+	expect(children.map(c => c.type)).toEqual(['agent', 'prompt', 'rule']);
+	const deepest = path.join(result.folders[0], 'skills', 'sub', 'sub', 'sub', 'sub', 'sub', 'sub');
+	expect(fs.existsSync(path.join(deepest, 'at6'))).toBe(true);
+	expect(fs.existsSync(path.join(deepest, 'sub', 'at7'))).toBe(false);
+});
+
+it('reports one skill per skill folder, named as its SKILL.md names it', async () => {
+	const files: Record<string, string> = {
+		'skills/brainstorm/SKILL.md': '---\nname: "brainstorming"\ndescription: Explore ideas first\n---\nbody',
+		'skills/brainstorm/helper.js': 'x',
+		'skills/plain/SKILL.md': 'no frontmatter',
+		'skills/notes.md': 'not a skill folder',
+	};
+	const conn = { request: async (method: string, params: { uri: string }) => {
+		const rel = params.uri.slice('opaque:/s/'.length);
+		if (method === 'resourceRead') { if (!(rel in files)) { throw new RpcError(-32008, 'missing'); } return { data: files[rel], encoding: 'utf-8' }; }
+		const below = Object.keys(files).filter(k => k.startsWith(rel + '/')).map(k => k.slice(rel.length + 1));
+		if (!below.length) { throw new RpcError(-32008, 'missing'); }
+		const names = [...new Set(below.map(k => k.split('/')[0]))];
+		return { entries: names.map(name => ({ name, type: below.includes(name) ? 'file' : 'directory' })) };
+	} } as unknown as AhpConnection;
+	const result = await new PluginLoader(dir).load(conn, [plugin('opaque:/s')]);
+	const children = (result.report[0] as unknown as { children: Array<Record<string, unknown>> }).children;
+	expect(children).toEqual([
+		{ type: 'skill', id: 'opaque:/s#skills/brainstorm/SKILL.md', uri: 'opaque:/s/skills/brainstorm/SKILL.md', name: 'brainstorming', description: 'Explore ideas first' },
+		{ type: 'skill', id: 'opaque:/s#skills/plain/SKILL.md', uri: 'opaque:/s/skills/plain/SKILL.md', name: 'plain' },
+	]);
+	expect(fs.readFileSync(path.join(result.folders[0], 'skills', 'brainstorm', 'helper.js'), 'utf8')).toBe('x');
 });
 
 it('skips globally disabled plugins', async () => {

@@ -1,6 +1,7 @@
 import type { AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { ensureCodexHome } from '../codexHome';
 import { findCodexBinary, scanCodexApps, type ScannedApp } from './codexApps';
+import { codexPluginSwitches, installCodexPlugins } from './codexPlugins';
 import type { NativeHooks } from './hooks';
 import { mergeInto } from './merge';
 
@@ -51,6 +52,9 @@ function mergeConfig(_settings: AgentSettings, env: Record<string, string>, tool
 	const config = mergeInto(readUserConfig(merged.CODEX_CONFIG), tools);
 	// Every model defaults to no reasoning summary, so the chat would show no thinking.
 	config.model_reasoning_summary ??= 'concise';
+	if (merged.CODEX_HOME) {
+		Object.assign(config, codexPluginSwitches(merged.CODEX_HOME));
+	}
 	merged.CODEX_CONFIG = JSON.stringify(config);
 	return merged;
 }
@@ -100,6 +104,11 @@ function toolUpdate(update: Record<string, unknown>): Record<string, unknown> {
 	return input ? { ...update, name: toolNameOf(update), kind: 'other', rawInput: input.arguments ?? {} } : update;
 }
 
+/** Codex takes no plugin with a session; it loads the ones in its home's plugin cache that its config switches on. */
+function installPlugins(ctx: LaunchContext, folders: readonly string[]): boolean {
+	return installCodexPlugins(ensureCodexHome(ctx.storageDir), folders);
+}
+
 export const codexNativeHooks: NativeHooks = {
-	launch, mergeConfig, sessionParams, scanApps, toolNameOf, toolUpdate, clientCapabilities: { subagents: {} },
+	launch, mergeConfig, sessionParams, scanApps, toolNameOf, toolUpdate, installPlugins, clientCapabilities: { subagents: {} },
 };

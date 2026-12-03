@@ -23,6 +23,11 @@ export function nativeSubagentsOf(adapter: AgentAdapter): NativeSubagents | unde
 	return HOOKS[typeIdOf(adapter)]?.subagents;
 }
 
+/** How an agent that takes no plugins with a session gets them; undefined for an agent that takes them with the session. */
+export function pluginInstallerOf(adapter: AgentAdapter): NativeHooks['installPlugins'] {
+	return HOOKS[typeIdOf(adapter)]?.installPlugins;
+}
+
 /** How to list the apps of an account of this agent with no model call; undefined for an agent that has none. */
 export function scanAppsOf(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined {
 	return HOOKS[typeId]?.scanApps;

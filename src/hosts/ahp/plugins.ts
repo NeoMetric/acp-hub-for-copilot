@@ -19,6 +19,36 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 const resource = (uri: string, relative: string): string => `${uri.replace(/\/$/, '')}/${relative.split('/').map(encodeURIComponent).join('/')}`;
 const safe = (name: string): boolean => name !== '.' && name !== '..' && name.length > 0 && !/[\\/:]/.test(name) && !path.isAbsolute(name) && !path.win32.isAbsolute(name);
 
+type Child = Cached['children'][number] & { description?: string };
+
+/** The plain one-line values of a markdown file's frontmatter. */
+function frontmatterOf(text: string): Record<string, string> {
+	const fields: Record<string, string> = {};
+	const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? '';
+	for (const line of block.split(/\r?\n/)) {
+		const match = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
+		const value = match?.[2].trim().replace(/^(['"])(.*)\1$/, '$2');
+		// A block scalar (`|`, `>`) spans the lines below it, which this reader does not follow.
+		if (match && value && !/^[|>][-+]?$/.test(value)) {
+			fields[match[1]] = value;
+		}
+	}
+	return fields;
+}
+
+/** One skill per `skills/<folder>/SKILL.md` of the copy, named as its frontmatter names it, else after its folder. */
+async function skillsOf(uri: string, folder: string, paths: readonly string[]): Promise<Child[]> {
+	const skills: Child[] = [];
+	for (const relative of paths) {
+		const match = /^skills\/([^/]+)\/SKILL\.md$/.exec(relative);
+		if (!match) { continue; }
+		let fields: Record<string, string> = {};
+		try { fields = frontmatterOf(await fs.readFile(path.join(folder, ...relative.split('/')), 'utf8')); } catch { /* The folder's name stands in. */ }
+		skills.push({ type: 'skill', id: `${uri}#${relative}`, uri: resource(uri, relative), name: fields.name ?? match[1], ...(fields.description ? { description: fields.description } : {}) });
+	}
+	return skills;
+}
+
 /** A plugin name in kebab-case, since agents reject manifest names with spaces. */
 function kebab(name: string): string {
 	return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'plugin';
@@ -46,7 +76,7 @@ export class PluginLoader {
 				// The `v2-` prefix retires copies written before manifest names were made kebab-case.
 				const segment = plugin.nonce === undefined ? 'v2-none' : `v2-n-${hash(plugin.nonce)}`;
 				const folder = path.join(this.dir, 'plugins', hash(plugin.uri), segment);
-				const work = async (): Promise<{ cached: Cached; rules: AcpPromptSection[] }> => {
+				const work = async (): Promise<{ cached: Cached; rules: AcpPromptSection[]; children: Child[] }> => {
 				let cached: Cached;
 				try { cached = JSON.parse(await fs.readFile(path.join(folder, '.ahp-cache.json'), 'utf8')) as Cached; }
 				catch { cached = await this.copy(conn, plugin, folder, controller.signal, deadline); }
@@ -54,12 +84,14 @@ export class PluginLoader {
 				for (const relative of cached.paths.filter(p => p.startsWith('rules/')).sort()) {
 					rules.push({ id: `${plugin.uri}#${relative}`, text: await fs.readFile(path.join(folder, ...relative.split('/')), 'utf8') });
 				}
-				return { cached, rules };
+				// Copies made before skills were reported per folder still list each of their files as a skill.
+				const children = [...await skillsOf(plugin.uri, folder, cached.paths), ...cached.children.filter(child => child.type !== 'skill')];
+				return { cached, rules, children };
 				};
-				const { cached, rules } = await Promise.race([work(), new Promise<never>((_, reject) => { controller.signal.addEventListener('abort', () => reject(new Error('Plugin load deadline exceeded.')), { once: true }); })]);
+				const { cached, rules, children } = await Promise.race([work(), new Promise<never>((_, reject) => { controller.signal.addEventListener('abort', () => reject(new Error('Plugin load deadline exceeded.')), { once: true }); })]);
 				result.folders.push(folder);
 				result.rules.push(...rules);
-				result.report.push({ ...plugin, children: cached.children, load: cached.warning ? { kind: 'degraded', message: cached.warning } : { kind: 'loaded' } } as Customization);
+				result.report.push({ ...plugin, children, load: cached.warning ? { kind: 'degraded', message: cached.warning } : { kind: 'loaded' } } as Customization);
 			} catch (error) {
 				result.report.push({ ...plugin, load: { kind: 'error', message: error instanceof Error ? error.message : String(error) } } as Customization);
 			} finally { clearTimeout(timer); active = undefined; }
@@ -108,7 +140,9 @@ export class PluginLoader {
 				await fs.mkdir(path.dirname(target), { recursive: true });
 				await fs.writeFile(target, data);
 				cached.paths.push(child);
-				cached.children.push({ type, id: `${plugin.uri}#${child}`, uri: resource(plugin.uri, child), name: entry.name });
+				if (type !== 'skill') {
+					cached.children.push({ type, id: `${plugin.uri}#${child}`, uri: resource(plugin.uri, child), name: entry.name });
+				}
 			}
 		};
 		try {

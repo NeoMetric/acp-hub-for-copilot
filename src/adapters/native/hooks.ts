@@ -11,6 +11,11 @@ export interface NativeHooks extends Pick<AgentAdapter, 'launch'> {
 	toolUpdate?(update: Record<string, unknown>): Record<string, unknown>;
 	mergeConfig?(settings: AgentSettings, env: Record<string, string>, tools?: Record<string, unknown>): Record<string, string>;
 	sessionParams?(options: SessionParamsInput, tools?: Record<string, unknown>): Record<string, unknown>;
+	/**
+	 * Puts a session's plugin folders where an agent that cannot take them with the session finds them;
+	 * returns whether that changed anything, which a running agent takes only once it starts again.
+	 */
+	installPlugins?(ctx: LaunchContext, folders: readonly string[]): boolean;
 	/** Lists the account's apps with no model call; only an agent that has apps takes it. */
 	scanApps?(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]>;
 	/** Finds the agent's own subagents, for an agent that names them nowhere on ACP. */
