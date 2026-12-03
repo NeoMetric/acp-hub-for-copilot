@@ -115,6 +115,19 @@ export class TurnFlow {
 		this.renameChat(session, chat, title);
 	}
 
+	/** Renames a chat on request: its own state and its summary, and the session too when it is the default chat. */
+	retitle(chat: string, title: string): void {
+		const session = this.sessions.sessionOf(chat);
+		if (session === undefined) {
+			return;
+		}
+		if (this.sessionStateOf(chat)?.defaultChat === chat) {
+			this.titleChat(chat, title);
+		} else {
+			this.renameChat(session, chat, title);
+		}
+	}
+
 	/** Gives a chat a title in both places a client reads it: the chat's own state and its summary in the session. */
 	private renameChat(session: string, chat: string, title: string): void {
 		// The protocol has no chat action for a title; the summary change announces it, and the session is saved after it.

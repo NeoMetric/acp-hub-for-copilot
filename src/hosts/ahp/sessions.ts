@@ -733,6 +733,11 @@ export class Sessions {
 		return {};
 	}
 
+	/** Deletes a session the way a client's `disposeSession` does. */
+	async disposeSession(resource: string): Promise<void> {
+		await this.dispose({ channel: resource });
+	}
+
 	private async dispose(params: Record<string, unknown>): Promise<null> {
 		const resource = params.channel;
 		const entry = typeof resource === 'string' ? this.entries.get(resource) : undefined;

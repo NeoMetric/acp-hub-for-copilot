@@ -304,3 +304,351 @@ describe('the session tools', () => {
 		expect(jsonOf(outcome)).toMatchObject({ agents: [{ agent: 'mock', models: [{ id: 'mock/mock-1', name: 'Mock 1' }] }] });
 	});
 });
+
+/** Adds a chat to the session, subscribes the client to it and returns its URI. */
+async function peerIn(server: RunningServer, client: AhpClient, name = 'peer', session = 'ahp-session:/s1'): Promise<string> {
+	const peer = server.ahp.sessions.addPeerChat(session, { resource: `ahp-chat:/${name}`, title: name });
+	await client.call('subscribe', { channel: peer });
+	return peer;
+}
+
+/** Marks a chat as running a turn without running one, so a message sent to it stays queued. */
+const makeBusy = (server: RunningServer, chat: string): void => server.ahp.channels.update<ChatState>(chat, state => ({
+	...state, activeTurn: { id: 'busy', startedAt: new Date().toISOString(), message: { text: 'x', origin: { kind: 'user' } }, responseParts: [], usage: undefined },
+} as unknown as ChatState));
+
+const queuedTexts = (server: RunningServer, chat: string): string[] => (chatState(server, chat).queuedMessages ?? []).map(entry => entry.message.text);
+const startedFrom = (client: AhpClient, id: string) => client.actions().filter(({ action }) => action.type === 'chat/turnStarted' && (action as unknown as { queuedMessageId?: string }).queuedMessageId === id);
+const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 300));
+
+describe('send_message', () => {
+	it('queues on another chat and it runs; a session URI targets its default chat', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		const other = await chatIn(server, client, 'ahp-session:/s2', folderIn(server, 'two'));
+
+		const sent = await callTool(server, client, chat, 'send_message', { session: peer, message: 'hi there' });
+		expect(sent.ok, sent.text).toBe(true);
+		const result = jsonOf(sent);
+		expect(result).toMatchObject({ revision: 1, chat: peer, session: 'ahp-session:/s1' });
+		expect(typeof result.messageId).toBe('string');
+		await until(() => finished(server, peer));
+		expect(chatState(server, peer).turns[0].message).toMatchObject({ text: 'hi there', origin: { kind: 'agent' } });
+		expect(startedFrom(client, result.messageId)).toHaveLength(1);
+
+		const viaSession = await callTool(server, client, chat, 'send_message', { session: 'ahp-session:/s2', message: 'to the session' });
+		expect(viaSession.ok, viaSession.text).toBe(true);
+		expect(jsonOf(viaSession).chat).toBe(other);
+		await until(() => finished(server, other));
+		expect(chatState(server, other).turns[0].message.text).toBe('to the session');
+	});
+
+	it('replaces and cancels the caller\'s own pending message, checked by expectedRevision', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		makeBusy(server, peer);
+
+		const first = jsonOf(await callTool(server, client, chat, 'send_message', { session: peer, message: 'one' }));
+		expect(first).toMatchObject({ revision: 1, status: 'pending' });
+		expect(queuedTexts(server, peer)).toEqual(['one']);
+
+		const replaced = await callTool(server, client, chat, 'send_message', { operation: 'replace', session: peer, messageId: first.messageId, expectedRevision: 1, message: 'two' });
+		expect(replaced.ok, replaced.text).toBe(true);
+		expect(jsonOf(replaced)).toMatchObject({ messageId: first.messageId, revision: 2 });
+		expect(queuedTexts(server, peer)).toEqual(['two']);
+
+		const stale = await callTool(server, client, chat, 'send_message', { operation: 'replace', session: peer, messageId: first.messageId, expectedRevision: 1, message: 'three' });
+		expect(stale.ok).toBe(false);
+		expect(queuedTexts(server, peer)).toEqual(['two']);
+
+		const cancelled = await callTool(server, client, chat, 'send_message', { operation: 'cancel', session: peer, messageId: first.messageId, expectedRevision: 2 });
+		expect(cancelled.ok, cancelled.text).toBe(true);
+		expect(queuedTexts(server, peer)).toEqual([]);
+		const gone = await callTool(server, client, chat, 'send_message', { operation: 'cancel', session: peer, messageId: first.messageId, expectedRevision: 2 });
+		expect(gone.ok).toBe(false);
+	});
+
+	it('refuses to replace or cancel a message the caller did not send', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		makeBusy(server, peer);
+		server.ahp.turns.queue(peer, { text: 'not yours', origin: { kind: 'user' } } as never);
+		const id = chatState(server, peer).queuedMessages?.[0].id as string;
+
+		for (const operation of ['replace', 'cancel']) {
+			const outcome = await callTool(server, client, chat, 'send_message', { operation, session: peer, messageId: id, expectedRevision: 1, message: 'mine' });
+			expect(outcome.ok, operation).toBe(false);
+		}
+		expect(queuedTexts(server, peer)).toEqual(['not yours']);
+	});
+
+	it('reports processing and then completed for a message that already started', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+
+		const sent = jsonOf(await callTool(server, client, chat, 'send_message', { session: peer, message: 'late-late-late-late-late-hi' }));
+		expect(sent.status).toBe('processing');
+		const args = { session: peer, messageId: sent.messageId, expectedRevision: 1, message: 'again' };
+
+		const replacing = await callTool(server, client, chat, 'send_message', { operation: 'replace', ...args });
+		expect(replacing.ok, replacing.text).toBe(true);
+		expect(jsonOf(replacing)).toMatchObject({ action: 'notReplaced', status: 'processing' });
+		const cancelling = await callTool(server, client, chat, 'send_message', { operation: 'cancel', ...args });
+		expect(jsonOf(cancelling)).toMatchObject({ action: 'notCancelled', status: 'processing' });
+
+		await until(() => finished(server, peer));
+		const later = await callTool(server, client, chat, 'send_message', { operation: 'cancel', ...args });
+		expect(later.ok, later.text).toBe(true);
+		expect(jsonOf(later)).toMatchObject({ action: 'notCancelled', status: 'completed' });
+	});
+
+	it('starts a message queued behind a running turn once, when that turn completes', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		expect(server.ahp.turns.startTurn(peer, { text: 'late-late-late-late-late-late-late-late-turn', origin: { kind: 'user' } } as never)).toBeTruthy();
+
+		const sent = jsonOf(await callTool(server, client, chat, 'send_message', { session: peer, message: 'next' }));
+		expect(sent).toMatchObject({ action: 'queued', status: 'pending' });
+		await until(() => chatState(server, peer).turns.length === 2 && chatState(server, peer).turns[1].state === 'complete');
+		await settle();
+
+		expect(startedFrom(client, sent.messageId)).toHaveLength(1);
+		expect(chatState(server, peer).turns).toHaveLength(2);
+		expect(chatState(server, peer).turns[1].message.text).toBe('next');
+		expect(chatState(server, peer).queuedMessages ?? []).toEqual([]);
+	});
+
+	it('refuses steering, the caller\'s own chat and session, and an unknown target', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		const refused = [
+			{ session: peer, message: 'hi', delivery: 'steer' },
+			{ session: chat, message: 'hi' },
+			{ session: 'ahp-session:/s1', message: 'hi' },
+			{ session: 'ahp-session:/nothing', message: 'hi' },
+			{ session: peer },
+		];
+		for (const args of refused) {
+			const outcome = await callTool(server, client, chat, 'send_message', args);
+			expect(outcome.ok, JSON.stringify(args)).toBe(false);
+		}
+		expect((await callTool(server, client, chat, 'send_message', refused[0])).text).toMatch(/steer/i);
+		expect(chatState(server, peer).turns).toHaveLength(0);
+		expect(queuedTexts(server, peer)).toEqual([]);
+	});
+});
+
+describe('get_session_context', () => {
+	const turnsOf = (count: number, extra: (index: number) => object[] = () => []) => Array.from({ length: count }, (_, index) => ({
+		id: `u${index}`, state: 'complete', usage: undefined,
+		message: { text: `question ${index}`, origin: { kind: 'user' } },
+		responseParts: [{ kind: 'markdown', id: `m${index}`, content: `answer ${index}` }, ...extra(index)],
+	}));
+	const seed = (server: RunningServer, chat: string, turns: object[]): void => server.ahp.channels.update<ChatState>(chat, state => ({ ...state, turns } as unknown as ChatState));
+
+	it('bounds the transcript and pages a long reply', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		const long = 'x'.repeat(8000) + 'y'.repeat(1000);
+		seed(server, peer, [...turnsOf(59), { ...turnsOf(1)[0], id: 'long', responseParts: [{ kind: 'markdown', id: 'm', content: long }] }]);
+
+		const limited = jsonOf(await callTool(server, client, chat, 'get_session_context', { session: peer, transcriptLimit: 99 }));
+		expect(limited.transcript).toHaveLength(50);
+		expect(limited.truncated).toBe(true);
+		expect(limited.transcript.at(-1)).toMatchObject({ turn: 60, state: 'complete', assistantTruncated: true, responseTurnId: 'long' });
+		expect(limited.transcript[0].turn).toBe(11);
+		expect(jsonOf(await callTool(server, client, chat, 'get_session_context', { session: peer })).transcript).toHaveLength(10);
+
+		const first = jsonOf(await callTool(server, client, chat, 'get_session_context', { session: peer, responseTurnId: 'long' }));
+		expect(first.assistant).toBe(long.slice(0, 8000));
+		expect(first).toMatchObject({ responseOffset: 0, responseLength: 9000, nextResponseOffset: 8000, truncated: true });
+		const rest = jsonOf(await callTool(server, client, chat, 'get_session_context', { session: peer, responseTurnId: 'long', responseOffset: 8000 }));
+		expect(rest.assistant).toBe('y'.repeat(1000));
+		expect(rest.truncated).toBe(false);
+		expect(rest.nextResponseOffset).toBeUndefined();
+
+		for (const args of [{ session: peer, responseTurnId: 'nothing' }, { session: peer, detail: 'everything' }, { session: peer, transcriptLimit: 0 }, { session: peer, responseOffset: 5 }, { session: 'ahp-session:/nothing' }]) {
+			expect((await callTool(server, client, chat, 'get_session_context', args)).ok, JSON.stringify(args)).toBe(false);
+		}
+	});
+
+	it('differs by detail and lists the caller\'s own pending messages', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		const call = { kind: 'toolCall', toolCall: { toolCallId: 'c1', toolName: 'grep', displayName: 'Grep', status: 'completed', toolInput: 'i'.repeat(500) } };
+		seed(server, peer, turnsOf(1, () => [call]).map(turn => ({ ...turn, message: { ...turn.message, text: 'q'.repeat(2000) }, responseParts: [{ kind: 'markdown', id: 'm', content: 'a'.repeat(3000) }, call] })));
+		makeBusy(server, peer);
+		const sent = jsonOf(await callTool(server, client, chat, 'send_message', { session: peer, message: 'later' }));
+
+		const at = async (detail: string) => jsonOf(await callTool(server, client, chat, 'get_session_context', { session: peer, detail }));
+		const [summary, digest, full] = [await at('summary'), await at('digest'), await at('full')];
+		expect(summary.transcript[0].toolCalls).toBeUndefined();
+		expect(digest.transcript[0].toolCalls).toEqual(['grep']);
+		expect(full.transcript[0].toolCalls).toEqual([{ name: 'grep', input: expect.stringMatching(/^i{199}…$/) }]);
+		expect(summary.transcript[0].user).toHaveLength(160);
+		expect(digest.transcript[0].user).toHaveLength(300);
+		expect(full.transcript[0].user).toHaveLength(1000);
+		expect([summary, digest, full].map(context => context.transcript[0].assistant.length)).toEqual([140, 800, 2000]);
+		expect(summary.messagesSentByMe).toEqual([{ messageId: sent.messageId, revision: 1, delivery: 'queue', status: 'pending', message: 'later' }]);
+		expect(summary).toMatchObject({ session: 'ahp-session:/s1', chat: peer, detail: 'summary' });
+	});
+});
+
+describe('rename_chat', () => {
+	it('renames a default chat and its session, and a peer chat alone', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		const summaryOf = (resource: string) => sessionState(server).chats.find(entry => entry.resource === resource);
+
+		const own = await callTool(server, client, chat, 'rename_chat', { title: 'Main work' });
+		expect(own.ok, own.text).toBe(true);
+		expect(sessionState(server).title).toBe('Main work');
+		expect(chatState(server, chat).title).toBe('Main work');
+		expect(summaryOf(chat)?.title).toBe('Main work');
+		expect(client.actions().some(({ action }) => action.type === 'session/titleChanged' && (action as unknown as { title: string }).title === 'Main work')).toBe(true);
+
+		const other = await callTool(server, client, chat, 'rename_chat', { chat: peer, title: 'Side task' });
+		expect(other.ok, other.text).toBe(true);
+		expect(sessionState(server).title).toBe('Main work');
+		expect(chatState(server, peer).title).toBe('Side task');
+		expect(summaryOf(peer)?.title).toBe('Side task');
+
+		const bySession = await callTool(server, client, chat, 'rename_chat', { chat: 'ahp-session:/s1', title: 'Renamed' });
+		expect(bySession.ok, bySession.text).toBe(true);
+		expect(sessionState(server).title).toBe('Renamed');
+	});
+
+	it('refuses a title over 200 characters, an empty one, an unknown chat and a mismatched session', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		await chatIn(server, client, 'ahp-session:/s2', folderIn(server, 'two'));
+		const peer = await peerIn(server, client);
+		expect((await callTool(server, client, chat, 'rename_chat', { title: 'a'.repeat(200) })).ok).toBe(true);
+		const refused = [
+			{ title: 'a'.repeat(201) }, { title: '  ' }, { title: 'ok', chat: 'ahp-chat:/nothing' }, { title: 'ok', chat: peer, session: 'ahp-session:/s2' },
+		];
+		for (const args of refused) {
+			expect((await callTool(server, client, chat, 'rename_chat', args)).ok, JSON.stringify(args)).toBe(false);
+		}
+		expect(chatState(server, peer).title).toBe('peer');
+	});
+});
+
+describe('archive_chat', () => {
+	const archivedBit = 1 << 6;
+
+	it('archives a peer chat alone, with its summary in the session', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const peer = await peerIn(server, client);
+		const outcome = await callTool(server, client, chat, 'archive_chat', { chat: peer });
+		expect(outcome.ok, outcome.text).toBe(true);
+
+		expect(client.actions().some(({ action }) => action.type === 'chat/isArchivedChanged' && (action as unknown as { isArchived: boolean }).isArchived)).toBe(true);
+		expect(chatState(server, peer).status & archivedBit).toBe(archivedBit);
+		expect(sessionState(server).chats.find(entry => entry.resource === peer)?.status).toBe(chatState(server, peer).status);
+		expect(sessionState(server).status & archivedBit).toBe(0);
+	});
+
+	it('archives the session for a default chat or a session URI', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		const two = await chatIn(server, client, 'ahp-session:/s2', folderIn(server, 'two'));
+		await chatIn(server, client, 'ahp-session:/s3', folderIn(server, 'three'));
+
+		expect((await callTool(server, client, chat, 'archive_chat', { chat: two })).ok).toBe(true);
+		expect((await callTool(server, client, chat, 'archive_chat', { chat: 'ahp-session:/s3' })).ok).toBe(true);
+		for (const session of ['ahp-session:/s2', 'ahp-session:/s3']) {
+			expect(sessionState(server, session).status & archivedBit, session).toBe(archivedBit);
+		}
+		expect(client.actions().filter(({ action }) => action.type === 'session/isArchivedChanged')).toHaveLength(2);
+		expect(client.actions().some(({ action }) => action.type === 'chat/isArchivedChanged')).toBe(false);
+	});
+
+	it('refuses the caller\'s chat and session, and an unknown chat', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		for (const target of [chat, 'ahp-session:/s1', 'ahp-chat:/nothing']) {
+			expect((await callTool(server, client, chat, 'archive_chat', { chat: target })).ok, target).toBe(false);
+		}
+		expect(client.actions().some(({ action }) => action.type.endsWith('isArchivedChanged'))).toBe(false);
+	});
+});
+
+describe('delete_session', () => {
+	type Card = { turnId: string; toolCallId: string; options?: Array<{ id: string }> };
+	/** The confirmation cards a client was shown: a tool call that is ready and offers options to choose from. */
+	const cardsOf = (client: AhpClient, turnId?: string): Card[] => client.actions()
+		.map(({ action }) => action as unknown as Card & { type: string })
+		.filter(action => action.type === 'chat/toolCallReady' && action.options !== undefined && (turnId === undefined || action.turnId === turnId));
+
+	/** Has the chat's agent call delete_session and answers the one card the user would see; returns the cards and the outcome. */
+	async function deleteAnswering(server: RunningServer, client: AhpClient, chat: string, session: string, allow: boolean): Promise<{ cards: number; outcome: Outcome }> {
+		const turnId = ask(client, chat, emitOf({ name: 'delete_session', arguments: { session } }));
+		await client.waitFor(actions => actions.some(({ action }) => action.type === 'chat/toolCallReady' && (action as unknown as Card).turnId === turnId && (action as unknown as Card).options !== undefined));
+		const ready = cardsOf(client, turnId)[0];
+		const optionId = ready.options?.find(option => option.id.startsWith(allow ? 'allow' : 'reject'))?.id;
+		client.dispatch(chat, { type: 'chat/toolCallConfirmed', turnId, toolCallId: ready.toolCallId, approved: allow, ...(allow ? { confirmed: 'user-action' } : { reason: 'denied' }), selectedOptionId: optionId } as unknown as StateAction);
+		await client.waitFor(has('chat/turnComplete', turnId));
+		return { cards: cardsOf(client, turnId).length, outcome: outcomeOf(server, chat) };
+	}
+
+	for (const approval of ['allow all', 'manual']) {
+		it(`asks once and deletes only when allowed, in ${approval}`, async () => {
+			const server = await started();
+			const client = await open(server);
+			const chat = await chatIn(server, client);
+			await chatIn(server, client, 'ahp-session:/s2', folderIn(server, 'two'));
+			if (approval === 'manual') {
+				client.dispatch('ahp-session:/s1', { type: 'session/configChanged', config: { approval: 'manual' } } as unknown as StateAction);
+				await client.waitFor(has('session/configChanged'));
+			}
+
+			const denied = await deleteAnswering(server, client, chat, 'ahp-session:/s2', false);
+			expect(denied.cards).toBe(1);
+			expect(denied.outcome.ok).toBe(false);
+			expect(server.ahp.sessions.records().map(record => record.session)).toContain('ahp-session:/s2');
+			expect(client.notifications().some(notice => notice.method === 'root/sessionRemoved')).toBe(false);
+
+			const allowed = await deleteAnswering(server, client, chat, 'ahp-session:/s2', true);
+			expect(allowed.cards).toBe(1);
+			expect(allowed.outcome.ok, allowed.outcome.text).toBe(true);
+			expect(server.ahp.sessions.records().map(record => record.session)).toEqual(['ahp-session:/s1']);
+			expect(client.notifications().filter(notice => notice.method === 'root/sessionRemoved')).toEqual([expect.objectContaining({ params: expect.objectContaining({ session: 'ahp-session:/s2' }) })]);
+		});
+	}
+
+	it('refuses the caller\'s own session and an unknown one without asking', async () => {
+		const server = await started();
+		const client = await open(server);
+		const chat = await chatIn(server, client);
+		for (const session of ['ahp-session:/s1', 'ahp-session:/nothing', chat]) {
+			const outcome = await callTool(server, client, chat, 'delete_session', { session });
+			expect(outcome.ok, session).toBe(false);
+		}
+		expect(cardsOf(client)).toEqual([]);
+		expect(server.ahp.sessions.records()).toHaveLength(1);
+	});
+});
