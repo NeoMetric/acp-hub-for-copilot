@@ -24,6 +24,18 @@ Rules:
 - The AHP path reads no agent setting and no common setting (`agents.<id>.*`); each agent runs on its CLI's defaults. An AHP setting, when one is needed, gets its own definitions and keys, never a chat-completions key.
 - Install, sign-in, accounts and the on/off switches are shared by both paths, and are not settings.
 
+## The AHP path speaks only the AHP spec
+
+This rule is final. Anything outside the spec is not allowed.
+
+The spec is the `@microsoft/agent-host-protocol` package at the version pinned in `package.json` (its types are in `node_modules/@microsoft/agent-host-protocol/src/types`). Everything the server and a client exchange over `/ahp` must be defined there.
+
+- Never add a method, action, notification, field or `_meta` key of the hub's own, and never give a spec field a meaning of its own.
+- Do a job with the action the spec gives for it. For example, a session or chat title goes out as `session/titleChanged` and `session/chatUpdated`.
+- Honour the spec's MUST and SHOULD rules. For example, a chat's own state and its summary in the session hold the same fields, and a change to one is announced with `session/chatUpdated`.
+- Bookkeeping inside the server that sends nothing over the wire is fine, as long as what the clients see stays within the spec.
+- If the spec has no way to do something, do not invent one. Leave it out and say so.
+
 ## The server stays client-neutral
 
 This rule is final. Do not bend it, work around it, or add "temporary" exceptions.
