@@ -82,10 +82,10 @@ describe('the Agents view', () => {
 		expect(html).toMatch(/<input class="switch sm" type="checkbox" aria-label="Use Default" data-action="setEnabled" data-agent="one" checked>/);
 	});
 
-	it('draws the settings and refresh buttons as inline svg, never as glyphs', () => {
+	it('draws the card menu and refresh buttons as inline svg, never as glyphs', () => {
 		const html = renderCards([card()]);
 		const buttons = [
-			/<button[^>]*data-action="toggleSettings"[^>]*>[^]*?<\/button>/.exec(html)?.[0],
+			/<summary[^>]*aria-label="More actions for Agent One"[^>]*>[^]*?<\/summary>/.exec(html)?.[0],
 			/<button[^>]*data-action="refreshUsage"[^>]*>[^]*?<\/button>/.exec(renderCards([card({ usage: { status: 'ok', windows: [] } })]))?.[0],
 		];
 		for (const button of buttons) {
@@ -114,10 +114,41 @@ describe('the Agents view', () => {
 		expect(html).toContain('https://x.test/a?b=1');
 	});
 
-	it('opens the settings in the card and offers adding an agent from a menu', () => {
-		const html = renderCards([card(), card({ id: 'two', displayName: 'Two', visible: false })], new Set(['one']));
-		expect(html.indexOf('data-action="toggleSettings"')).toBeLessThan(html.indexOf('data-action="uninstall"'));
+	it('offers adding an agent from a menu', () => {
+		const html = renderCards([card(), card({ id: 'two', displayName: 'Two', visible: false })]);
 		expect(html).toContain('data-action="addAgent" data-agent="two"');
+	});
+});
+
+describe('agent cards', () => {
+	const settings: AgentCardState['settings'] = [{ key: 'toolSearch', label: 'Tool search', description: '', type: 'enum', value: 'on', options: ['on', 'off'] }];
+	const headOf = (html: string): string => /<div class="panel-head">[^]*?<\/div>(?=<)/.exec(html.slice(html.indexOf('<section class="panel" data-agent="one"')))?.[0] ?? '';
+
+	it('has no Settings button, no settings drawer and no settings for all agents', () => {
+		const html = renderCards([card({ settings })]);
+		expect(html).not.toContain('data-action="toggleSettings"');
+		expect(html).not.toContain('class="drawer"');
+		expect(html).not.toContain('Settings for all ACP agents');
+		expect(html).not.toContain('data-key="toolSearch"');
+	});
+
+	it('offers Uninstall in the card menu of a removable installed agent', () => {
+		const head = headOf(renderCards([card()]));
+		expect(head).toContain('<details class="menu-anchor">');
+		expect(head).toContain('<button role="menuitem" data-action="uninstall" data-agent="one">Uninstall agent</button>');
+		expect(headOf(renderCards([card({ busy: 'Working' })]))).toContain('<button role="menuitem" data-action="uninstall" data-agent="one" disabled>Uninstall agent</button>');
+	});
+
+	it('has no card menu when there is nothing to uninstall', () => {
+		expect(headOf(renderCards([card({ removable: false })]))).not.toContain('menu-anchor');
+		expect(headOf(renderCards([card({ install: 'not-installed' })]))).not.toContain('menu-anchor');
+	});
+
+	it('notes the memory use of many accounts on the card', () => {
+		const extras = (count: number): AgentCardState[] => Array.from({ length: count }, (_, index) => card({ id: `one-${index}`, accountOf: 'one', accountName: `A${index}` }));
+		const note = 'Each account runs its own processes, so many accounts use more memory.';
+		expect(renderCards([card(), ...extras(11)])).toContain(note);
+		expect(renderCards([card(), ...extras(10)])).not.toContain(note);
 	});
 });
 

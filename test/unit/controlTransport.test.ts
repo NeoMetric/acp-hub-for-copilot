@@ -14,7 +14,7 @@ import type { HostPort } from '../../src/engine/ports/host';
 import { createServer } from '../../src/hosts/http/server';
 import type { ControlAction, ControlState } from '../../src/ui/messages';
 import { mountPage } from '../../src/ui/page';
-import { renderCards, renderGlobalSettings } from '../../src/ui/render';
+import { renderCards, renderRestoredChatFields } from '../../src/ui/render';
 import { ACTION_ROUTE, createHttpTransport, createWebviewTransport, EVENTS_ROUTE, STATE_ROUTE } from '../../src/ui/transport';
 
 const BUNDLE = path.resolve(__dirname, '..', 'fixtures', 'page-bundle.js');
@@ -73,11 +73,11 @@ const SAMPLE: ControlState = {
 
 describe('restoration limit fields', () => {
 	it.each(['full', 'compact'])('disables only the limit fields when detail is full (detail: %s)', detail => {
-		const html = renderGlobalSettings([
+		const html = renderRestoredChatFields([
 			{ key: 'resume.transcriptDetail', label: 'Detail', description: '', type: 'enum', value: detail, options: ['compact', 'full'] },
 			{ key: 'resume.transcriptMaxCharacters', label: 'Size limit', description: '', type: 'number', value: 40000 },
 			{ key: 'resume.transcriptMaxToolResultCharacters', label: 'Result limit', description: '', type: 'number', value: 4000 },
-		], true);
+		]);
 		for (const [key, value] of [['resume.transcriptMaxCharacters', '40000'], ['resume.transcriptMaxToolResultCharacters', '4000']]) {
 			const field = html.match(new RegExp(`<input[^>]*data-key="${key}"[^>]*>`))?.[0];
 			expect(field).toContain(`value="${value}"`);
@@ -235,7 +235,7 @@ describe('the control transport', () => {
 		mountPage(http.transport, httpRoot as unknown as HTMLElement);
 		await vi.waitFor(() => expect(httpRoot.innerHTML).not.toBe(''));
 
-		expect(webviewRoot.innerHTML).toBe(renderCards(SAMPLE.agents, new Set(), SAMPLE.globalSettings ?? []));
+		expect(webviewRoot.innerHTML).toBe(renderCards(SAMPLE.agents));
 		expect(httpRoot.innerHTML).toBe(webviewRoot.innerHTML);
 	});
 
@@ -372,7 +372,7 @@ describe('the control transport', () => {
 		const before = await (await fetch(`${url}${STATE_ROUTE}`)).json() as ControlState;
 		expect(before.agents.map(agent => [agent.id, agent.install])).toEqual([['a', 'not-installed'], ['b', 'not-installed']]);
 		expect(before.globalSettings?.map(setting => setting.key)).toContain('resume.transcriptDetail');
-		expect(renderGlobalSettings(before.globalSettings ?? [], true).match(/<input[^>]* disabled[^>]*>/g)).toHaveLength(2);
+		expect(renderRestoredChatFields(before.globalSettings ?? []).match(/<input[^>]* disabled[^>]*>/g)).toHaveLength(2);
 
 		const response = await fetch(`${url}${ACTION_ROUTE}`, {
 			method: 'POST',

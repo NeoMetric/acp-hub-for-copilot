@@ -28,7 +28,7 @@ function renderInfo(label: string, description: string): string {
 }
 
 /** An undefined `agentId` renders a setting that applies to every agent. */
-function renderSetting(agentId: string | undefined, setting: SettingView, disabled = false): string {
+export function renderSetting(agentId: string | undefined, setting: SettingView, disabled = false): string {
 	const owner = agentId === undefined ? 'data-global="true"' : `data-agent="${escapeHtml(agentId)}"`;
 	const attributes = `${owner} data-key="${escapeHtml(setting.key)}" data-type="${setting.type}" title="${escapeHtml(setting.description)}"${disabled ? ' disabled' : ''}`;
 	const optionsHelp = (setting.options ?? []).map((option, index) => setting.optionDescriptions?.[index] ? `${option}: ${setting.optionDescriptions[index]}` : '').filter(Boolean).join(' ');
@@ -197,11 +197,14 @@ function renderSignIn(agent: AgentCardState): string {
 	return `<button class="btn signal" data-action="signIn" data-agent="${escapeHtml(agent.id)}"${accountDisabled(agent)}>Sign in</button>`;
 }
 
-function renderUninstall(agent: AgentCardState): string {
+/** The card's menu, which holds Uninstall for an installed agent the extension installed, and nothing else yet. */
+function renderCardMenu(agent: AgentCardState): string {
 	if (!agent.removable || agent.install !== 'installed') {
 		return '';
 	}
-	return `<div class="end"><button class="btn uninstall" data-action="uninstall" data-agent="${escapeHtml(agent.id)}"${agent.busy ? ' disabled' : ''}>Uninstall agent</button></div>`;
+	return renderMore(agent.displayName, [
+		`<button role="menuitem" data-action="uninstall" data-agent="${escapeHtml(agent.id)}"${agent.busy ? ' disabled' : ''}>Uninstall agent</button>`,
+	]);
 }
 
 /** The page an agent asks the user to open to sign in, with a way to copy it and, when it ends in a code, a field for that code. */
@@ -226,9 +229,6 @@ function renderStatus(agent: AgentCardState, showError = true): string {
 	return busy + (agent.signInUrl ? renderSignInSteps(agent.id, agent.signInUrl) : '') + error;
 }
 
-function renderSettingsButton(agent: AgentCardState, settingsOpen: boolean): string {
-	return `<button class="btn" data-action="toggleSettings" data-agent="${escapeHtml(agent.id)}" aria-label="Settings for ${escapeHtml(agent.displayName)}" aria-expanded="${settingsOpen}">${icon('settings')}Settings</button>`;
-}
 
 /** The page-local state of the account controls, which a redraw must not lose. */
 export interface AccountUi {
@@ -449,19 +449,12 @@ function renderAddAccountPanel(type: AgentCardState, rows: readonly AgentCardSta
 		+ `</div>`;
 }
 
-function renderAgentSettings(type: AgentCardState, extras: number): string {
-	const shared = type.settings.filter(setting => !setting.perAccount).map(setting => renderSetting(type.id, setting)).join('');
-	const crowded = extras > ACCOUNT_NOTE_THRESHOLD
-		? '<p class="caption">Each account runs its own processes, so many accounts use more memory.</p>'
-		: '';
-	return `<div class="drawer">${shared}${crowded}${renderUninstall(type)}</div>`;
-}
-
 /**
  * One card per agent type with a row for each account that was added, the first one
  * included. A card with none says so, and its Add account is the thing that needs the user.
+ * Its settings live in the Settings view, not here.
  */
-function renderAgentCard(type: AgentCardState, extras: AgentCardState[], settingsOpen: boolean, ui: AccountUi): string {
+function renderAgentCard(type: AgentCardState, extras: AgentCardState[], ui: AccountUi): string {
 	const id = escapeHtml(type.id);
 	const rows = accountRowsOf(type, extras);
 	const installed = type.install === 'installed';
@@ -475,16 +468,20 @@ function renderAgentCard(type: AgentCardState, extras: AgentCardState[], setting
 	const add = installed && !panelOpen && type.canAddAccount !== false
 		? `<button class="btn${rows.length === 0 ? ' signal' : ''}" data-action="openAddAccount" data-agent="${id}"${type.busy ? ' disabled' : ''}>${icon('plus')}Add account</button>`
 		: '';
+	const menu = renderCardMenu(type);
+	const crowded = extras.length > ACCOUNT_NOTE_THRESHOLD
+		? '<p class="caption">Each account runs its own processes, so many accounts use more memory.</p>'
+		: '';
 	return `<section class="panel" data-agent="${id}" tabindex="-1">`
-		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>${toggle}</div>`
+		+ `<div class="panel-head"><h2 class="name">${escapeHtml(type.displayName)}</h2>${menu ? `<span class="acts rel">${toggle}${menu}</span>` : toggle}</div>`
 		+ renderInstallProgress(type)
 		+ (type.install === 'not-installed' ? '<p class="plan">Not installed</p>' : '')
 		+ (type.error ? `<div class="error">${escapeHtml(type.error)}</div>` : '')
 		+ empty
 		+ renderAccountList(rows.map(row => renderAccountRow(row, type, rows, type.accountsEnabled !== false, ui)))
+		+ crowded
 		+ (panelOpen ? renderAddAccountPanel(type, rows, ui) : '')
-		+ `<div class="foot card-foot"><span class="acts">${renderInstallButton(type)}${add}</span><span class="acts">${renderSettingsButton(type, settingsOpen)}</span></div>`
-		+ (settingsOpen ? renderAgentSettings(type, extras.length) : '')
+		+ `<div class="foot card-foot"><span class="acts">${renderInstallButton(type)}${add}</span></div>`
 		+ `</section>`;
 }
 
@@ -1077,24 +1074,17 @@ export function renderProviders(providers: ProviderCardState[], types: ProviderT
 		+ (cards ? `<div class="grid-2">${cards}</div>` : '<p class="empty">Add an API Key provider to use a model API with your own key.</p>') + `</div>`;
 }
 
-export const GLOBAL_SETTINGS_ID = '*global';
-
-export function renderGlobalSettings(settings: SettingView[], open: boolean): string {
-	if (settings.length === 0 || !open) {
-		return '';
-	}
+/** The restored-chat settings (`resume.*`); full detail has no limits, so the two limit fields are off then. */
+export function renderRestoredChatFields(settings: readonly SettingView[]): string {
 	const full = settings.some(setting => setting.key === 'resume.transcriptDetail' && setting.value === 'full');
-	return `<section class="panel global-settings"><div class="panel-head"><h2>Settings for all ACP agents</h2>`
-		+ `<button class="btn icon" data-action="toggleSettings" data-agent="${GLOBAL_SETTINGS_ID}" aria-label="Close settings for all ACP agents">${icon('close')}</button></div>`
-		+ `<p class="caption">Applies to ACP agent processes, not API Key providers.</p>`
-		+ settings.map(setting => renderSetting(undefined, setting, full && (setting.key === 'resume.transcriptMaxCharacters' || setting.key === 'resume.transcriptMaxToolResultCharacters'))).join('') + `</section>`;
+	return settings.map(setting => renderSetting(undefined, setting, full && (setting.key === 'resume.transcriptMaxCharacters' || setting.key === 'resume.transcriptMaxToolResultCharacters'))).join('');
 }
 
-export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<string> = new Set(), globalSettings: SettingView[] = [], accountUi: AccountUi = {}): string {
+export function renderCards(agents: AgentCardState[], accountUi: AccountUi = {}): string {
 	// An extra account is a row inside its type's card, never a card or an entry of Add agent.
 	const types = agents.filter(agent => agent.accountOf === undefined);
 	const cards = types.filter(agent => agent.visible)
-		.map(agent => renderAgentCard(agent, agents.filter(item => item.accountOf === agent.id), openSettings.has(agent.id), accountUi)).join('');
+		.map(agent => renderAgentCard(agent, agents.filter(item => item.accountOf === agent.id), accountUi)).join('');
 	const available = types.filter(agent => !agent.visible);
 	const choices = available.map(agent => `<button role="menuitem" data-action="addAgent" data-agent="${escapeHtml(agent.id)}">${escapeHtml(agent.displayName)}</button>`).join('');
 	const addAgent = available.length
@@ -1102,8 +1092,6 @@ export function renderCards(agents: AgentCardState[], openSettings: ReadonlySet<
 		: '';
 	const { ready, needsSignIn, needsAccount } = readyCountOf(agents);
 	const subtitle = `${ready} ready${needsSignIn > 0 ? ` · ${needsSignIn} needs sign-in` : ''}${needsAccount > 0 ? ` · ${needsAccount} without an account` : ''}`;
-	const globalButton = globalSettings.length ? `<button class="btn" data-action="toggleSettings" data-agent="${GLOBAL_SETTINGS_ID}" aria-expanded="${openSettings.has(GLOBAL_SETTINGS_ID)}">${icon('settings')}Settings for all ACP agents</button>` : '';
-	return `<div class="page-head"><div><h1>ACP agents</h1><p class="subtitle">${subtitle}</p></div><span class="acts">${globalButton}${addAgent}</span></div>`
-		+ renderGlobalSettings(globalSettings, openSettings.has(GLOBAL_SETTINGS_ID))
+	return `<div class="page-head"><div><h1>ACP agents</h1><p class="subtitle">${subtitle}</p></div><span class="acts">${addAgent}</span></div>`
 		+ (cards ? `<div class="grid-2">${cards}</div>` : '');
 }

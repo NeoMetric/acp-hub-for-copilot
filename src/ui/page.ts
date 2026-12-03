@@ -17,7 +17,6 @@ import type { ControlTransport } from './transport';
  * browser tab differ only in the transport build, never here.
  */
 export function mountPage(transport: ControlTransport, root: HTMLElement): void {
-	const openSettings = new Set<string>();
 	let agents: AgentCardState[] = [];
 	let globalSettings: SettingView[] = [];
 	let models: ModelsView | undefined;
@@ -259,7 +258,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	function renderAgents(): string {
-		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen, renameOpen, renameDrafts });
+		const cards = renderCards(agents, { confirmRemove, nameDrafts, addOpen, renameOpen, renameDrafts });
 		if (!providers) {
 			return cards;
 		}
@@ -725,13 +724,6 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (action === 'confirmRemoveAccount') {
 			confirmRemove.delete(agentId);
 			transport.send({ type: 'removeAccount', agentId });
-			draw();
-			return;
-		}
-		if (action === 'toggleSettings') {
-			if (!openSettings.delete(agentId)) {
-				openSettings.add(agentId);
-			}
 			draw();
 			return;
 		}

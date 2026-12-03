@@ -9,7 +9,7 @@ import { attentionOf } from '../../src/ui/attention';
 import { mountPage } from '../../src/ui/page';
 import type { ControlTransport } from '../../src/ui/transport';
 import { renderDocsView } from '../../src/ui/docs';
-import { renderAgentHost, renderAttention, renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderUsageView } from '../../src/ui/render';
+import { renderAgentHost, renderAttention, renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderSetting, renderUsageView } from '../../src/ui/render';
 import type { ServerView, UsageHistoryView } from '../../src/ui/messages';
 
 function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
@@ -29,7 +29,6 @@ function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
 	};
 }
 
-const open = new Set(['one']);
 
 const SERVER: ServerView = { port: 8791, savedPort: 8791, url: 'http://127.0.0.1:8791/?token=abc', portFromEnv: false, alive: true };
 
@@ -40,11 +39,11 @@ describe('managed runtime notices', () => {
 		expect(banner).toContain('data-action="install" data-agent="one"');
 		expect(banner).toContain('>Update</button>');
 		expect(banner).toContain('2&lt;3');
-		expect(renderCards([outdated], open)).toContain('>Update 2&lt;3</button>');
+		expect(renderCards([outdated])).toContain('>Update 2&lt;3</button>');
 	});
 	it('shows install for an available runtime, but not for externally managed commands', () => {
-		expect(renderCards([card({ install: 'not-installed', installAction: { kind: 'install', version: '1' } })], open)).toContain('>Install 1</button>');
-		expect(renderCards([card({ install: 'not-installed', removable: false })], open)).not.toContain('data-action="install"');
+		expect(renderCards([card({ install: 'not-installed', installAction: { kind: 'install', version: '1' } })])).toContain('>Install 1</button>');
+		expect(renderCards([card({ install: 'not-installed', removable: false })])).not.toContain('data-action="install"');
 	});
 });
 
@@ -341,25 +340,6 @@ describe('the server settings view', () => {
 });
 
 describe('renderCards', () => {
-	it('keeps settings out of the card until its settings button is opened', () => {
-		const settings = [{ key: 'idleTimeoutSeconds', label: 'Idle session timeout', description: '', type: 'number' as const, value: 120 }];
-		const closed = renderCards([card({ settings })]);
-		expect(closed).toContain('data-action="toggleSettings"');
-		expect(closed).toContain('aria-expanded="false"');
-		expect(closed).not.toContain('Idle session timeout');
-
-		const expanded = renderCards([card({ settings })], open);
-		expect(expanded).toContain('aria-expanded="true"');
-		expect(expanded).toContain('Idle session timeout');
-	});
-
-	it('offers uninstall in the settings panel only for an installed agent the extension installed', () => {
-		expect(renderCards([card()])).not.toContain('data-action="uninstall"');
-		expect(renderCards([card()], open)).toContain('data-action="uninstall"');
-		expect(renderCards([card({ removable: false })], open)).not.toContain('data-action="uninstall"');
-		expect(renderCards([card({ install: 'not-installed' })], open)).not.toContain('data-action="uninstall"');
-		expect(renderCards([card({ busy: 'Uninstalling...' })], open)).toMatch(/data-action="uninstall"[^>]*disabled/);
-	});
 
 	it('shows an install button for a not-installed agent', () => {
 		const html = renderCards([card({ install: 'not-installed', installAction: { kind: 'install', version: '1' } })]);
@@ -410,47 +390,39 @@ describe('renderCards', () => {
 	});
 
 	it('renders inputs for each setting type', () => {
-		const html = renderCards([card({
-			settings: [
-				{ key: 'flag', label: 'Flag', description: '', type: 'boolean', value: true },
-				{ key: 'mode', label: 'Mode', description: '', type: 'enum', value: 'b', options: ['a', 'b'] },
-				{ key: 'list', label: 'List', description: '', type: 'string-list', value: ['x', 'y'] },
-			],
-		})], open);
+		const html = ([
+			{ key: 'flag', label: 'Flag', description: '', type: 'boolean', value: true },
+			{ key: 'mode', label: 'Mode', description: '', type: 'enum', value: 'b', options: ['a', 'b'] },
+			{ key: 'list', label: 'List', description: '', type: 'string-list', value: ['x', 'y'] },
+		] as AgentCardState['settings']).map(setting => renderSetting('one', setting)).join('');
 		expect(html).toContain('type="checkbox" data-agent="one" data-key="flag"');
 		expect(html).toContain('<option value="b" selected>');
 		expect(html).toContain('value="x, y"');
 	});
 
 	it('places boolean settings inline and provides timeout explanations', () => {
-		const html = renderCards([card({ settings: [
+		const html = ([
 			{ key: 'dumpRequests', label: 'Dump requests', description: 'Debug', type: 'boolean', value: false },
 			{ key: 'idleTimeoutSeconds', label: 'Idle session timeout', description: 'Session lifetime', type: 'number', value: 120 },
-		] })], open);
+		] as AgentCardState['settings']).map(setting => renderSetting('one', setting)).join('');
 		expect(html).toMatch(/<div class="inline"><span class="lbl">Dump requests[^]*<input class="switch" type="checkbox"/);
 		expect(html).toContain('aria-label="About Dump requests"');
 		expect(html).toContain('aria-label="About Idle session timeout"');
 		expect(html).toContain('Session lifetime');
 	});
 
-	it('explains cache metrics and enum options', () => {
-		const html = renderCards([card({
-			settings: [{ key: 'toolSearch', label: 'Tool search', description: 'Load tools on demand.', type: 'enum', value: 'on', options: ['on'], optionDescriptions: ['Load tools on demand.'] }],
-			usage: { status: 'ok', windows: [{ label: 'Cumulative cache hit rate', usedPercent: 50 }] },
-		})], open);
+	it('explains enum options', () => {
+		const html = renderSetting('one', { key: 'toolSearch', label: 'Tool search', description: 'Load tools on demand.', type: 'enum', value: 'on', options: ['on'], optionDescriptions: ['Load tools on demand.'] });
 		expect(html).toContain('aria-label="About Tool search"');
 		expect(html).toContain('on: Load tools on demand.');
+	});
+
+	it('explains cache metrics', () => {
+		const html = renderCards([card({ usage: { status: 'ok', windows: [{ label: 'Cumulative cache hit rate', usedPercent: 50 }] } })]);
 		expect(html).toContain('aria-label="About Cumulative cache hit rate"');
 		expect(html).toContain('token-weighted cache hit rate');
 	});
 
-	it('opens settings for ACP agents above their cards', () => {
-		const html = renderCards([card()], new Set(['*global']), [{ key: 'resume.transcriptDetail', label: 'Restored chat detail', description: '', type: 'enum', value: 'full', options: ['compact', 'full'] }]);
-		expect(html.indexOf('Settings for all ACP agents')).toBeGreaterThanOrEqual(0);
-		expect(html.indexOf('data-global="true"')).toBeLessThan(html.indexOf('<section class="panel" data-agent="one"'));
-		expect(html).toContain('data-global="true"');
-		expect(html).toContain('<option value="full" selected>');
-	});
 
 	it('offers hidden supported agents for adding', () => {
 		const html = renderCards([card({ visible: false })]);
@@ -555,7 +527,6 @@ describe('account cards', () => {
 	const shared = { key: 'idleTimeoutSeconds', label: 'Idle session timeout', description: '', type: 'number' as const, value: 120 };
 	const base = (): AgentCardState => card({ id: 'base', displayName: 'Base', accountName: '', prefix: 'base', aliases: [], accountsEnabled: true, settings: [shared, ...perAccount] });
 	const work = (): AgentCardState => card({ id: 'base-work', displayName: 'Base', accountOf: 'base', accountName: 'Work', prefix: 'base-work', aliases: [], removable: false, settings: perAccount });
-	const gear = new Set(['base']);
 
 	it('draws accounts as rows inside their type card', () => {
 		const html = renderCards([base(), work()]);
@@ -565,7 +536,6 @@ describe('account cards', () => {
 		expect(html).toMatch(/data-account="base"[^]*data-action="setEnabled" data-agent="base"[^]*Default/);
 		expect(html).toMatch(/data-account="base-work"[^]*data-action="setEnabled" data-agent="base-work"[^]*Work/);
 		expect(html.indexOf('data-account="base"')).toBeLessThan(html.indexOf('data-account="base-work"'));
-		expect(html).not.toContain('data-action="uninstall"');
 	});
 
 	it('labels the card switch Agent and lists the accounts, each with its own switch first', () => {
@@ -589,16 +559,13 @@ describe('account cards', () => {
 		expect(html).toContain('data-action="setEnabled" data-agent="base"');
 	});
 
-	it('offers Add account in the footer and Remove account in each row, with only shared settings behind the gear', () => {
-		const closed = renderCards([base(), work()]);
-		expect(closed).toMatch(/<button class="btn" data-action="openAddAccount" data-agent="base"[^>]*>[^]*Add account<\/button>/);
-		expect(closed).not.toContain('data-action="addAccount"');
-		expect(closed).toMatch(/data-action="removeAccount" data-agent="base"/);
-		expect(closed).toMatch(/data-action="removeAccount" data-agent="base-work"/);
-
-		const html = renderCards([base(), work()], gear);
-		expect(html).toContain('Idle session timeout');
-		expect(html).not.toContain('Per account');
+	it('offers Add account in the footer and Remove account in each row, and no settings on the card', () => {
+		const html = renderCards([base(), work()]);
+		expect(html).toMatch(/<button class="btn" data-action="openAddAccount" data-agent="base"[^>]*>[^]*Add account<\/button>/);
+		expect(html).not.toContain('data-action="addAccount"');
+		expect(html).toMatch(/data-action="removeAccount" data-agent="base"/);
+		expect(html).toMatch(/data-action="removeAccount" data-agent="base-work"/);
+		expect(html).not.toContain('Idle session timeout');
 		expect(html).toContain('data-action="uninstall"');
 	});
 
@@ -607,10 +574,10 @@ describe('account cards', () => {
 	});
 
 	it('asks once more before removing an account', () => {
-		const html = renderCards([base(), work()], new Set(), [], { confirmRemove: new Set(['base-work']) });
+		const html = renderCards([base(), work()], { confirmRemove: new Set(['base-work']) });
 		expect(html).toContain('data-action="confirmRemoveAccount" data-agent="base-work"');
 		expect(html).toContain('Its sign-in and saved chats are deleted');
-		const primary = renderCards([base(), work()], new Set(), [], { confirmRemove: new Set(['base']) });
+		const primary = renderCards([base(), work()], { confirmRemove: new Set(['base']) });
 		expect(primary).toContain('the agent\'s own sign-in stays on this computer');
 	});
 
@@ -623,17 +590,17 @@ describe('account cards', () => {
 	});
 
 	it('opens the add panel with a name field and the ids its models will get', () => {
-		const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'Wor']]) });
+		const html = renderCards([base()], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'Wor']]) });
 		expect(html).toMatch(/data-account-name[^>]*value="Wor"/);
 		expect(html).toContain('base-wor/&lt;model&gt;');
 		expect(html).toMatch(/data-action="addAccount" data-agent="base"[^>]*>Sign in/);
 		expect(html).not.toContain('data-action="openAddAccount"');
-		const first = renderCards([{ ...base(), added: false }], new Set(), [], { addOpen: new Set(['base']) });
+		const first = renderCards([{ ...base(), added: false }], { addOpen: new Set(['base']) });
 		expect(first).toContain('>base/&lt;model&gt;');
 	});
 
 	it('starts the add panel empty and previews the bare prefix with example models', () => {
-		const html = renderCards([{ ...base(), added: false, accountName: undefined, exampleModels: ['sonnet', 'opus'] }], new Set(), [], { addOpen: new Set(['base']) });
+		const html = renderCards([{ ...base(), added: false, accountName: undefined, exampleModels: ['sonnet', 'opus'] }], { addOpen: new Set(['base']) });
 		expect(html).toMatch(/data-account-name[^>]*value=""/);
 		expect(html).toContain('<code>base/sonnet</code>');
 		expect(html).toContain('<code>base/opus</code>');
@@ -643,9 +610,9 @@ describe('account cards', () => {
 
 	it('offers the blank name as the default only while the type has no default', () => {
 		const caption = 'Leave the name blank to make this the default account.';
-		expect(renderCards([{ ...base(), added: false, accountName: undefined }], new Set(), [], { addOpen: new Set(['base']) })).toContain(caption);
-		expect(renderCards([{ ...base(), accountName: 'Home' }, work()], new Set(), [], { addOpen: new Set(['base']) })).toContain(caption);
-		const taken = renderCards([base(), work()], new Set(), [], { addOpen: new Set(['base']) });
+		expect(renderCards([{ ...base(), added: false, accountName: undefined }], { addOpen: new Set(['base']) })).toContain(caption);
+		expect(renderCards([{ ...base(), accountName: 'Home' }, work()], { addOpen: new Set(['base']) })).toContain(caption);
+		const taken = renderCards([base(), work()], { addOpen: new Set(['base']) });
 		expect(taken).not.toContain(caption);
 		expect(taken).toMatch(/data-action="addAccount" data-agent="base" disabled/);
 	});
@@ -678,10 +645,10 @@ describe('account cards', () => {
 
 	it('opens the rename panel with the current name, the new ids and the note that the old ones keep working', () => {
 		const accounts = [{ ...base(), exampleModels: ['sonnet'] }, work()];
-		const open = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base']) });
+		const open = renderCards(accounts, { renameOpen: new Set(['base']) });
 		expect(open).toMatch(/data-rename-name[^>]*data-agent="base"[^>]*value=""/);
 		expect(open).not.toContain('Old ids keep working');
-		const html = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base']), renameDrafts: new Map([['base', 'Work 2']]) });
+		const html = renderCards(accounts, { renameOpen: new Set(['base']), renameDrafts: new Map([['base', 'Work 2']]) });
 		expect(html).toMatch(/data-rename-name[^>]*value="Work 2"/);
 		expect(html).toContain('<code>base-work-2/sonnet</code>');
 		expect(html).toContain('Old ids keep working: <span class="mono">base/</span>');
@@ -691,36 +658,36 @@ describe('account cards', () => {
 
 	it('checks a rename against the other accounts and lets an account keep its own name', () => {
 		const accounts = [base(), work()];
-		const taken = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'base-work']]) });
+		const taken = renderCards(accounts, { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'base-work']]) });
 		expect(taken).not.toContain('already used');
-		const same = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'WORK']]) });
+		const same = renderCards(accounts, { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'WORK']]) });
 		expect(same).not.toContain('aria-invalid');
 		expect(same).not.toContain('Old ids keep working');
-		const clash = renderCards([base(), work(), { ...work(), id: 'base-home', accountName: 'Home', prefix: 'base-home' }], new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'home']]) });
+		const clash = renderCards([base(), work(), { ...work(), id: 'base-home', accountName: 'Home', prefix: 'base-home' }], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', 'home']]) });
 		expect(clash).toContain('“Home” is already used by another Base account.');
 		expect(clash).toMatch(/data-action="saveRenameAccount" data-agent="base-work" disabled/);
-		const blank = renderCards(accounts, new Set(), [], { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', '']]) });
+		const blank = renderCards(accounts, { renameOpen: new Set(['base-work']), renameDrafts: new Map([['base-work', '']]) });
 		expect(blank).toMatch(/data-action="saveRenameAccount" data-agent="base-work" disabled/);
 	});
 
 	it('previews the prefixed example ids of a second account', () => {
-		const html = renderCards([{ ...base(), exampleModels: ['sonnet', 'opus'] }], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'Team A']]) });
+		const html = renderCards([{ ...base(), exampleModels: ['sonnet', 'opus'] }], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'Team A']]) });
 		expect(html).toContain('<code>base-team-a/sonnet</code>');
 		expect(html).not.toContain('keeps the short');
 	});
 
 	it('flags a name that is already used and disables Sign in', () => {
-		const html = renderCards([base(), work()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'work']]) });
+		const html = renderCards([base(), work()], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'work']]) });
 		expect(html).toMatch(/data-account-name[^>]*aria-invalid="true"/);
 		expect(html).toContain('“Work” is already used by another Base account.');
 		expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
-		const bySlug = renderCards([base(), { ...work(), accountName: 'My Work' }], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'my-work']]) });
+		const bySlug = renderCards([base(), { ...work(), accountName: 'My Work' }], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'my-work']]) });
 		expect(bySlug).toContain('“My Work” is already used by another Base account.');
 	});
 
 	it('refuses a name that starts or ends with a hyphen, whose id the server could not keep', () => {
 		for (const name of ['work-', '-work', 'work -']) {
-			const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', name]]) });
+			const html = renderCards([base()], { addOpen: new Set(['base']), nameDrafts: new Map([['base', name]]) });
 			expect(html).toContain('Do not start or end the name with a hyphen.');
 			expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
 		}
@@ -734,7 +701,7 @@ describe('account cards', () => {
 	});
 
 	it('announces only the name error, never the example ids', () => {
-		const html = renderCards([base(), work()], new Set(), [], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'work']]) });
+		const html = renderCards([base(), work()], { addOpen: new Set(['base']), nameDrafts: new Map([['base', 'work']]) });
 		expect(html).toMatch(/<div class="name-error" id="agent:base-error" data-name-error="agent:base" aria-live="polite"><p class="fld-error">/);
 		expect(html).toMatch(/aria-describedby="agent:base-error"/);
 		expect(html).not.toContain('role="alert"');
@@ -742,7 +709,7 @@ describe('account cards', () => {
 	});
 
 	it('disables Sign in for an empty name while the type has a default, without showing an error', () => {
-		const html = renderCards([base()], new Set(), [], { addOpen: new Set(['base']) });
+		const html = renderCards([base()], { addOpen: new Set(['base']) });
 		expect(html).toMatch(/data-action="addAccount" data-agent="base" disabled/);
 		expect(html).not.toContain('fld-error');
 	});
@@ -788,8 +755,8 @@ describe('account cards', () => {
 
 	it('warns past ten accounts', () => {
 		const many = (n: number) => Array.from({ length: n }, (_, i) => ({ ...work(), id: `base-w${i}`, accountName: `W${i}` }));
-		expect(renderCards([base(), ...many(11)], gear)).toContain('runs its own processes');
-		expect(renderCards([base(), ...many(10)], gear)).not.toContain('runs its own processes');
+		expect(renderCards([base(), ...many(11)])).toContain('runs its own processes');
+		expect(renderCards([base(), ...many(10)])).not.toContain('runs its own processes');
 	});
 });
 
@@ -815,7 +782,6 @@ describe('the account controls of the page', () => {
 
 	it('sends removeAccount only after the confirmation', () => {
 		const { root, sent, click } = mount();
-		click('toggleSettings', 'base');
 		click('removeAccount', 'base-work');
 		expect(sent).toEqual([]);
 		expect(root.innerHTML).toContain('data-action="confirmRemoveAccount"');
