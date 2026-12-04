@@ -16,6 +16,7 @@ import { MAX_NUDGES, NUDGE_NOTICE, NUDGE_TEXT, TASK_COMPLETE } from '../../../sr
 import type { HubToolGroup } from '../../../src/engine/agentRuns/hubToolGroups';
 import { RunError, RunService, type RunServiceDeps } from '../../../src/engine/agentRuns/RunService';
 import { MAX_SUBAGENT_DEPTH } from '../../../src/engine/agentRuns/SubagentService';
+import { usageToolGroup } from '../../../src/engine/agentRuns/usageToolGroup';
 import type { ToolDef } from '../../../src/engine/model/chat';
 import type { RunLogStore } from '../../../src/engine/agentRuns/runLog';
 import type { ApprovalLevel, TurnPolicy } from '../../../src/engine/agentRuns/turnPolicy';
@@ -1162,6 +1163,20 @@ describe('hub tool groups', () => {
 
 		expect(agent.bridges[0].tools.map(tool => tool.name)).toContain('ping');
 		expect(agent.bridges[2].tools.map(tool => tool.name)).not.toContain('ping');
+	});
+
+	it('offers the Usage group to a run and leaves it out once switched off', async () => {
+		let off: string[] = [];
+		const { runs, agent } = scripted('mock', [MODE_OPTION], { hubGroupsOff: () => off });
+		runs.hubGroups.register(usageToolGroup(() => []));
+		await create(runs);
+		off = ['usage'];
+
+		await create(runs);
+
+		const first = agent.bridges[0].tools.map(tool => tool.name);
+		expect(first).toEqual([TASK_COMPLETE, 'task', 'read_agent', 'write_agent', 'list_agents', 'stop_agent', 'usage']);
+		expect(agent.bridges[1].tools.map(tool => tool.name)).toEqual(first.slice(0, -1));
 	});
 
 	it('still offers a required group the account lists as off', async () => {
