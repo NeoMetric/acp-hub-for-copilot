@@ -423,7 +423,7 @@ input[type="number"].field {
 	cursor: pointer;
 }
 
-.chip:hover:not(:disabled) {
+.chip:hover:not(:disabled):not([aria-pressed="true"]) {
 	color: var(--ink);
 	border-color: var(--sep);
 }
@@ -459,7 +459,7 @@ input[type="number"].field {
 	cursor: pointer;
 }
 
-.seg button:hover:not(:disabled) {
+.seg button:hover:not(:disabled):not([aria-pressed="true"]) {
 	color: var(--ink);
 }
 
