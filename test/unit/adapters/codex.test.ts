@@ -46,7 +46,7 @@ describe('codexAdapter', () => {
 			version: '2.13.0',
 			manifestDirectory: 'adapters/codex',
 		});
-		expect(codexAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'maxContextWindow', 'defaultEffort', 'replaceSystemPrompt']);
+		expect(codexAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'usageTool', 'maxContextWindow', 'defaultEffort', 'replaceSystemPrompt']);
 		expect(codexAdapter.defaultSessionMode).toBe('agent-full-access');
 	});
 

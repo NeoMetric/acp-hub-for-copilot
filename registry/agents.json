@@ -2,7 +2,8 @@
 	"commonSettings": [
 		{ "key": "idleTimeoutSeconds", "type": "number", "label": "Idle session timeout (seconds)", "description": "Seconds a chat session stays warm after its last request. 0 keeps it until the agent stops.", "default": 1800 },
 		{ "key": "idleShutdownMinutes", "type": "number", "label": "Idle agent shutdown (minutes)", "description": "Stop the agent process after this many idle minutes (0 never). It restarts on the next request.", "default": 120 },
-		{ "key": "dumpRequests", "type": "boolean", "label": "Dump requests (debug)", "description": "Write each request to a JSON file in the agent's folder. Files contain the full prompt; keep off unless debugging.", "default": false }
+		{ "key": "dumpRequests", "type": "boolean", "label": "Dump requests (debug)", "description": "Write each request to a JSON file in the agent's folder. Files contain the full prompt; keep off unless debugging.", "default": false },
+		{ "key": "usageTool", "type": "boolean", "label": "Usage tool", "description": "Give the agent a tool that reports the plan limits of every account, so it can pick a model or account with room left.", "default": true }
 	],
 	"agents": [
 		{

@@ -39,7 +39,7 @@ describe('claudeAdapter', () => {
 			manifestDirectory: 'adapters/claude',
 		});
 		expect(claudeAdapter.usage).toBe(claudeUsage);
-		expect(claudeAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'toolSearch', 'defaultEffort', 'showThinking', 'replaceSystemPrompt', 'maxChatSessions']);
+		expect(claudeAdapter.settings.map(setting => setting.key)).toEqual(['idleTimeoutSeconds', 'idleShutdownMinutes', 'dumpRequests', 'usageTool', 'toolSearch', 'defaultEffort', 'showThinking', 'replaceSystemPrompt', 'maxChatSessions']);
 	});
 
 	it('points an extra account at its own config folder', () => {
