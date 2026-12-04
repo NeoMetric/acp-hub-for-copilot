@@ -217,3 +217,109 @@ describe('ChatService', () => {
 		expect(events.some(event => event.type === 'text')).toBe(true);
 	});
 });
+
+describe('ChatService usage tool', () => {
+	const readFile = { name: 'read_file', description: 'd', inputSchema: {} };
+	const entries = [{ account: 'a', status: 'ok' as const, windows: [] }];
+
+	function usageService(options: { settings?: Record<string, boolean>; reader?: boolean; read?: ReturnType<typeof vi.fn> } = {}) {
+		const read = options.read ?? vi.fn(() => entries);
+		const registerSession = vi.fn((..._args: unknown[]) => Promise.resolve({ url: 'http://127.0.0.1:1/mcp', token: 'token' }));
+		const updateTools = vi.fn((..._args: unknown[]) => undefined);
+		const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-hub-engine-'));
+		const chat = service('normal', {
+			bridge: { registerSession, updateTools, unregisterSession: () => undefined },
+			resolveLaunch: () => Promise.resolve({ entryPath: MOCK_AGENT, installDir: '', storageDir, workspaceFolder: process.cwd(), settings: options.settings ?? {} }),
+			...(options.reader === false ? {} : { readUsage: read as never }),
+		});
+		cleanups.push(async () => {
+			try {
+				fs.rmSync(storageDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+			} catch {
+				// Left to the temp folder's own clean-up.
+			}
+		});
+		const registered = () => (registerSession.mock.calls[0][0] as Array<{ name: string }>).map(tool => tool.name);
+		const execute = () => registerSession.mock.calls[0][1] as (name: string, input: unknown, signal: AbortSignal) => Promise<ToolResult | undefined>;
+		return { chat, read, registerSession, updateTools, registered, execute };
+	}
+
+	const withTools = (chatId: string, tools: ChatRequest['tools'], turns = 1): ChatRequest => ({ ...request(chatId, 'hi', turns), tools });
+	const go = (chat: ChatService, req: ChatRequest) => chat.respond(req, () => undefined, new AbortController().signal);
+
+	it('offers the usage tool beside the client\'s tools when the setting is on', async () => {
+		const { chat, registered, updateTools } = usageService();
+
+		await go(chat, withTools('u-on', [readFile]));
+
+		expect(registered()).toEqual(['read_file', 'usage']);
+		expect(updateTools.mock.calls.length).toBeGreaterThan(0);
+		for (const call of updateTools.mock.calls) {
+			expect((call[1] as Array<{ name: string }>).map(tool => tool.name)).toEqual(['read_file', 'usage']);
+		}
+	});
+
+	it('registers exactly the client\'s tools with the setting off', async () => {
+		const { chat, registered, updateTools } = usageService({ settings: { usageTool: false } });
+
+		await go(chat, withTools('u-off', [readFile]));
+
+		expect(registered()).toEqual(['read_file']);
+		for (const call of updateTools.mock.calls) {
+			expect(call[1]).toEqual([readFile]);
+		}
+	});
+
+	it('registers exactly the client\'s tools without a reader', async () => {
+		const { chat, registered, updateTools } = usageService({ reader: false });
+
+		await go(chat, withTools('u-none', [readFile]));
+
+		expect(registered()).toEqual(['read_file']);
+		for (const call of updateTools.mock.calls) {
+			expect(call[1]).toEqual([readFile]);
+		}
+	});
+
+	it('offers no tool to a request with no client tools', async () => {
+		const created = vi.spyOn(AgentClient.prototype, 'createSession');
+		const { chat, registered } = usageService();
+
+		await go(chat, request('chat-title'));
+
+		expect(registered()).toEqual([]);
+		expect(created.mock.calls[0][0].systemPromptAppend).toBeUndefined();
+	});
+
+	it('lets a client tool named usage win', async () => {
+		const clientUsage = { name: 'usage', description: 'client', inputSchema: {} };
+		const { chat, read, registerSession, registered, execute } = usageService();
+
+		await go(chat, withTools('u-win', [readFile, clientUsage]));
+
+		expect(registered()).toEqual(['read_file', 'usage']);
+		expect((registerSession.mock.calls[0][0] as Array<{ description: string }>)[1].description).toBe('client');
+		await execute()('usage', {}, new AbortController().signal);
+		expect(read).not.toHaveBeenCalled();
+	});
+
+	it('answers a usage call in the server', async () => {
+		const { chat, read, execute } = usageService();
+		await go(chat, withTools('u-answer', [readFile]));
+
+		const result = await execute()('usage', {}, new AbortController().signal);
+
+		expect(read).toHaveBeenCalled();
+		expect(JSON.parse((result?.content[0] as { text: string }).text)).toEqual(entries);
+	});
+
+	it('keeps the tool out of the tool comparison', async () => {
+		const created = vi.spyOn(AgentClient.prototype, 'createSession');
+		const { chat } = usageService();
+
+		await go(chat, withTools('u-same', [readFile]));
+		await go(chat, withTools('u-same', [readFile], 2));
+
+		expect(created).toHaveBeenCalledTimes(1);
+	});
+});

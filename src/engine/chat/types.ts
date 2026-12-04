@@ -157,6 +157,10 @@ export interface ChatSession extends AnchorState {
 	openedTools: ReadonlySet<string>;
 	/** Whether the session was given the workspace prompt; a request that offers no tools gets none. */
 	readonly hasPrompt: boolean;
+	/** Whether the hub's usage tool may be offered: fixed when the session opens, outside the client's tool set. */
+	readonly usageAllowed: boolean;
+	/** Whether the session's bridge serves the hub's usage tool now; false while a client tool of that name wins. */
+	usageTool: boolean;
 	/** Hashes of what the session opened with, saved so a later window can tell whether it may pick the session up again. */
 	toolsHash: string;
 	readonly toolPresentation?: 'catalog';

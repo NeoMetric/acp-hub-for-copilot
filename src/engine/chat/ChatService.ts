@@ -14,6 +14,7 @@ import { effectiveToolWaitMs, policyOf, type SessionPolicy } from '../../core/se
 import type { ChatRequest, PromptSection, ToolDef, ToolResult } from '../model/chat';
 import type { StreamEvent } from '../model/stream';
 import { DEFAULT_CHAT_OWNER, type Log, type HostPort } from '../ports/host';
+import type { PlanUsageEntry } from '../usage/planUsage';
 import { buildPromptBlocks } from './assemble';
 import type { RequestMeasurement } from './cache';
 import { ChatError } from './ChatError';
@@ -27,6 +28,7 @@ import { acpModelValue, effortFor } from './modelOptions';
 import { PromptArchive } from './promptArchive';
 import { chatPartOf, mergePromptChange, openingPromptOf, promptChangeOf, promptsDiffer, savedSectionsOf, sectionsHashOf } from './promptSections';
 import { findEditFork, findReusable, promptHashOf } from './reuse';
+import { answerUsage, CHAT_USAGE_TOOL, chatUsageToolDef } from './usageTool';
 import { applyEffort, applyModel, describe, switchModelInPlace } from './sessionOptions';
 import { SavedSessionStore, toolsHashOf } from './sessionStore';
 import { startLaps, type Lap } from './timing';
@@ -75,6 +77,8 @@ export interface ChatServiceDeps {
 	agentChanged?(change: AgentChange): void;
 	/** Whether the host wants the agent running at all. */
 	isEnabled?(): boolean;
+	/** Reads the plan limits of the accounts (or only those named), for the hub's usage tool; without it the tool is not offered. */
+	readUsage?(only?: readonly string[]): readonly PlanUsageEntry[];
 }
 
 /**
@@ -165,6 +169,11 @@ export class ChatService {
 	/** How many chat sessions the service holds open, for the host that reports its health. */
 	get openSessions(): number {
 		return this.sessions.size;
+	}
+
+	/** Whether the agent process is running, for the host that decides whether it can read the account's usage. */
+	get isRunning(): boolean {
+		return this.processes.anyRunning();
 	}
 
 	/**
@@ -715,7 +724,9 @@ export class ChatService {
 
 	private async createChatSession(key: string, agent: AgentApi, owner: string, modelId: string, tools: readonly ToolDef[], context: ChatContext, reuse?: Reuse, effort?: string, lap?: Lap): Promise<ChatSession> {
 		const toolPresentation = this.deps.adapter.toolPresentation?.(this.settings ?? {});
-		const endpoint = await this.deps.bridge.registerSession(tools, (name, input, signal) => this.executeTool(key, name, input, signal), {
+		const usageAllowed = this.deps.readUsage !== undefined && this.settings?.usageTool !== false && tools.length > 0;
+		const usageTool = usageAllowed && !tools.some(tool => tool.name === CHAT_USAGE_TOOL);
+		const endpoint = await this.deps.bridge.registerSession(usageTool ? [...tools, chatUsageToolDef] : tools, (name, input, signal) => this.executeTool(key, name, input, signal), {
 			maxResultChars: this.deps.adapter.maxToolResultChars,
 			toolPresentation,
 		});
@@ -798,6 +809,8 @@ export class ChatService {
 				toolCount: tools.length,
 				openedTools: new Set(toolNames),
 				hasPrompt: tools.length > 0,
+				usageAllowed,
+				usageTool,
 				failures: 0,
 				lastActive: Date.now(),
 				toolsHash: toolsHashOf(toolNames),
@@ -1030,7 +1043,8 @@ export class ChatService {
 		if (tools.length === 0) {
 			return;
 		}
-		this.deps.bridge.updateTools(session.endpoint.token, tools);
+		session.usageTool = session.usageAllowed && !tools.some(tool => tool.name === CHAT_USAGE_TOOL);
+		this.deps.bridge.updateTools(session.endpoint.token, session.usageTool ? [...tools, chatUsageToolDef] : tools);
 		session.toolCount = tools.length;
 		// Only an agent that takes the list again has the new tools now; any other keeps
 		// what it opened with, so the next request still sees the difference.
@@ -1048,7 +1062,12 @@ export class ChatService {
 	 * call, so the bridge runs the tool itself.
 	 */
 	private executeTool(key: string, name: string, input: unknown, signal: AbortSignal): Promise<ToolResult | undefined> {
-		const turn = this.sessions.get(key)?.turn;
+		const session = this.sessions.get(key);
+		if (session?.usageTool && name === CHAT_USAGE_TOOL && this.deps.readUsage) {
+			this.log(`Answering the usage tool for chat ${key} in the server.`, 'debug');
+			return Promise.resolve(answerUsage(this.deps.readUsage, input));
+		}
+		const turn = session?.turn;
 		const callId = `${TOOL_CALL_ID_PREFIX}${this.deps.adapter.id}-${++this.toolCallSeq}`;
 		return handOverToolCall(turn, callId, name, input, signal, this.log);
 	}
