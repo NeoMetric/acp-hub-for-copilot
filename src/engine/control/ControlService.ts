@@ -91,14 +91,19 @@ export interface ToolPanelView {
 	total?: number;
 	/** When the account's apps were last found, in epoch milliseconds. */
 	foundAt?: number;
+	/** When the agent last reported its own tools, in epoch milliseconds. */
+	toolsFoundAt?: number;
 	/** Whether the agent can look for apps of its account. */
 	scans: boolean;
 	scanning: boolean;
 	scanError?: string;
+	/** Whether the agent is listing its own tools, and why the last listing failed. */
+	listing?: boolean;
+	toolsError?: string;
 	groups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable' | 'readOnly'; on: boolean }>;
 	/** The hub's own tool groups, offered to every agent. */
 	hubGroups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable'; on: boolean }>;
-	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; on: boolean; isNew: boolean }> };
+	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; names: string[]; on: boolean; isNew: boolean }> };
 	offCount: number;
 }
 

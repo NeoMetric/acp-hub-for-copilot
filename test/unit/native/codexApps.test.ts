@@ -36,8 +36,8 @@ async function gone(pid: number): Promise<boolean> {
 describe('scanCodexApps', () => {
 	it('groups the app tools by connector', async () => {
 		expect(await scan('ok').result).toEqual([
-			{ id: 'connector_gh', name: 'GitHub', tools: 3 },
-			{ id: 'connector_pets', name: 'Pets', tools: 1 },
+			{ id: 'connector_gh', name: 'GitHub', tools: 3, names: ['github.comment', 'github.list_issues', 'github.open_pr'] },
+			{ id: 'connector_pets', name: 'Pets', tools: 1, names: ['pets.feed'] },
 		]);
 	});
 

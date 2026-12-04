@@ -19,6 +19,8 @@ export interface SettingsPageInput {
 	/** The models and their names, when the host has them. */
 	readonly models?: string;
 	readonly agentHost?: AgentHostToolsView;
+	/** The Agent host rows whose tool names are open. */
+	readonly openTools?: ReadonlySet<string>;
 	/** The server's own panels, when the host has a server. */
 	readonly server?: string;
 }
@@ -68,7 +70,7 @@ function renderServer(input: SettingsPageInput): string {
 export function renderSettingsPage(input: SettingsPageInput): string {
 	const positions = settingsPositionsOf(input.agentHost !== undefined);
 	const position = positions.includes(input.position) ? input.position : 'chat';
-	const body = position === 'agentHost' && input.agentHost ? renderAgentHostPanels(input.agentHost)
+	const body = position === 'agentHost' && input.agentHost ? renderAgentHostPanels(input.agentHost, input.openTools)
 		: position === 'server' ? renderServer(input)
 			: renderChat(input);
 	return `<div class="page-head settings-head"><div><h1>Settings</h1></div>${renderSwitch(positions, position)}</div>`

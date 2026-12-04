@@ -13,6 +13,7 @@ const HOOKS: Record<string, NativeHooks> = {
 };
 
 export type { ScannedApp } from './codexApps';
+export type { ScannedTools } from './toolScan';
 
 export function nativeToolUpdateOf(adapter: AgentAdapter, update: Record<string, unknown>): Record<string, unknown> {
 	return HOOKS[typeIdOf(adapter)]?.toolUpdate?.(update) ?? update;
@@ -31,6 +32,11 @@ export function pluginInstallerOf(adapter: AgentAdapter): NativeHooks['installPl
 /** How to list the apps of an account of this agent with no model call; undefined for an agent that has none. */
 export function scanAppsOf(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined {
 	return HOOKS[typeId]?.scanApps;
+}
+
+/** How to list the tools an agent of this type reports of itself with no model call; undefined for an agent that cannot. */
+export function scanToolsOf(typeId: string): NativeHooks['scanTools'] {
+	return HOOKS[typeId]?.scanTools;
 }
 
 /**

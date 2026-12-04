@@ -7,6 +7,8 @@ export interface ScannedApp {
 	readonly id: string;
 	readonly name: string;
 	readonly tools: number;
+	/** The names of the app's tools, sorted. */
+	readonly names: string[];
 }
 
 export interface ScanOptions {
@@ -33,6 +35,7 @@ interface RpcMessage {
 }
 
 interface ToolEntry {
+	name?: unknown;
 	_meta?: { connector_id?: unknown; connector_name?: unknown };
 }
 
@@ -169,18 +172,18 @@ function groupApps(installed: Record<string, unknown>, status: Record<string, un
 			runtimeNames.set(app.id, app.runtimeName);
 		}
 	}
-	const found = new Map<string, { name?: string; tools: number }>();
+	const found = new Map<string, { name?: string; names: string[] }>();
 	for (const server of Array.isArray(status.data) ? (status.data as { name?: unknown; tools?: Record<string, ToolEntry> | null }[]) : []) {
 		if (server.name !== 'codex_apps') {
 			continue;
 		}
-		for (const tool of Object.values(server.tools ?? {})) {
+		for (const [key, tool] of Object.entries(server.tools ?? {})) {
 			const id = tool._meta?.connector_id;
 			if (typeof id !== 'string') {
 				continue;
 			}
-			const app = found.get(id) ?? { tools: 0 };
-			app.tools += 1;
+			const app = found.get(id) ?? { names: [] };
+			app.names.push(typeof tool.name === 'string' ? tool.name : key);
 			if (!app.name && typeof tool._meta?.connector_name === 'string') {
 				app.name = tool._meta.connector_name;
 			}
@@ -188,7 +191,7 @@ function groupApps(installed: Record<string, unknown>, status: Record<string, un
 		}
 	}
 	return [...found.entries()]
-		.map(([id, app]) => ({ id, name: app.name ?? runtimeNames.get(id) ?? id, tools: app.tools }))
+		.map(([id, app]) => ({ id, name: app.name ?? runtimeNames.get(id) ?? id, tools: app.names.length, names: app.names.sort() }))
 		.sort((a, b) => b.tools - a.tools);
 }
 

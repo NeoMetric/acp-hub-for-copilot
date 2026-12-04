@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentSettings, LaunchContext, SessionParamsInput } from '../../core/adapter';
 import type { ScannedApp } from './codexApps';
+import type { ScannedTools } from './toolScan';
 
 /**
  * The hooks of one agent. `tools` is the account's switched-off fragment, read on every call;
@@ -18,6 +19,8 @@ export interface NativeHooks extends Pick<AgentAdapter, 'launch'> {
 	installPlugins?(ctx: LaunchContext, folders: readonly string[]): boolean;
 	/** Lists the account's apps with no model call; only an agent that has apps takes it. */
 	scanApps?(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]>;
+	/** Lists the tools the agent reports of itself with no model call; `accountEnv` is the account's sign-in environment. */
+	scanTools?(ctx: LaunchContext, accountEnv: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<ScannedTools>;
 	/** Finds the agent's own subagents, for an agent that names them nowhere on ACP. */
 	subagents?: NativeSubagents;
 }

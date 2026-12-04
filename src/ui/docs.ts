@@ -33,6 +33,7 @@ const SERVER = section('Server', `
 const AGENT_HOST = section('Agent host', `
 <p><strong>Settings → Agent host</strong> lists the tools of each agent that runs chats through the agent host, with a switch for every group the hub can turn off. Chat completions never carries agent tools. The agent host reads none of the chat-completions settings: each agent runs on its own CLI's defaults.</p>
 <p>Tools a group marks <strong>Required</strong> stay on. An agent whose tools can't be switched off yet is listed without switches. Tools your client sends are chosen in the client.</p>
+<p>The arrow beside a group lists its tools by name. Claude and Codex report their own tools, with no model call, when the hub starts and on <strong>Look again</strong>; a tool that fits no group is listed under <strong>Other</strong>, and each of Claude's own MCP servers has a group of its own. Antigravity can't report its tools, so its names are the hub's own list.</p>
 <p>Apps from an account, such as the ones a ChatGPT account has, are found when the hub starts; <strong>Look again</strong> reads them again. An app the hub has not seen before is marked <strong>New</strong>; it starts on, and opening Settings → Agent host marks it seen.</p>
 <p>A change applies from each chat's next message: the agent restarts once no turn is running, and an open chat reloads its session once, which starts its cache over.</p>`);
 

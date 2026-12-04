@@ -1826,13 +1826,64 @@ progress {
 	min-width: 0;
 }
 
-.tool-name .ids {
-	overflow: hidden;
+/* The arrow that opens a row's tool names; it points right while closed. */
+.tool-expand {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	margin: 0 -4px 0 -6px;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--mute);
+	cursor: pointer;
+}
+
+.tool-expand svg {
+	width: 14px;
+	height: 14px;
+	transform: rotate(-90deg);
+	transition: transform 0.15s;
+}
+
+.tool-expand[aria-expanded="true"] svg {
+	transform: none;
+}
+
+.tool-expand:hover {
+	color: var(--ink);
+}
+
+.tool-expand:focus-visible {
+	outline: 2px solid var(--ink);
+	outline-offset: 1px;
+}
+
+.tool-expand-space {
+	flex: none;
+	width: 10px;
+}
+
+.tool-names {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: 2px 12px 8px 36px;
+}
+
+.tool-names code {
+	padding: 0 6px;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	background: var(--panel);
 	color: var(--mute);
 	font-size: 12px;
-	line-height: 16px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	line-height: 20px;
+	overflow-wrap: anywhere;
 }
 
 .tool-count {
@@ -1901,7 +1952,8 @@ progress {
 
 @media (prefers-reduced-motion: reduce) {
 	.tool-switch,
-	.tool-switch::after {
+	.tool-switch::after,
+	.tool-expand svg {
 		transition: none;
 	}
 }
@@ -1919,9 +1971,5 @@ progress {
 @container (max-width: 640px) {
 	.tools-grid {
 		grid-template-columns: 1fr;
-	}
-
-	.tool-name .ids {
-		display: none;
 	}
 }

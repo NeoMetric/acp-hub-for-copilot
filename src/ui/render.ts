@@ -604,29 +604,46 @@ function timeOfDay(epochMs: number): string {
 	return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-function renderToolRow(row: { label: string; names?: readonly string[]; count: string; tag?: string; isNew?: boolean; switchAttributes?: string; on?: boolean; disabled?: boolean }): string {
-	const names = row.names && row.names.length > 0 ? `<span class="mono ids">${row.names.map(escapeHtml).join(' · ')}</span>` : '';
+/**
+ * One group of tools. A row with tool names has an arrow that opens them under the row; `key` names the row
+ * in the page's set of open rows, and `open` says whether it is in it.
+ */
+function renderToolRow(row: { key: string; open: boolean; label: string; names?: readonly string[]; count: string; tag?: string; isNew?: boolean; switchAttributes?: string; on?: boolean; disabled?: boolean }): string {
+	const hasNames = row.names !== undefined && row.names.length > 0;
+	const expand = hasNames
+		? `<button class="tool-expand" data-action="toggleToolNames" data-key="${escapeHtml(row.key)}" aria-expanded="${row.open}" aria-label="${row.open ? 'Hide' : 'Show'} the tools of ${escapeHtml(row.label)}">${icon('chevron')}</button>`
+		: '<span class="tool-expand-space"></span>';
 	const tag = row.isNew ? '<span class="tag new">New</span>' : row.tag ? `<span class="tag">${escapeHtml(row.tag)}</span>` : `<span class="tool-count">${escapeHtml(row.count)}</span>`;
 	const toggle = row.on === undefined
 		? ''
 		: `<button class="tool-switch" role="switch" aria-checked="${row.on}" aria-label="${escapeHtml(row.label)}"${row.disabled ? ' disabled' : ` ${row.switchAttributes ?? ''}`}></button>`;
-	return `<div class="tool-row"><div class="tool-name"><span>${escapeHtml(row.label)}</span>${names}</div>${tag}${toggle}</div>`;
+	const names = hasNames && row.open ? `<div class="tool-names">${row.names!.map(name => `<code>${escapeHtml(name)}</code>`).join('')}</div>` : '';
+	return `<div class="tool-row">${expand}<div class="tool-name"><span>${escapeHtml(row.label)}</span></div>${tag}${toggle}</div>${names}`;
 }
 
 function renderToolGroupHead(label: string, on?: number, total?: number): string {
 	return `<div class="tool-ghead"><b>${escapeHtml(label)}</b>${on === undefined ? '' : `<span>${on} of ${total} on</span>`}</div>`;
 }
 
-function renderToolPanel(panel: ToolPanelView): string {
+function renderToolPanel(panel: ToolPanelView, open: ReadonlySet<string>): string {
 	const account = escapeHtml(panel.accountId);
-	const meta = [panel.total === undefined ? undefined : plural(panel.total, 'tool'), panel.foundAt === undefined ? undefined : `found ${timeOfDay(panel.foundAt)}`]
+	const row = (kind: 'group' | 'hub' | 'app', id: string): { key: string; open: boolean } => {
+		const key = `${panel.accountId}:${kind}:${id}`;
+		return { key, open: open.has(key) };
+	};
+	const found = [panel.foundAt, panel.toolsFoundAt].filter((time): time is number => time !== undefined);
+	const meta = [panel.total === undefined ? undefined : plural(panel.total, 'tool'), found.length === 0 ? undefined : `found ${timeOfDay(Math.max(...found))}`]
 		.filter(Boolean).join(' · ');
 	const look = panel.scans
-		? `<button class="btn sm" data-action="rescanApps" data-account="${account}"${panel.scanning ? ' disabled' : ''}>${icon('refresh')}Look again</button>`
+		? `<button class="btn sm" data-action="rescanApps" data-account="${account}"${panel.scanning || panel.listing ? ' disabled' : ''}>${icon('refresh')}Look again</button>`
 		: '';
+	const listingNote = panel.listing
+		? '<p class="caption">Listing tools…</p>'
+		: panel.toolsError ? `<p class="caption">${escapeHtml(panel.toolsError)}</p>` : '';
 	const switchable = panel.groups.filter(group => group.state !== 'readOnly');
 	const builtIn = panel.groups.length === 0 ? '' : `<div class="tool-group">${renderToolGroupHead('Built in', switchable.length > 0 ? switchable.filter(group => group.on).length : undefined, switchable.length)}`
 		+ panel.groups.map(group => renderToolRow({
+			...row('group', group.id),
 			label: group.label,
 			names: group.names,
 			count: String(group.names.length),
@@ -636,12 +653,13 @@ function renderToolPanel(panel: ToolPanelView): string {
 				disabled: group.state === 'required',
 				switchAttributes: `data-action="setToolGroup" data-account="${account}" data-group="${escapeHtml(group.id)}" data-on="${!group.on}"`,
 			}),
-		})).join('') + '</div>';
+		})).join('') + listingNote + '</div>';
 	const hubSwitchable = panel.hubGroups.filter(group => group.state === 'switchable');
 	const hub = panel.hubGroups.length === 0
 		? ''
 		: `<div class="tool-group">${renderToolGroupHead('ACP Hub', hubSwitchable.filter(group => group.on).length, hubSwitchable.length)}`
 			+ panel.hubGroups.map(group => renderToolRow({
+				...row('hub', group.id),
 				label: group.label,
 				names: group.names,
 				count: String(group.names.length),
@@ -657,7 +675,9 @@ function renderToolPanel(panel: ToolPanelView): string {
 	const apps = items.length > 0 || appsNote
 		? `<div class="tool-group">${renderToolGroupHead(panel.apps?.label ?? 'Apps from your account', items.length > 0 ? items.filter(item => item.on).length : undefined, items.length)}`
 			+ items.map(item => renderToolRow({
+				...row('app', item.id),
 				label: item.name,
+				names: item.names,
 				count: String(item.tools),
 				isNew: item.isNew,
 				on: item.on,
@@ -675,9 +695,12 @@ function renderToolPanel(panel: ToolPanelView): string {
 		+ `<p class="caption tool-foot">${off}Tools your client sends are chosen in the client.</p></article>`;
 }
 
-/** The panels of Settings → Agent host: each account's agent tools, with a switch for every group that can be switched off. */
-export function renderAgentHostPanels(view: AgentHostToolsView): string {
-	return `<div class="tools-grid">${view.panels.map(renderToolPanel).join('')}</div>`;
+/**
+ * The panels of Settings → Agent host: each account's agent tools, with a switch for every group that can be
+ * switched off. `open` holds the rows whose tool names are shown.
+ */
+export function renderAgentHostPanels(view: AgentHostToolsView, open: ReadonlySet<string> = new Set()): string {
+	return `<div class="tools-grid">${view.panels.map(panel => renderToolPanel(panel, open)).join('')}</div>`;
 }
 
 /** The range of the chart, and the agents and workspaces it leaves in; an empty set means every one. */

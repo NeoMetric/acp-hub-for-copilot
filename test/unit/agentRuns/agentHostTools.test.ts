@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it, vi } from 'vitest';
-import type { ScannedApp } from '../../../src/adapters/native';
+import type { ScannedApp, ScannedTools } from '../../../src/adapters/native';
 import { AgentHostTools } from '../../../src/engine/agentRuns/agentHostTools';
 import { catalogueOf } from '../../../src/engine/agentRuns/toolCatalogue';
 import type { StateStore } from '../../../src/engine/ports/state';
@@ -19,19 +19,28 @@ function memoryState(): StateStore & { values: Map<string, unknown> } {
 	};
 }
 
-const gmail: ScannedApp = { id: 'gmail', name: 'Gmail', tools: 3 };
-const drive: ScannedApp = { id: 'drive', name: 'Drive', tools: 2 };
+const gmail: ScannedApp = { id: 'gmail', name: 'Gmail', tools: 3, names: ['gmail.read', 'gmail.search', 'gmail.send'] };
+const drive: ScannedApp = { id: 'drive', name: 'Drive', tools: 2, names: ['drive.list', 'drive.read'] };
 
 const hubGroups = [
 	{ id: 'autopilot', label: 'Autopilot', required: true, names: ['task_complete'] },
 	{ id: 'sessions', label: 'Sessions', required: false, names: ['create_session', 'list_sessions', 'send_message'] },
 ];
 
-function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () => Promise<void>; isBusy?: () => boolean; accounts?: Array<{ id: string; typeId: string; title: string }> } = {}) {
+function toolsOf(options: {
+	apps?: () => Promise<ScannedApp[]>;
+	/** The tools the agent reports; without it the agent has no tool scan. */
+	reported?: () => Promise<ScannedTools>;
+	whenIdle?: () => Promise<void>;
+	isBusy?: () => boolean;
+	accounts?: Array<{ id: string; typeId: string; title: string }>;
+} = {}) {
 	const state = memoryState();
 	const restart = vi.fn(async (_id: string) => undefined);
 	const whenIdle = vi.fn(options.whenIdle ?? (async () => undefined));
 	const apps = { current: options.apps ?? (async () => []) };
+	const reported = { current: options.reported };
+	const toolScan = vi.fn(async (_ctx: unknown, _env: Record<string, string>) => reported.current!());
 	const tools = new AgentHostTools({
 		accounts: () => options.accounts ?? [{ id: 'codex', typeId: 'codex', title: 'Codex' }],
 		state,
@@ -42,9 +51,14 @@ function toolsOf(options: { apps?: () => Promise<ScannedApp[]>; whenIdle?: () =>
 		log: () => undefined,
 		hubGroups: () => hubGroups,
 		scanAppsOf: typeId => typeId === 'codex' ? () => apps.current() : undefined,
+		scanToolsOf: () => reported.current ? toolScan : undefined,
+		accountEnvOf: accountId => ({ ACCOUNT: accountId }),
 	});
-	return { tools, state, restart, whenIdle, apps };
+	return { tools, state, restart, whenIdle, apps, reported, toolScan };
 }
+
+const claudeAccount = [{ id: 'claude-work', typeId: 'claude', title: 'Claude' }];
+const groupOf = (tools: AgentHostTools, id: string) => tools.view().panels[0].groups.find(group => group.id === id);
 
 const imageOff = catalogueOf('codex')!.groups.find(group => group.id === 'image-generation')!.off;
 
@@ -129,6 +143,7 @@ describe('AgentHostTools', () => {
 			whenIdle: async () => undefined,
 			log: () => undefined,
 			scanAppsOf: () => scanner,
+			scanToolsOf: () => undefined,
 		});
 
 		await tools.scan();
@@ -150,6 +165,7 @@ describe('AgentHostTools', () => {
 				seen = signal;
 				signal?.addEventListener('abort', () => reject(new Error('cancelled')));
 			}),
+			scanToolsOf: () => undefined,
 		});
 		const scanning = tools.scan();
 		await vi.waitFor(() => expect(seen).toBeDefined());
@@ -228,7 +244,7 @@ describe('AgentHostTools', () => {
 		const { tools, apps, restart } = toolsOf({ apps: async () => [gmail] });
 		await tools.scan();
 		expect(tools.newApps()).toEqual([]);
-		expect(tools.view().panels[0].apps?.items).toEqual([{ id: 'gmail', name: 'Gmail', tools: 3, on: true, isNew: false }]);
+		expect(tools.view().panels[0].apps?.items).toEqual([{ id: 'gmail', name: 'Gmail', tools: 3, names: gmail.names, on: true, isNew: false }]);
 
 		apps.current = async () => [gmail, drive];
 		await tools.scan('codex');
@@ -355,6 +371,93 @@ describe('AgentHostTools', () => {
 		listeners.forEach(listener => listener());
 
 		expect(changed).toHaveBeenCalledTimes(1);
+	});
+
+	it('sorts the tools the agent reports into its groups, and the rest into Other', async () => {
+		const { tools } = toolsOf({ accounts: claudeAccount, reported: async () => ({ names: ['Bash', 'Read', 'WebSearch', 'Skill', 'ToolSearch'], servers: [] }) });
+
+		await tools.scan();
+
+		expect(groupOf(tools, 'shell')?.names).toEqual(['Bash', 'Read']);
+		expect(groupOf(tools, 'web')?.names).toEqual(['WebSearch']);
+		expect(groupOf(tools, 'other')).toEqual({ id: 'other', label: 'Other', names: ['Skill', 'ToolSearch'], state: 'readOnly', on: true });
+		expect(tools.view().panels[0].scans).toBe(true);
+		expect(tools.view().panels[0].toolsFoundAt).toBeTypeOf('number');
+	});
+
+	it('a group none of whose tools the agent reports keeps its hand-written names', async () => {
+		const { tools } = toolsOf({ accounts: claudeAccount, reported: async () => ({ names: ['Bash'], servers: [] }) });
+		const written = catalogueOf('claude')!.groups.find(group => group.id === 'plan')!.names;
+
+		expect(groupOf(tools, 'plan')?.names).toEqual(written);
+		await tools.scan();
+
+		expect(groupOf(tools, 'plan')?.names).toEqual(written);
+		expect(groupOf(tools, 'other')).toBeUndefined();
+	});
+
+	it('a hand-written name ending in .* takes every reported name it starts', async () => {
+		const { tools } = toolsOf({ reported: async () => ({ names: ['exec_command', 'collaboration.spawn_agent', 'collaboration.wait_agent', 'functions.exec'], servers: [] }) });
+
+		await tools.scan();
+
+		expect(groupOf(tools, 'subagents')?.names).toEqual(['collaboration.spawn_agent', 'collaboration.wait_agent', 'functions.exec']);
+		expect(groupOf(tools, 'shell')?.names).toEqual(['exec_command']);
+	});
+
+	it('each MCP server of the agent\'s own is a read-only group, counted in the total', async () => {
+		const { tools } = toolsOf({ accounts: claudeAccount, reported: async () => ({ names: ['Bash'], servers: [{ name: 'claude.ai Claude Docs', tools: ['query', 'read'] }] }) });
+		await tools.scan();
+		const before = tools.view().panels[0].total!;
+
+		expect(groupOf(tools, 'mcp:claude.ai Claude Docs')).toEqual({ id: 'mcp:claude.ai Claude Docs', label: 'claude.ai Claude Docs', names: ['query', 'read'], state: 'readOnly', on: true });
+		expect(tools.view().panels[0].groups.at(-1)?.id).toBe('mcp:claude.ai Claude Docs');
+		expect(before).toBe(tools.view().panels[0].groups.reduce((sum, group) => sum + group.names.length, 0) + tools.view().panels[0].hubGroups.reduce((sum, group) => sum + group.names.length, 0));
+	});
+
+	it('runs the tool scan with the account\'s environment, and again on Look again', async () => {
+		const { tools, toolScan } = toolsOf({ accounts: claudeAccount, reported: async () => ({ names: ['Bash'], servers: [] }) });
+
+		await tools.scan();
+		await tools.scan('claude-work');
+
+		expect(toolScan).toHaveBeenCalledTimes(2);
+		expect(toolScan.mock.calls[0][1]).toEqual({ ACCOUNT: 'claude-work' });
+	});
+
+	it('a failed tool scan keeps the last names and shows its reason', async () => {
+		const { tools, reported } = toolsOf({ accounts: claudeAccount, reported: async () => ({ names: ['Bash', 'Skill'], servers: [] }) });
+		await tools.scan();
+		reported.current = async () => { throw new Error('Claude did not list its tools.'); };
+
+		await tools.scan();
+
+		const panel = tools.view().panels[0];
+		expect(panel.toolsError).toBe('Claude did not list its tools.');
+		expect(panel.scanError).toBeUndefined();
+		expect(groupOf(tools, 'other')?.names).toEqual(['Skill']);
+		expect(panel.listing).toBe(false);
+	});
+
+	it('a running tool scan is listing, not looking for apps', async () => {
+		let finish: (tools: ScannedTools) => void = () => undefined;
+		const { tools } = toolsOf({ accounts: claudeAccount, reported: () => new Promise<ScannedTools>(resolve => { finish = resolve; }) });
+
+		const scanning = tools.scan();
+		await vi.waitFor(() => expect(tools.view().panels[0].listing).toBe(true));
+		expect(tools.view().panels[0].scanning).toBe(false);
+		finish({ names: ['Bash'], servers: [] });
+		await scanning;
+
+		expect(tools.view().panels[0].listing).toBe(false);
+	});
+
+	it('an app carries the names of its tools', async () => {
+		const { tools } = toolsOf({ apps: async () => [gmail] });
+
+		await tools.scan();
+
+		expect(tools.view().panels[0].apps?.items[0].names).toEqual(['gmail.read', 'gmail.search', 'gmail.send']);
 	});
 
 	it('skips an account whose agent has no app scan', async () => {

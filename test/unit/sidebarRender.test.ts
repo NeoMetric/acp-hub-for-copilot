@@ -81,8 +81,8 @@ describe('the Agent host view', () => {
 			{ id: 'sleep', label: 'Sleep', names: ['sleep'], state: 'switchable', on: false },
 		],
 		apps: { label: 'Apps from your ChatGPT account', items: [
-			{ id: 'github', name: 'GitHub', tools: 38, on: true, isNew: false },
-			{ id: 'pets', name: 'Pets', tools: 11, on: false, isNew: true },
+			{ id: 'github', name: 'GitHub', tools: 38, names: ['github.open_pr', 'github.comment'], on: true, isNew: false },
+			{ id: 'pets', name: 'Pets', tools: 11, names: [], on: false, isNew: true },
 		] },
 		hubGroups: [],
 		offCount: 12,
@@ -113,9 +113,36 @@ describe('the Agent host view', () => {
 		expect(of('Pets')).toContain('aria-checked="false"');
 	});
 
-	it('names the tools in a mono element, the app group, the time found and the off count', () => {
+	it('closes each row\'s tool names behind an arrow', () => {
 		const html = renderAgentHostPanels({ panels: [codex] });
-		expect(html).toMatch(/<span class="mono ids">exec_command · apply_patch<\/span>/);
+		expect(html).toContain('<button class="tool-expand" data-action="toggleToolNames" data-key="codex:group:shell" aria-expanded="false" aria-label="Show the tools of Shell and files">');
+		expect(html).not.toContain('exec_command');
+		expect(html).not.toContain('mono ids');
+	});
+
+	it('lists an open row\'s tool names under it, escaped', () => {
+		const panel = { ...codex, groups: [{ ...codex.groups[0], names: ['<b>x</b>', 'apply_patch'] }] };
+		const html = renderAgentHostPanels({ panels: [panel] }, new Set(['codex:group:shell']));
+		expect(html).toContain('data-key="codex:group:shell" aria-expanded="true" aria-label="Hide the tools of Shell and files"');
+		expect(html).toContain('<div class="tool-names"><code>&lt;b&gt;x&lt;/b&gt;</code><code>apply_patch</code></div>');
+	});
+
+	it('opens an app and a hub group to their tools; an app with no names has no arrow', () => {
+		const hub: ToolPanelView['hubGroups'] = [{ id: 'sessions', label: 'Sessions', names: ['create_session'], state: 'switchable', on: true }];
+		const html = renderAgentHostPanels({ panels: [{ ...codex, hubGroups: hub }] }, new Set(['codex:app:github', 'codex:hub:sessions']));
+		expect(html).toContain('<code>github.open_pr</code><code>github.comment</code>');
+		expect(html).toContain('<code>create_session</code>');
+		expect(html).not.toContain('data-key="codex:app:pets"');
+	});
+
+	it('says when the agent last listed its tools', () => {
+		const listed = new Date(2026, 11, 4, 9, 40).getTime();
+		expect(renderAgentHostPanels({ panels: [{ ...codex, foundAt: undefined, toolsFoundAt: listed }] })).toContain('found 09:40');
+		expect(renderAgentHostPanels({ panels: [{ ...codex, toolsFoundAt: listed }] })).toContain('found 09:40');
+	});
+
+	it('names the app group, the time found and the off count', () => {
+		const html = renderAgentHostPanels({ panels: [codex] });
 		expect(html).toContain('Apps from your ChatGPT account');
 		expect(html).toContain('found 17:58');
 		expect(html).toContain('>New<');
@@ -162,6 +189,17 @@ describe('the Agent host view', () => {
 		expect(running).toMatch(/data-action="rescanApps"[^>]*disabled/);
 	});
 
+	it('shows a tool listing and its error under Built in, never as an app group', () => {
+		const claude: ToolPanelView = { ...google, accountId: 'claude', title: 'Claude', scans: true };
+		const listing = renderAgentHostPanels({ panels: [{ ...claude, listing: true }] });
+		expect(listing).toContain('Listing tools…');
+		expect(listing).not.toMatch(/Apps from|Looking for apps/);
+		expect(listing).toMatch(/data-action="rescanApps"[^>]*disabled/);
+		const failed = renderAgentHostPanels({ panels: [{ ...claude, toolsError: 'The tool scan timed out.' }] });
+		expect(failed).toMatch(/Built in[\s\S]*The tool scan timed out\./);
+		expect(failed).not.toContain('Apps from');
+	});
+
 	it('shows no app group for an account with no apps and no error', () => {
 		expect(renderAgentHostPanels({ panels: [{ ...codex, apps: undefined }] })).not.toContain('Apps from your ChatGPT account');
 	});
@@ -175,7 +213,7 @@ describe('the Agent host view', () => {
 describe('the new-apps attention line', () => {
 	const view: AgentHostToolsView = {
 		panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, groups: [], hubGroups: [], offCount: 0,
-			apps: { label: 'Apps', items: [{ id: 'm', name: 'Metricool', tools: 3, on: true, isNew: true }, { id: 'g', name: 'GitHub', tools: 9, on: true, isNew: false }] } }],
+			apps: { label: 'Apps', items: [{ id: 'm', name: 'Metricool', tools: 3, names: [], on: true, isNew: true }, { id: 'g', name: 'GitHub', tools: 9, names: [], on: true, isNew: false }] } }],
 	};
 
 	it('names the app and offers Review in the signal style', () => {
@@ -220,6 +258,28 @@ describe('the Agent host page', () => {
 			{ type: 'setToolGroup', accountId: 'codex', groupId: 'sleep', on: false },
 			{ type: 'rescanApps', accountId: 'codex' },
 		]);
+	});
+
+	it('opens a row\'s tool names, keeps it open across a new state, and closes it', () => {
+		let deliver: (state: ControlState) => void = () => undefined;
+		const transport = { send: () => undefined, onState: (listener: (state: ControlState) => void) => { deliver = listener; return () => undefined; } } as unknown as ControlTransport;
+		const listeners = new Map<string, (event: unknown) => void>();
+		const root = { innerHTML: '', addEventListener: (name: string, fn: (event: unknown) => void) => { listeners.set(name, fn); } };
+		mountPage(transport, root as unknown as HTMLElement);
+		const state = (names: string[]): ControlState => ({ agents: [card()], agentHost: { panels: [{ accountId: 'codex', title: 'Codex', scans: true, scanning: false, offCount: 0, hubGroups: [],
+			groups: [{ id: 'sleep', label: 'Sleep', names, state: 'switchable', on: true }] }] } });
+		deliver(state(['clock.sleep']));
+		const click = (dataset: Record<string, string>) => listeners.get('click')?.({ target: { closest: () => ({ disabled: false, dataset }) } });
+		click({ action: 'showSettingsAt', position: 'agentHost' });
+		expect(root.innerHTML).not.toContain('<code>clock.sleep</code>');
+
+		click({ action: 'toggleToolNames', key: 'codex:group:sleep' });
+		expect(root.innerHTML).toContain('<code>clock.sleep</code>');
+		deliver(state(['clock.sleep', 'clock.wake']));
+		expect(root.innerHTML).toContain('<code>clock.wake</code>');
+
+		click({ action: 'toggleToolNames', key: 'codex:group:sleep' });
+		expect(root.innerHTML).not.toContain('<code>clock.sleep</code>');
 	});
 });
 

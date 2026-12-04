@@ -3,8 +3,9 @@
  *  Licensed under the MIT License. See LICENSE in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { scanAppsOf as nativeScanAppsOf, type ScannedApp } from '../../adapters/native';
+import { scanAppsOf as nativeScanAppsOf, scanToolsOf as nativeScanToolsOf, type ScannedApp, type ScannedTools } from '../../adapters/native';
 import type { LaunchContext } from '../../core/adapter';
+import type { ToolGroupSpec } from '../../core/vendors';
 import type { Log } from '../ports/host';
 import type { StateStore } from '../ports/state';
 import { catalogueOf, groupState, offFragment } from './toolCatalogue';
@@ -14,14 +15,22 @@ export interface ToolPanelView {
 	title: string;
 	total?: number;
 	foundAt?: number;
+	/** When the agent last reported its own tools, in epoch milliseconds. */
+	toolsFoundAt?: number;
 	scans: boolean;
+	/** Whether the account's apps are being looked for, and why the last look failed. */
 	scanning: boolean;
 	scanError?: string;
+	/** Whether the agent is listing its own tools, and why the last listing failed. */
+	listing?: boolean;
+	toolsError?: string;
 	groups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable' | 'readOnly'; on: boolean }>;
 	hubGroups: Array<{ id: string; label: string; names: string[]; state: 'required' | 'switchable'; on: boolean }>;
-	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; on: boolean; isNew: boolean }> };
+	apps?: { label: string; items: Array<{ id: string; name: string; tools: number; names: string[]; on: boolean; isNew: boolean }> };
 	offCount: number;
 }
+
+type ToolScanner = (ctx: LaunchContext, accountEnv: Record<string, string>, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedTools>;
 
 export interface AgentHostToolsView {
 	panels: ToolPanelView[];
@@ -43,6 +52,10 @@ export interface AgentHostToolsDeps {
 	scanTimeoutMs?: number;
 	/** How an agent's apps are listed; the native adapters' by default. */
 	scanAppsOf?(typeId: string): ((ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal) => Promise<ScannedApp[]>) | undefined;
+	/** How an agent's own tools are listed; the native adapters' by default. */
+	scanToolsOf?(typeId: string): ToolScanner | undefined;
+	/** The account's sign-in environment, which a tool scan runs with. */
+	accountEnvOf?(accountId: string, ctx: LaunchContext): Record<string, string>;
 	/** The hub's own tool groups, offered to every account's agent. */
 	hubGroups?(): ReadonlyArray<{ id: string; label: string; required: boolean; names: readonly string[] }>;
 	/** Calls the listener when the hub's tool groups change; returns how to stop. */
@@ -63,6 +76,13 @@ interface ScanResult {
 	scanning: boolean;
 }
 
+interface ToolScanResult {
+	tools?: ScannedTools;
+	foundAt?: number;
+	error?: string;
+	scanning: boolean;
+}
+
 const DEFAULT_SCAN_TIMEOUT_MS = 20_000;
 
 const stringsOf = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
@@ -74,6 +94,7 @@ const stringsOf = (value: unknown): string[] => Array.isArray(value) ? value.fil
 export class AgentHostTools {
 
 	private readonly scans = new Map<string, ScanResult>();
+	private readonly toolScans = new Map<string, ToolScanResult>();
 	private readonly running = new Map<string, Promise<void>>();
 	private readonly restarts = new Map<string, Promise<void>>();
 	private readonly listeners = new Set<() => void>();
@@ -155,9 +176,9 @@ export class AgentHostTools {
 		this.applyChange(accountId);
 	}
 
-	/** Scans the apps of one account, or of every account that can be scanned. */
+	/** Scans the apps and the tools of one account, or of every account that can be scanned. */
 	async scan(accountId?: string): Promise<void> {
-		const accounts = this.accounts().filter(account => (accountId === undefined || account.id === accountId) && this.scannerOf(account.typeId));
+		const accounts = this.accounts().filter(account => (accountId === undefined || account.id === accountId) && this.scansOf(account.typeId));
 		await Promise.all(accounts.map(account => this.scanOne(account)));
 	}
 
@@ -187,6 +208,14 @@ export class AgentHostTools {
 
 	private scannerOf(typeId: string): ReturnType<NonNullable<AgentHostToolsDeps['scanAppsOf']>> {
 		return (this.deps.scanAppsOf ?? nativeScanAppsOf)(typeId);
+	}
+
+	private toolScannerOf(typeId: string): ToolScanner | undefined {
+		return (this.deps.scanToolsOf ?? nativeScanToolsOf)(typeId);
+	}
+
+	private scansOf(typeId: string): boolean {
+		return this.scannerOf(typeId) !== undefined || this.toolScannerOf(typeId) !== undefined;
 	}
 
 	private read(accountId: string): StoredTools {
@@ -245,29 +274,31 @@ export class AgentHostTools {
 			return running;
 		}
 		const scan = (async () => {
+			const appScanner = this.scannerOf(account.typeId);
+			const toolScanner = this.toolScannerOf(account.typeId);
 			const previous = this.scans.get(account.id);
-			this.scans.set(account.id, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: previous?.error, scanning: true });
+			const previousTools = this.toolScans.get(account.id);
+			if (appScanner) {
+				this.scans.set(account.id, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: previous?.error, scanning: true });
+			}
+			if (toolScanner) {
+				this.toolScans.set(account.id, { ...previousTools, scanning: true });
+			}
 			this.fire();
 			try {
-				const ctx = await this.deps.launchOf(account.id);
-				const scanner = this.scannerOf(account.typeId);
-				if (!ctx || !scanner) {
-					this.scans.set(account.id, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: previous?.error, scanning: false });
+				let ctx: LaunchContext | undefined;
+				try {
+					ctx = await this.deps.launchOf(account.id);
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					this.failApps(account.id, previous, message);
+					this.failTools(account.id, previousTools, message);
 					return;
 				}
-				const apps = await scanner(ctx, this.deps.scanTimeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS, this.aborter.signal);
-				this.scans.set(account.id, { apps, foundAt: this.deps.now?.() ?? Date.now(), scanning: false });
-				const stored = this.read(account.id);
-				// An account that is not signed in lists no apps; no baseline, so signing in later marks none new.
-				if (apps.length > 0 && stored.seenApps === undefined) {
-					await this.save(account.id, { ...stored, seenApps: apps.map(app => app.id) });
-				}
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				this.scans.set(account.id, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: message, scanning: false });
-				if (!this.disposed) {
-					this.deps.log(`Could not scan the apps of ${account.id}: ${message}`, 'warn');
-				}
+				await Promise.all([
+					appScanner ? this.scanApps(account.id, ctx, appScanner, previous) : undefined,
+					toolScanner ? this.scanTools(account.id, ctx, toolScanner, previousTools) : undefined,
+				]);
 			} finally {
 				this.running.delete(account.id);
 				this.fire();
@@ -277,19 +308,75 @@ export class AgentHostTools {
 		return scan;
 	}
 
+	private async scanApps(accountId: string, ctx: LaunchContext | undefined, scanner: NonNullable<ReturnType<AgentHostTools['scannerOf']>>, previous: ScanResult | undefined): Promise<void> {
+		if (!ctx) {
+			this.scans.set(accountId, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: previous?.error, scanning: false });
+			return;
+		}
+		try {
+			const apps = await scanner(ctx, this.deps.scanTimeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS, this.aborter.signal);
+			this.scans.set(accountId, { apps, foundAt: this.deps.now?.() ?? Date.now(), scanning: false });
+			const stored = this.read(accountId);
+			// An account that is not signed in lists no apps; no baseline, so signing in later marks none new.
+			if (apps.length > 0 && stored.seenApps === undefined) {
+				await this.save(accountId, { ...stored, seenApps: apps.map(app => app.id) });
+			}
+		} catch (error) {
+			this.failApps(accountId, previous, error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private failApps(accountId: string, previous: ScanResult | undefined, message: string): void {
+		if (!this.scans.has(accountId)) {
+			return;
+		}
+		this.scans.set(accountId, { apps: previous?.apps ?? [], foundAt: previous?.foundAt, error: message, scanning: false });
+		if (!this.disposed) {
+			this.deps.log(`Could not scan the apps of ${accountId}: ${message}`, 'warn');
+		}
+	}
+
+	private async scanTools(accountId: string, ctx: LaunchContext | undefined, scanner: ToolScanner, previous: ToolScanResult | undefined): Promise<void> {
+		if (!ctx) {
+			this.toolScans.set(accountId, { ...previous, scanning: false });
+			return;
+		}
+		try {
+			const tools = await scanner(ctx, this.deps.accountEnvOf?.(accountId, ctx) ?? {}, this.deps.scanTimeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS, this.aborter.signal);
+			this.toolScans.set(accountId, { tools, foundAt: this.deps.now?.() ?? Date.now(), scanning: false });
+		} catch (error) {
+			this.failTools(accountId, previous, error instanceof Error ? error.message : String(error));
+		}
+	}
+
+	private failTools(accountId: string, previous: ToolScanResult | undefined, message: string): void {
+		if (!this.toolScans.has(accountId)) {
+			return;
+		}
+		this.toolScans.set(accountId, { tools: previous?.tools, foundAt: previous?.foundAt, error: message, scanning: false });
+		if (!this.disposed) {
+			this.deps.log(`Could not list the tools of ${accountId}: ${message}`, 'warn');
+		}
+	}
+
 	private panelOf(account: { id: string; typeId: string; title: string }): ToolPanelView {
 		const catalogue = catalogueOf(account.typeId);
 		const stored = this.read(account.id);
 		const scanned = this.scans.get(account.id);
-		const groups = (catalogue?.groups ?? []).map(group => {
-			const state = groupState(group);
-			return { id: group.id, label: group.label, names: [...group.names], state, on: state !== 'switchable' || !stored.offGroups.includes(group.id) };
-		});
+		const toolScan = this.toolScans.get(account.id);
+		const groups = [
+			...groupsOf(catalogue?.groups ?? [], toolScan?.tools?.names).map(({ group, names }) => {
+				const state = groupState(group);
+				return { id: group.id, label: group.label, names, state, on: state !== 'switchable' || !stored.offGroups.includes(group.id) };
+			}),
+			...otherGroupsOf(catalogue?.groups ?? [], toolScan?.tools),
+		];
 		const apps = scanned?.apps ?? [];
 		const items = apps.map(app => ({
 			id: app.id,
 			name: app.name,
 			tools: app.tools,
+			names: [...app.names],
 			on: !stored.offApps.includes(app.id),
 			isNew: stored.seenApps !== undefined && !stored.seenApps.includes(app.id),
 		}));
@@ -307,15 +394,48 @@ export class AgentHostTools {
 			title: account.title,
 			total: [...groups, ...hubGroups].reduce((count, group) => count + group.names.length, 0) + apps.reduce((count, app) => count + app.tools, 0),
 			...(scanned?.foundAt === undefined ? {} : { foundAt: scanned.foundAt }),
-			scans: this.scannerOf(account.typeId) !== undefined,
+			...(toolScan?.foundAt === undefined ? {} : { toolsFoundAt: toolScan.foundAt }),
+			scans: this.scansOf(account.typeId),
 			scanning: scanned?.scanning ?? false,
 			...(scanned?.error === undefined ? {} : { scanError: scanned.error }),
+			listing: toolScan?.scanning ?? false,
+			...(toolScan?.error === undefined ? {} : { toolsError: toolScan.error }),
 			groups,
 			hubGroups,
 			...(catalogue?.apps ? { apps: { label: catalogue.apps.label, items } } : {}),
 			offCount: offNames + offTools,
 		};
 	}
+}
+
+/** Whether a hand-written name stands for a reported one; a name ending in `.*` stands for every name it starts. */
+function covers(written: string, reported: string): boolean {
+	return written.endsWith('.*') ? reported.startsWith(written.slice(0, -1)) : written === reported;
+}
+
+/**
+ * Each catalogue group with the names the agent reported for it, in the agent's order. A group whose tools the
+ * agent did not report (or an agent that reports none) keeps its hand-written names.
+ */
+function groupsOf(groups: readonly ToolGroupSpec[], reported: readonly string[] | undefined): Array<{ group: ToolGroupSpec; names: string[] }> {
+	const claimed = new Set<string>();
+	return groups.map(group => {
+		const names = (reported ?? []).filter(name => !claimed.has(name) && group.names.some(written => covers(written, name)));
+		names.forEach(name => claimed.add(name));
+		return { group, names: names.length > 0 ? names : [...group.names] };
+	});
+}
+
+/** The reported tools no catalogue group has, as Other, and each MCP server of the agent's own as a group. */
+function otherGroupsOf(groups: readonly ToolGroupSpec[], reported: ScannedTools | undefined): ToolPanelView['groups'] {
+	if (!reported) {
+		return [];
+	}
+	const other = reported.names.filter(name => !groups.some(group => group.names.some(written => covers(written, name))));
+	return [
+		...(other.length > 0 ? [{ id: 'other', label: 'Other', names: other, state: 'readOnly' as const, on: true }] : []),
+		...reported.servers.map(server => ({ id: `mcp:${server.name}`, label: server.name, names: [...server.tools], state: 'readOnly' as const, on: true })),
+	];
 }
 
 function withMembership(list: readonly string[], id: string, present: boolean): string[] {

@@ -35,6 +35,8 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	let view: PageView = 'agents';
 	/** Where the Settings view stands; kept while the page shows another view, so coming back lands there. */
 	let settingsAt: SettingsPosition = 'chat';
+	/** The Agent host rows whose tool names are open, by row key. */
+	const openToolRows = new Set<string>();
 	/** The agent whose provider and model names are inputs in the Models view, if any. */
 	let editing: string | undefined;
 	/** The range and the filters of the Usage view; they stay here, so changing one costs no round trip. */
@@ -271,6 +273,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			restored: globalSettings,
 			models: models && renderModels(models, notice, { refreshing, editing }),
 			agentHost,
+			openTools: openToolRows,
 			server: server && renderServerPanels(server, draftPort, portError),
 		});
 	}
@@ -625,6 +628,14 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 		if (action === 'showAgents' || action === 'showUsage' || action === 'showDocs') {
 			const views: Record<string, PageView> = { showAgents: 'agents', showUsage: 'usage', showDocs: 'docs' };
 			view = views[action];
+			draw();
+			return;
+		}
+		if (action === 'toggleToolNames') {
+			const key = target.dataset.key;
+			if (key && !openToolRows.delete(key)) {
+				openToolRows.add(key);
+			}
 			draw();
 			return;
 		}

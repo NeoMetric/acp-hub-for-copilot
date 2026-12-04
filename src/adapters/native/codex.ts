@@ -4,6 +4,7 @@ import { findCodexBinary, scanCodexApps, type ScannedApp } from './codexApps';
 import { codexPluginSwitches, installCodexPlugins } from './codexPlugins';
 import type { NativeHooks } from './hooks';
 import { mergeInto } from './merge';
+import { codexToolsOf, runScan, type ScannedTools } from './toolScan';
 
 /** The agent signs in with the ChatGPT account only, so key variables of the shell never reach it. */
 const KEY_VARIABLES = ['CODEX_API_KEY', 'OPENAI_API_KEY'];
@@ -67,8 +68,8 @@ function sessionParams(input: SessionParamsInput): Record<string, unknown> {
 	return { systemPrompt: { mode: 'append', content: [{ type: 'text', text: input.systemPromptAppend }] } };
 }
 
-/** Asks `codex app-server` of the account's home, so no turn is started. */
-async function scanApps(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]> {
+/** The environment of a scan: the hub's own, without key variables, with the account's home. */
+function scanEnv(ctx: LaunchContext): Record<string, string> {
 	const env: Record<string, string> = {};
 	for (const [name, value] of Object.entries(process.env)) {
 		if (value !== undefined && !KEY_VARIABLES.includes(name)) {
@@ -76,7 +77,21 @@ async function scanApps(ctx: LaunchContext, timeoutMs: number, signal?: AbortSig
 		}
 	}
 	env.CODEX_HOME = ensureCodexHome(ctx.storageDir);
-	return scanCodexApps({ command: findCodexBinary(ctx.entryPath), args: ['app-server'], env, timeoutMs, signal });
+	return env;
+}
+
+/** Asks `codex app-server` of the account's home, so no turn is started. */
+async function scanApps(ctx: LaunchContext, timeoutMs: number, signal?: AbortSignal): Promise<ScannedApp[]> {
+	return scanCodexApps({ command: findCodexBinary(ctx.entryPath), args: ['app-server'], env: scanEnv(ctx), timeoutMs, signal });
+}
+
+/**
+ * Reads the tools of the model input `codex debug prompt-input` builds locally, so no turn is started. It reads the
+ * account's own config, without the hub's switched-off fragment, so a tool the user switched off is still listed.
+ */
+async function scanTools(ctx: LaunchContext, _accountEnv: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<ScannedTools> {
+	const stdout = await runScan({ command: findCodexBinary(ctx.entryPath), args: ['debug', 'prompt-input'], env: scanEnv(ctx), cwd: ctx.workspaceFolder || undefined, timeoutMs, signal });
+	return codexToolsOf(stdout);
 }
 
 function mcpInputOf(update: Readonly<Record<string, unknown>>): { server: string; tool: string; arguments?: unknown } | undefined {
@@ -110,5 +125,5 @@ function installPlugins(ctx: LaunchContext, folders: readonly string[]): boolean
 }
 
 export const codexNativeHooks: NativeHooks = {
-	launch, mergeConfig, sessionParams, scanApps, toolNameOf, toolUpdate, installPlugins, clientCapabilities: { subagents: {} },
+	launch, mergeConfig, sessionParams, scanApps, scanTools, toolNameOf, toolUpdate, installPlugins, clientCapabilities: { subagents: {} },
 };

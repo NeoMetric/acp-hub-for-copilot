@@ -1,8 +1,11 @@
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import type { AgentSettings, LaunchContext, LaunchSpec, SessionParamsInput } from '../../core/adapter';
 import { TOOL_SERVER_NAME } from '../../core/toolServer';
 import { mergeInto } from './merge';
 import type { NativeHooks } from './hooks';
+import { claudeToolsOf, hasClaudeInit, runScan, type ScannedTools } from './toolScan';
 
 /** The agent signs in with the account only, so key variables of the shell never reach it. */
 const KEY_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
@@ -58,4 +61,51 @@ function sessionParams(input: SessionParamsInput, tools: Record<string, unknown>
 	return { _meta: meta };
 }
 
-export const claudeNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams };
+/** The `claude` program the Agent SDK of the adapter at `entryPath` ships for this platform. */
+export function findClaudeBinary(entryPath: string): string {
+	const missing = (): Error => new Error('The Claude program is missing. Reinstall the Claude agent.');
+	let program: string;
+	try {
+		// The SDK's exports leave out its package.json, so its main file is what can be found.
+		const sdk = createRequire(entryPath).resolve('@anthropic-ai/claude-agent-sdk');
+		const platformPackage = createRequire(sdk).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`);
+		program = path.join(path.dirname(platformPackage), process.platform === 'win32' ? 'claude.exe' : 'claude');
+	} catch {
+		throw missing();
+	}
+	if (!existsSync(program)) {
+		throw missing();
+	}
+	return program;
+}
+
+/**
+ * Runs `/context`, which Claude answers itself with no model call, and reads the tools its init message names.
+ * It runs in the account's workspace and keeps no session, so it leaves nothing behind in the account.
+ */
+async function scanTools(ctx: LaunchContext, accountEnv: Record<string, string>, timeoutMs: number, signal?: AbortSignal): Promise<ScannedTools> {
+	const program = findClaudeBinary(ctx.entryPath);
+	const env: Record<string, string> = {};
+	for (const [name, value] of Object.entries(process.env)) {
+		if (value !== undefined && !KEY_VARIABLES.includes(name)) {
+			env[name] = value;
+		}
+	}
+	Object.assign(env, accountEnv);
+	const stdout = await runScan({
+		command: program,
+		args: ['-p', '/context', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--setting-sources', 'user,project,local'],
+		env,
+		cwd: ctx.workspaceFolder || undefined,
+		timeoutMs,
+		signal,
+		done: hasClaudeInit,
+	});
+	const tools = claudeToolsOf(stdout);
+	if (!tools) {
+		throw new Error('Claude did not list its tools.');
+	}
+	return tools;
+}
+
+export const claudeNativeHooks: NativeHooks = { launch, mergeConfig, sessionParams, scanTools };

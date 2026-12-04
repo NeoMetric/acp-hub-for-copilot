@@ -551,6 +551,10 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			const adapter = services.get(accountId)?.adapter;
 			return adapter ? resolveAhpLaunch(adapter) : undefined;
 		},
+		accountEnvOf: (accountId, ctx) => {
+			const adapter = services.get(accountId)?.adapter;
+			return adapter ? accountEnvironment(adapter, ctx.storageDir) : {};
+		},
 		restart: accountId => nativeAgents.restart(accountId),
 		whenIdle: accountId => runs.whenAgentIdle(accountId),
 		isBusy: accountId => runs.isAgentBusy(accountId),
