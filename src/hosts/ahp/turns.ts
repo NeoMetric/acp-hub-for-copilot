@@ -104,8 +104,10 @@ export class TurnTranslator {
 	private readonly clientCalls = new Map<string, string>();
 	/** Client tool calls started from the agent's update, readied when the engine's request for them arrives. */
 	private readonly deferred = new Set<string>();
-	/** The results of deferred client calls that the client completed (after an early approval) before the engine's request came. */
+	/** The results of deferred client calls that the client completed (after an early approval, or failed) before the engine's request came. */
 	private readonly held = new Map<string, Parameters<typeof toolResultOf>[0]>();
+	/** Held results the client sent while its call still streamed; the reducer ignored them, so the call is completed for it. */
+	private readonly unsettled = new Set<string>();
 	/** The calls that were started with the client as their owner; the reducer fixes an owner at the start. */
 	private readonly owned = new Set<string>();
 	private part: { kind: 'markdown' | 'reasoning'; id: string } | undefined;
@@ -131,8 +133,10 @@ export class TurnTranslator {
 
 	/** Whether the tool call waits for its client to run it. */
 	isClientPending(toolCallId: string): boolean {
-		// A deferred call that was approved early is already running, though the engine's request has not come yet.
-		return this.clientCalls.has(toolCallId) || (this.deferred.has(toolCallId) && this.tools.get(toolCallId)?.status === 'running');
+		// A deferred call is the client's from its start: it may be approved early and run, or failed by
+		// a client that cannot run it, before the engine's request comes.
+		const status = this.tools.get(toolCallId)?.status;
+		return this.clientCalls.has(toolCallId) || (this.deferred.has(toolCallId) && (status === 'running' || status === 'streaming'));
 	}
 
 	/** The reply for the request of a client tool call the client has completed, or `undefined` when none waits. */
@@ -142,6 +146,9 @@ export class TurnTranslator {
 			if (this.isClientPending(toolCallId)) {
 				this.held.set(toolCallId, result);
 				const tool = this.tools.get(toolCallId);
+				if (tool?.status === 'streaming') {
+					this.unsettled.add(toolCallId);
+				}
 				if (tool) {
 					tool.status = 'done';
 				}
@@ -218,6 +225,7 @@ export class TurnTranslator {
 		this.clientCalls.clear();
 		this.deferred.clear();
 		this.held.clear();
+		this.unsettled.clear();
 	}
 
 	/** Ends the turn as complete, unless it was cancelled or has already ended. */
@@ -229,6 +237,7 @@ export class TurnTranslator {
 		// A client call that never got its request is cancelled by the chat when the turn ends.
 		this.deferred.clear();
 		this.held.clear();
+		this.unsettled.clear();
 		this.emit({ type: 'chat/turnComplete', duration: this.duration() } as unknown as StateAction);
 	}
 
@@ -246,6 +255,7 @@ export class TurnTranslator {
 		this.clientCalls.clear();
 		this.deferred.clear();
 		this.held.clear();
+		this.unsettled.clear();
 		this.emit({ type: 'chat/error', duration: this.duration(), part: { kind: 'error', error: { errorType: 'agent_error', message } } } as unknown as StateAction);
 	}
 
@@ -330,7 +340,8 @@ export class TurnTranslator {
 		if (contributor) {
 			// Client execution is owned from the start; the client runs the call once it is ready, when the engine's request arrives.
 			this.deferred.add(toolCallId);
-			return this.start(toolCallId, stringOf(update.title), stringOf(update.kind), contributor);
+			// The client finds the tool it runs by this name, so it is the client's own name of the tool, not the agent's.
+			return this.start(toolCallId, stringOf(update.title), stringOf(update.kind), contributor, clientTool);
 		}
 		const tool = this.start(toolCallId, stringOf(update.title), stringOf(update.kind), undefined, toolName);
 		this.ready(toolCallId, tool, update.rawInput);
@@ -416,6 +427,12 @@ export class TurnTranslator {
 			// The client has already run this call, so the engine gets the result now.
 			this.held.delete(named);
 			this.deferred.delete(named);
+			const tool = this.tools.get(named);
+			if (this.unsettled.delete(named) && tool) {
+				this.ready(named, tool, request.input);
+				tool.status = 'done';
+				this.emit({ type: 'chat/toolCallComplete', toolCallId: named, result: { pastTenseMessage: tool.title, ...held } } as unknown as StateAction);
+			}
 			if (this.runId !== undefined) {
 				this.hooks.reply(this.runId, { id: request.id, toolResult: toolResultOf(held) });
 			}

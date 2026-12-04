@@ -385,6 +385,13 @@ describe('AHP client tool calls', () => {
 		expect(turn.isClientPending('hub-1')).toBe(true);
 	});
 
+	it('names a labelled call by the client tool it runs, not by the agent name of it', () => {
+		const { turn, actions } = clientTurn();
+		turn.event({ type: 'update', clientTool: 'read_thing', toolName: 'mcp__hub__read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'mcp__hub__read_thing', kind: 'other' } });
+
+		expect(actions[0]).toMatchObject({ type: 'chat/toolCallStart', toolName: 'read_thing', displayName: 'mcp__hub__read_thing' });
+	});
+
 	it('answers a second request for a call that already waits for its client with an error result', () => {
 		const replies: unknown[] = [];
 		const turn = new TurnTranslator('ahp-chat:/c', 't1', () => undefined, { reply: (_run, reply) => { replies.push(reply); }, clientOf: () => 'c1' });
@@ -496,6 +503,22 @@ describe('AHP client tool calls', () => {
 			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
 			expect(replies).toEqual([REPLY]);
 			expect(calls()).toEqual(before);
+		});
+
+		it('completes a call the client failed while it streamed, once the request comes', async () => {
+			const { turn, send, replies, calls } = await reduced();
+			const FAILED = { success: false, pastTenseMessage: 'Failed', error: { message: 'Tool "read_thing" is not available on this client' } };
+			turn.event({ type: 'update', clientTool: 'read_thing', update: { sessionUpdate: 'tool_call', toolCallId: 'hub-1', title: 'Run read_thing', kind: 'other' } });
+			expect(calls()[0].status).toBe('streaming');
+
+			expect(turn.isClientPending('hub-1')).toBe(true);
+			send({ type: 'chat/toolCallComplete', turnId: 't1', toolCallId: 'hub-1', result: FAILED });
+			expect(turn.clientResult('hub-1', FAILED as never)).toBeUndefined();
+			expect(calls()[0].status).toBe('streaming');
+
+			turn.event({ type: 'request', request: { ...CLIENT_CALL, toolCallId: 'hub-1' } });
+			expect(replies).toEqual([{ id: 'r1', toolResult: { content: [{ type: 'text', text: FAILED.error.message }], isError: true } }]);
+			expect(calls()[0]).toMatchObject({ status: 'completed', success: false });
 		});
 
 		it('drops a held result when the turn ends before the request', async () => {
