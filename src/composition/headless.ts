@@ -25,7 +25,9 @@ import { RunLogStore } from '../engine/agentRuns/runLog';
 import { AgentHostTools } from '../engine/agentRuns/agentHostTools';
 import { NativeAgents } from '../engine/agentRuns/nativeAgents';
 import { resolveRunTarget, runTargetsOf, type RunTargetSource } from '../engine/agentRuns/targets';
+import { usageToolGroup } from '../engine/agentRuns/usageToolGroup';
 import { ChatService } from '../engine/chat/ChatService';
+import { PlanUsage, type PlanUsageAccount } from '../engine/usage/planUsage';
 import { readHandoffOptions } from '../engine/agentRuns/handoffOptions';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
 import type { ToolBridge } from '../engine/chat/types';
@@ -142,6 +144,8 @@ export interface HeadlessGateways extends HeadlessComposition {
 	readonly control: ControlSurface;
 	/** The dashboard's operations on the key-based providers. */
 	readonly providerControl: ProviderControl;
+	/** The plan limits of every account, read from what is already known. */
+	readonly planUsage: PlanUsage;
 	/** The cache and usage figures the page shows, as the chat services record them. */
 	readonly usage: UsageStore;
 	/** The token usage of finished turns, kept day by day. */
@@ -302,6 +306,37 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		};
 	};
 
+	// Read on every call: accounts and providers are added and removed while the server runs.
+	const planUsage = new PlanUsage({
+		log,
+		accounts: () => prefixOwners().flatMap((owner): PlanUsageAccount[] => {
+			if (owner.kind === 'agent') {
+				const adapter = adapters.find(candidate => candidate.id === owner.key);
+				if (!adapter || !isServing(adapter, host.settings)) {
+					return [];
+				}
+				return [{
+					id: owner.key,
+					name: owner.displayName,
+					kind: 'agent',
+					state: () => control.usage(owner.key),
+					canRefresh: () => !!adapter.usage && !adapter.usage.onDemandOnly && services.get(owner.key)?.isRunning === true,
+					refresh: () => control.refreshUsage(owner.key, false),
+				}];
+			}
+			if (!directory.isEnabled(owner.key)) {
+				return [];
+			}
+			return [{
+				id: owner.key,
+				name: owner.displayName,
+				kind: 'provider',
+				state: () => providerControl.meters(owner.key),
+				canRefresh: () => true,
+				refresh: () => providerControl.refreshMeters(owner.key, false),
+			}];
+		}),
+	});
 	const services = new Map<string, ChatService>();
 	const addService = (adapter: AgentAdapter): void => {
 		// What the extension's provider hands its chat service, mirrored over this host:
@@ -313,6 +348,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			bridge: options.bridge,
 			resolveLaunch: () => resolveLaunch(adapter),
 			isEnabled: () => isServing(adapter, host.settings),
+			readUsage: only => planUsage.read(only),
 			client: { onSignInUrl: prompt => control.reportSignInUrl(adapter.id, prompt) },
 			transcriptOptions,
 			dumpRequest: (request, settings) => dumpRequest(path.join(accountFolder(root, adapter.id), 'requests'), request, settings, withScope(log, adapter.id)),
@@ -534,6 +570,8 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		}),
 	});
 
+	runs.hubGroups.register(usageToolGroup(only => planUsage.read(only)));
+
 	const agentHostTools: AgentHostTools = new AgentHostTools({
 		accounts: () => {
 			const owners = prefixOwners().filter(owner => owner.kind === 'agent');
@@ -586,6 +624,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		removeAccountAdapter,
 		control,
 		providerControl,
+		planUsage,
 		usage,
 		ledger,
 		usageHistory,

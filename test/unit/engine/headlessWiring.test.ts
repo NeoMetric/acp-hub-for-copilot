@@ -277,6 +277,43 @@ describe('headless composition wiring', () => {
 		expect(view.days[0]?.v.some(tokens => tokens > 0)).toBe(true);
 	});
 
+	it('reports an agent that has not run as idle and starts no process', async () => {
+		const read = vi.fn(async () => ({ windows: [{ label: '5h', usedPercent: 10 }] }));
+		const composition = gateway('normal', { read });
+
+		expect(composition.planUsage.read()).toEqual([{ account: 'mock', name: 'Mock', kind: 'agent', status: 'idle', windows: [] }]);
+		await new Promise(resolve => setTimeout(resolve, 50));
+
+		expect(read).not.toHaveBeenCalled();
+		expect(composition.serviceOf('mock')?.isRunning).toBe(false);
+	});
+
+	it("refreshes a running agent's stale reading", async () => {
+		const composition = gateway('normal', { read: async () => ({ windows: [{ label: '5h', usedPercent: 10 }] }) });
+
+		await composition.serviceOf('mock')!.respond(request('chat-plan'), () => undefined, new AbortController().signal);
+
+		await vi.waitFor(() => expect(composition.planUsage.read()[0]).toMatchObject({ account: 'mock', status: 'ok' }), { timeout: 10_000 });
+	});
+
+	it('leaves out a disabled account', () => {
+		const composition = accountGateway({
+			agentAccounts: { mock: [{ id: 'mock', name: '', prefix: 'mock', aliases: [] }] },
+			agents: { mock: { enabled: false } },
+		}, 'linux');
+
+		expect(composition.planUsage.read()).toEqual([]);
+	});
+
+	it('gives runs the Usage group', () => {
+		const composition = gateway();
+
+		const ids = composition.runs!.hubGroups.list().map(group => group.id);
+		expect(ids).toContain('usage');
+		expect(ids.indexOf('usage')).toBeGreaterThan(ids.indexOf('autopilot'));
+		expect(ids.indexOf('usage')).toBeGreaterThan(ids.indexOf('subagents'));
+	});
+
 	it('defaults to full restoration and respects an explicitly saved compact setting', async () => {
 		const composition = gateway();
 		expect(composition.transcriptOptions().detail).toBe('full');
