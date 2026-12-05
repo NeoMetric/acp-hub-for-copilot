@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Stalled Antigravity CLI downloads retry.** A connection that only trickled data left the download at 0% for good. The download now drops a connection below 32 KB/s for 20 seconds and retries on a fresh one, up to three times, then reports that it is too slow.
+- **Antigravity CLI 1.5.25.** The Google agent now runs the Antigravity CLI at 1.5.25 (was 1.5.3). The extension installs it on the first start after the update.
+
 ## 2.0.0
 
 - **Every account has its own folder.** Each account runs from `accounts/<key>/` in the store, with its own sign-in (`claude-config` for Claude, `codex-home` for Codex), workspace, logs and chats. The hub no longer uses `~/.claude` (the update reads it once, read-only, to copy your saved chats), so it cannot sign you out of, or be signed out by, other Claude apps.

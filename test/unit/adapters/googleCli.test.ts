@@ -1,10 +1,13 @@
 import * as cp from 'node:child_process';
 import * as crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
+import type * as https from 'node:https';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AGY_VERSION, AgyInstaller, agyReleaseFor, type AgyRelease } from '../../../src/adapters/googleCli';
+import { AGY_VERSION, AgyInstaller, agyReleaseFor, download, type AgyRelease } from '../../../src/adapters/googleCli';
 
 let temp: string;
 
@@ -161,5 +164,56 @@ describe('AgyInstaller', () => {
 
 		expect(await installer.find()).toBeUndefined();
 		await expect(installer.install()).rejects.toThrow('publishes no Antigravity CLI');
+	});
+});
+
+describe('download', () => {
+	const body = Buffer.alloc(1000, 7);
+	// 100 bytes a second is 5 bytes in a 50 ms window: a live connection passes, a silent one does not.
+	const limits = { minBytesPerSecond: 100, windowMs: 50 };
+
+	/** One answer per connection, in order: `trickle` sends nothing, `steady` sends the body in chunks over time. */
+	function connections(...kinds: Array<'trickle' | 'steady'>) {
+		const get = vi.fn((_url: string, _options: unknown, onResponse: (response: unknown) => void) => {
+			const kind = kinds[get.mock.calls.length - 1] ?? 'trickle';
+			const request = new EventEmitter() as EventEmitter & { destroy(error?: Error): void };
+			request.destroy = error => { setImmediate(() => request.emit('error', error ?? new Error('destroyed'))); };
+			const response = Object.assign(new PassThrough(), { statusCode: 200, headers: { 'content-length': String(body.length) } });
+			setImmediate(() => onResponse(response));
+			if (kind === 'steady') {
+				for (let sent = 0; sent < body.length; sent += 100) {
+					setTimeout(() => { response.write(body.subarray(sent, sent + 100)); if (sent + 100 >= body.length) { response.end(); } }, (sent / 100) * 10);
+				}
+			}
+			return request;
+		});
+		return get as unknown as typeof https.get & typeof get;
+	}
+
+	it('gives up on a connection that trickles and takes the file from a fresh one', async () => {
+		const get = connections('trickle', 'steady');
+		const destination = path.join(temp, 'download');
+
+		await download('https://storage.googleapis.com/x/agy.exe', destination, undefined, { ...limits, get });
+
+		expect(get).toHaveBeenCalledTimes(2);
+		expect(fs.readFileSync(destination)).toEqual(body);
+	});
+
+	it('leaves a connection that keeps delivering alone', async () => {
+		const get = connections('steady');
+		const destination = path.join(temp, 'download');
+
+		await download('https://storage.googleapis.com/x/agy.exe', destination, undefined, { ...limits, get });
+
+		expect(get).toHaveBeenCalledTimes(1);
+		expect(fs.readFileSync(destination)).toEqual(body);
+	});
+
+	it('fails with a clear message when every connection is too slow', async () => {
+		const get = connections('trickle', 'trickle', 'trickle');
+
+		await expect(download('https://storage.googleapis.com/x/agy.exe', path.join(temp, 'download'), undefined, { ...limits, attempts: 2, get })).rejects.toThrow('too slow');
+		expect(get).toHaveBeenCalledTimes(2);
 	});
 });
