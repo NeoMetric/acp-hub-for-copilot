@@ -126,6 +126,42 @@ function setup(overrides: Partial<ControlServiceOptions> = {}) {
 }
 
 describe('ControlService', () => {
+	it.each([true, false])('clears the previous account before Google sign-in settles (success: %s)', async success => {
+		let email = 'old@example.test';
+		let finish!: (outcome: { ok: boolean }) => void;
+		const signIn = vi.fn(() => new Promise<{ ok: boolean }>(resolve => { finish = resolve; }));
+		const signOut = vi.fn(async () => { email = ''; });
+		const { service, state, options } = setup({
+			adapters: [adapter('google', { usage: { read: async () => ({ windows: [{ label: 'Weekly', usedPercent: 50 }] }) } })],
+			host: hostCallbacks({
+				signIn,
+				sharedSignIn: {
+					agentId: 'google',
+					readEmail: async () => email || undefined,
+					signOut,
+					isSigningIn: () => false,
+					cancelSignIn: () => false,
+				},
+			}),
+		});
+		await service.refreshUsage('google');
+		await vi.waitFor(() => expect(service.sharedSignIn('google')?.email).toBe('old@example.test'));
+
+		const switching = service.switchAccount('google');
+		await vi.waitFor(() => expect(signIn).toHaveBeenCalledOnce());
+		expect(signOut).toHaveBeenCalledBefore(signIn);
+		expect(state.get('signedIn.google')).toBe(false);
+		expect(service.sharedSignIn('google')?.email).toBeUndefined();
+		expect(options.usage.get('google').reading).toBeUndefined();
+		expect(await service.switchAccount('google')).toMatchObject({ ok: false });
+
+		email = success ? 'new@example.test' : '';
+		finish({ ok: success });
+		await expect(switching).resolves.toEqual({ ok: success });
+		expect(await service.isSignedIn('google')).toBe(success);
+		await vi.waitFor(() => expect(service.sharedSignIn('google')?.email).toBe(email || undefined));
+	});
+
 	it('lists the agents it drives', () => {
 		const { service } = setup();
 		expect(service.agents().map(item => item.id)).toEqual(['a', 'b']);

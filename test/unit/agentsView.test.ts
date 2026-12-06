@@ -46,6 +46,22 @@ function provider(overrides: Partial<ProviderCardState> = {}): ProviderCardState
 }
 
 describe('the Agents view', () => {
+	it('shows the signed-in Google email and explains account switching beside the action', () => {
+		const google = card({ id: 'google', canSwitchAccount: true, signedInEmail: 'a&b@example.test', canAddAccount: false });
+		const html = renderCards([google], new Set(), [], { confirmSwitch: new Set(['google']) });
+		expect(html).toContain('a&amp;b@example.test');
+		expect(html).toContain('data-action="switchAccount"');
+		expect(html).toContain('aria-label="About Switch account"');
+		expect(html).toContain('one Google sign-in per Windows user');
+		expect(html).toContain('Sign out and continue');
+		expect(html).not.toContain('data-action="openAddAccount"');
+
+		const signedOut = renderCards([{ ...google, signedIn: 'no', signedInEmail: undefined }]);
+		expect(signedOut).toContain('data-action="signIn"');
+		expect(signedOut).not.toContain('data-action="switchAccount"');
+		expect(signedOut).not.toContain('example.test');
+	});
+
 	it('opens with a page head that counts the agents ready and the ones that need a sign-in', () => {
 		const html = renderCards([card({ id: 'a' }), card({ id: 'b' }), card({ id: 'c', signedIn: 'no' })]);
 		expect(html.startsWith('<div class="page-head">')).toBe(true);

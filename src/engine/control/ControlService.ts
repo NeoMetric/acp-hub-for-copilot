@@ -39,6 +39,14 @@ export type InstallProgress = (message: string, fraction?: number) => void;
 export interface ControlHost {
 	/** Signs the agent in through the host's own flow: its prompts, its terminal or its browser. */
 	signIn(agentId: string): Promise<SignInOutcome>;
+	/** Controls an agent whose CLI has one shared sign-in on this machine. */
+	readonly sharedSignIn?: {
+		readonly agentId: string;
+		readEmail(entryPath: string): Promise<string | undefined>;
+		signOut(entryPath: string): Promise<void>;
+		cancelSignIn(): boolean;
+		isSigningIn(): boolean;
+	};
 	/** Hands the code the user pasted to the sign-in that waits for one; false when none does. */
 	submitSignInCode?(agentId: string, code: string): boolean;
 	/** Shows the host's own output; a host that keeps none for the page leaves it out. */
@@ -97,6 +105,9 @@ export interface ControlSurface {
 	/** Why the account has to sign in again, when something stored a reason; cleared once it signs in. */
 	signInNotice(agentId: string): string | undefined;
 	signIn(agentId: string): Promise<SignInOutcome>;
+	sharedSignIn?(agentId: string): { email?: string; signingIn: boolean } | undefined;
+	switchAccount?(agentId: string): Promise<SignInOutcome>;
+	cancelSharedSignIn?(agentId: string): boolean;
 	/** Passes the code the user pasted to the sign-in that waits for one; false when none does. */
 	submitSignInCode(agentId: string, code: string): boolean;
 	readSettings(agentId: string): AgentSettings;
@@ -181,6 +192,10 @@ export interface ControlServiceOptions {
  * in a browser drive the same installs, settings, credentials and usage.
  */
 export class ControlService implements ControlSurface {
+	private switchingAccount = false;
+	private sharedSignInEmail: string | undefined;
+	private sharedSignInCheckedAt = 0;
+	private sharedSignInRead: Promise<void> | undefined;
 	private readonly signInUrlListeners = new Set<(agentId: string, prompt: SignInUrlPrompt | undefined) => void>();
 	/** What the page draws from: a usage read, and a change of an agent the host learns of on its own. */
 	private readonly changeListeners = new Set<(agentId: string) => void>();
@@ -253,13 +268,93 @@ export class ControlService implements ControlSurface {
 	}
 
 	async signIn(agentId: string): Promise<SignInOutcome> {
+		if (this.switchingAccount && this.options.host.sharedSignIn?.agentId === agentId) {
+			return { ok: false, message: 'An account switch is already in progress.' };
+		}
+		const outcome = await this.signInAgent(agentId);
+		if (outcome.ok) {
+			void this.refreshUsage(agentId);
+		}
+		return outcome;
+	}
+
+	private async signInAgent(agentId: string): Promise<SignInOutcome> {
 		const outcome = await this.options.host.signIn(agentId);
 		if (outcome.ok) {
 			await this.options.state.update(`signedIn.${agentId}`, true);
 			await this.options.state.update(signInNoticeKey(agentId), undefined);
-			void this.refreshUsage(agentId);
+			if (this.options.host.sharedSignIn?.agentId === agentId) {
+				this.sharedSignInCheckedAt = 0;
+			}
 		}
 		return outcome;
+	}
+
+	sharedSignIn(agentId: string): { email?: string; signingIn: boolean } | undefined {
+		const shared = this.options.host.sharedSignIn;
+		if (shared?.agentId !== agentId) {
+			return undefined;
+		}
+		const signingIn = shared.isSigningIn();
+		if (!signingIn && !this.switchingAccount && !this.sharedSignInRead && Date.now() - this.sharedSignInCheckedAt >= 60_000) {
+			this.sharedSignInRead = this.options.host.launchOf(this.adapter(agentId))
+				.then(async launch => {
+					this.sharedSignInEmail = launch ? await shared.readEmail(launch.entryPath) : undefined;
+				})
+				.catch(error => {
+					this.sharedSignInEmail = undefined;
+					this.options.install.log(`Could not read the signed-in account for ${agentId}: ${error instanceof Error ? error.message : String(error)}`, 'warn');
+				})
+				.finally(() => {
+					this.sharedSignInCheckedAt = Date.now();
+					this.sharedSignInRead = undefined;
+					this.changed(agentId);
+				});
+		}
+		return { email: this.sharedSignInEmail, signingIn };
+	}
+
+	cancelSharedSignIn(agentId: string): boolean {
+		const shared = this.options.host.sharedSignIn;
+		return shared?.agentId === agentId && shared.cancelSignIn();
+	}
+
+	async switchAccount(agentId: string): Promise<SignInOutcome> {
+		const shared = this.options.host.sharedSignIn;
+		if (shared?.agentId !== agentId) {
+			return { ok: false, message: 'This agent does not offer account switching.' };
+		}
+		if (this.switchingAccount || shared.isSigningIn()) {
+			return { ok: false, message: 'An account switch is already in progress.' };
+		}
+		this.switchingAccount = true;
+		let signedIn = false;
+		try {
+			const launch = await this.options.host.launchOf(this.adapter(agentId));
+			if (!launch) {
+				return { ok: false, message: 'Install the agent first.' };
+			}
+			await this.sharedSignInRead;
+			await this.options.usage.waitForReading(agentId);
+			await this.options.host.restartAgent?.(agentId);
+			await shared.signOut(launch.entryPath);
+			this.sharedSignInEmail = undefined;
+			this.sharedSignInCheckedAt = Date.now();
+			await this.options.state.update(`signedIn.${agentId}`, false);
+			this.options.usage.clearReading(agentId);
+			const outcome = await this.signInAgent(agentId);
+			signedIn = outcome.ok;
+			if (signedIn) {
+				await this.options.host.restartAgent?.(agentId);
+			}
+			return outcome;
+		} finally {
+			this.switchingAccount = false;
+			if (signedIn) {
+				void this.refreshUsage(agentId);
+			}
+			this.changed(agentId);
+		}
 	}
 
 	submitSignInCode(agentId: string, code: string): boolean {
@@ -571,7 +666,7 @@ export class ControlService implements ControlSurface {
 	async refreshUsage(agentId: string, force = true): Promise<void> {
 		const adapter = this.adapter(agentId);
 		const launch = await this.options.host.launchOf(adapter);
-		if (!launch) { return; }
+		if (!launch || (this.switchingAccount && this.options.host.sharedSignIn?.agentId === agentId)) { return; }
 		await this.options.usage.refresh(adapter, {
 			launch,
 			ready: () => this.options.host.prepareAgent?.(agentId) ?? Promise.resolve(false),

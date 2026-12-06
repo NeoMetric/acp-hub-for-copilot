@@ -18,6 +18,7 @@ import { findInstalled } from '../core/installers';
 import { runMigrations, type Migration, type MigrationReport } from '../core/migrations';
 import { killStrayAgents } from '../core/processes';
 import { readAgentSettings } from '../core/settings';
+import { googleAccountEmail, googleSignInAction } from '../adapters/googleSignIn';
 import { ChatService } from '../engine/chat/ChatService';
 import { readTranscriptOptions, type TranscriptOptions } from '../engine/chat/messages';
 import type { ToolBridge } from '../engine/chat/types';
@@ -349,6 +350,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 
 	/** The login programs waiting for a pasted code, by agent. */
 	const logins = new Map<string, CliLogin>();
+	let googleLogin: AbortController | undefined;
 
 	// The same operations the sidebar drives, over this host's store, agents and
 	// settings, so the browser page installs, signs in and configures as the
@@ -372,6 +374,17 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			}
 		},
 		host: {
+			sharedSignIn: platform === 'win32' ? {
+				agentId: 'google',
+				readEmail: googleAccountEmail,
+				signOut: entryPath => googleSignInAction(entryPath, 'logout'),
+				isSigningIn: () => googleLogin !== undefined,
+				cancelSignIn: () => {
+					if (!googleLogin) { return false; }
+					googleLogin.abort();
+					return true;
+				},
+			} : undefined,
 			submitSignInCode: (agentId, code) => logins.get(agentId)?.submitCode(code) ?? false,
 			signIn: async agentId => {
 				const adapter = adapters.find(item => item.id === agentId);
@@ -379,6 +392,21 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 				const launch = adapter ? await resolveLaunch(adapter) : undefined;
 				if (!adapter || !service || !launch) {
 					return { ok: false, message: 'Install the agent first.' };
+				}
+				if (platform === 'win32' && agentId === 'google') {
+					if (googleLogin) {
+						return { ok: false, message: 'Google sign-in is already in progress.' };
+					}
+					const login = new AbortController();
+					googleLogin = login;
+					control.refresh(agentId);
+					try {
+						await googleSignInAction(launch.entryPath, 'authenticate', prompt => control.reportSignInUrl(agentId, prompt), login.signal);
+						return { ok: true };
+					} finally {
+						googleLogin = undefined;
+						control.reportSignInUrl(agentId, undefined);
+					}
 				}
 				// A browser flow runs inside the agent: the page shows the URL it asks for and this waits for the result.
 				const browser = adapter.auth.find(method => method.kind === 'oauth-browser' && !method.terminalCommand);
@@ -456,6 +484,9 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 			accountRemoved: accountId => removeAccountAdapter(accountId),
 			cancelSignIn: async agentId => {
 				logins.get(agentId)?.cancel();
+				if (agentId === 'google') {
+					googleLogin?.abort();
+				}
 				// A browser sign-in waits inside the agent; a restart ends the wait.
 				await services.get(agentId)?.restart();
 			},
@@ -490,6 +521,7 @@ export function createHeadlessComposition(options: HeadlessCompositionOptions): 
 		transcriptOptions,
 		reportedWindowsOf: agentId => windowsOf(agentId),
 		close: async () => {
+			googleLogin?.abort();
 			await Promise.all(startup);
 			await Promise.all([...services.values()].map(service => service.close()));
 			// The turns of the last couple of seconds are still in memory; they reach the folder before the process goes.

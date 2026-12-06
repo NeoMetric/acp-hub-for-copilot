@@ -154,7 +154,7 @@ function accountStatus(agent: AgentCardState, agentOn: boolean): string {
 		return '<span class="st">Off</span>';
 	}
 	if (agent.signedIn === 'yes') {
-		return '<span class="st">Signed in</span>';
+		return `<span class="st">Signed in${agent.signedInEmail ? ` · <span class="account-email">${escapeHtml(agent.signedInEmail)}</span>` : ''}</span>`;
 	}
 	if (agent.signedIn === 'unknown') {
 		return '<span class="st">Account status unknown</span>';
@@ -189,7 +189,7 @@ export function accountDisabled(agent: AgentCardState): string {
 }
 
 function renderSignIn(agent: AgentCardState): string {
-	if (agent.signedIn !== 'no') {
+	if (agent.signedIn !== 'no' && !(agent.canSwitchAccount && agent.signedIn === 'unknown')) {
 		return '';
 	}
 	return `<button class="btn signal" data-action="signIn" data-agent="${escapeHtml(agent.id)}"${accountDisabled(agent)}>Sign in</button>`;
@@ -230,6 +230,7 @@ function renderSettingsButton(agent: AgentCardState, settingsOpen: boolean): str
 
 /** The page-local state of the account controls, which a redraw must not lose. */
 export interface AccountUi {
+	readonly confirmSwitch?: ReadonlySet<string>;
 	/** Account ids whose Remove account was chosen once and now asks for confirmation. */
 	readonly confirmRemove?: ReadonlySet<string>;
 	/** The name typed in each type's add panel, by type id. */
@@ -406,11 +407,24 @@ function renderAccountRow(entry: AgentCardState, type: AgentCardState, rows: rea
 			+ `<button class="btn" data-action="cancelRemoveAccount" data-agent="${id}">Keep</button></div>`
 		: '';
 	const signIn = renderSignIn(entry);
+	const cancelSignIn = entry.canCancelSignIn
+		? `<button class="btn sm" data-action="cancelSignIn" data-agent="${id}">Cancel sign-in</button>`
+		: '';
+	const switchAccount = entry.canSwitchAccount && entry.signedIn === 'yes'
+		? `<button class="btn sm" data-action="switchAccount" data-agent="${id}"${accountDisabled(entry)}>Switch account</button>`
+			+ `<span class="rel">${renderInfo('Switch account', 'Claude and Codex keep separate sign-ins. Antigravity shares one Google sign-in per Windows user, so you can switch accounts one at a time.')}</span>`
+		: '';
+	const confirmSwitch = ui.confirmSwitch?.has(entry.id) && switchAccount
+		? '<p class="caption">This signs out of Antigravity for this Windows user and may interrupt active Google Agent chats. Saved chats are kept.</p>'
+			+ `<div class="row"><button class="btn primary" data-action="confirmSwitchAccount" data-agent="${id}"${accountDisabled(entry)}>Sign out and continue</button>`
+			+ `<button class="btn" data-action="cancelSwitchAccount" data-agent="${id}">Cancel</button></div>`
+		: '';
 	return `<div class="acct" data-account="${id}" tabindex="-1">`
 		+ renderAccountLineOf({ name, hook: `data-action="setEnabled" data-agent="${id}"`, enabled: entry.enabled, status: accountStatus(entry, agentOn), actions: refresh + menu })
 		// The type entry's error comes from adding or removing an account, so the card shows it.
 		+ renderStatus(entry, entry.accountOf !== undefined)
-		+ (signIn ? `<div class="row">${signIn}</div>` : '')
+		+ (signIn || switchAccount || cancelSignIn ? `<div class="row">${signIn}${switchAccount}${cancelSignIn}</div>` : '')
+		+ confirmSwitch
 		+ renderAliases(entry.aliases ?? [], 'removeAccountAlias', `data-agent="${id}"`)
 		+ renderUsage(entry)
 		+ rename

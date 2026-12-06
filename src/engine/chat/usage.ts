@@ -46,6 +46,14 @@ export class UsageStore {
 		return this.states.get(agentId) ?? { status: 'idle', extraWindows: [] };
 	}
 
+	async waitForReading(agentId: string): Promise<void> {
+		await this.inFlight.get(agentId);
+	}
+
+	clearReading(agentId: string): void {
+		this.update(agentId, { status: 'idle', reading: undefined, fetchedAt: undefined, error: undefined, signedIn: undefined });
+	}
+
 	/** Returns a function that removes the listener again. */
 	onDidChange(listener: UsageListener): () => void {
 		this.listeners.push(listener);

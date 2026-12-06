@@ -40,6 +40,9 @@ export interface AgentCardState {
 	/** Whether the extension installed the agent and so can uninstall it. */
 	removable: boolean;
 	signedIn: SignedInView;
+	signedInEmail?: string;
+	canSwitchAccount?: boolean;
+	canCancelSignIn?: boolean;
 	/** Why the account has to sign in again; shown while it is signed out. */
 	signInNotice?: string;
 	enabled: boolean;
@@ -239,6 +242,8 @@ export type FromWebview =
 	| { type: 'ready' }
 	| { type: 'setGlobalSetting'; key: string; value: SettingValue }
 	| { type: 'install' | 'uninstall' | 'signIn' | 'refreshUsage' | 'copySignInUrl' | 'openSignInUrl'; agentId: string }
+	| { type: 'switchAccount'; agentId: string; confirmed: true }
+	| { type: 'cancelSignIn'; agentId: string }
 	| { type: 'addAgent' | 'removeAgent'; agentId: string }
 	| { type: 'submitSignInCode'; agentId: string; code: string }
 	| { type: 'setEnabled'; agentId: string; enabled: boolean }

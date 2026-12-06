@@ -43,6 +43,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	const codeDrafts = new Map<string, string>();
 	/** Accounts whose removal waits for a second click, and the name typed to add one, by agent type. */
 	const confirmRemove = new Set<string>();
+	const confirmSwitch = new Set<string>();
 	const nameDrafts = new Map<string, string>();
 	/** The name last sent with addAccount, by type id, until an account of that name shows up. */
 	const pendingAdds = new Map<string, string>();
@@ -258,7 +259,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 	}
 
 	function renderAgents(): string {
-		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, nameDrafts, addOpen, renameOpen, renameDrafts });
+		const cards = renderCards(agents, openSettings, globalSettings, { confirmRemove, confirmSwitch, nameDrafts, addOpen, renameOpen, renameDrafts });
 		if (!providers) {
 			return cards;
 		}
@@ -707,6 +708,18 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			draw();
 			return;
 		}
+		if (action === 'switchAccount' || action === 'cancelSwitchAccount' || action === 'confirmSwitchAccount') {
+			if (action === 'switchAccount') {
+				confirmSwitch.add(agentId);
+			} else {
+				confirmSwitch.delete(agentId);
+				if (action === 'confirmSwitchAccount') {
+					transport.send({ type: 'switchAccount', agentId, confirmed: true });
+				}
+			}
+			draw();
+			return;
+		}
 		if (action === 'toggleSettings') {
 			if (!openSettings.delete(agentId)) {
 				openSettings.add(agentId);
@@ -714,7 +727,7 @@ export function mountPage(transport: ControlTransport, root: HTMLElement): void 
 			draw();
 			return;
 		}
-		if (action === 'install' || action === 'uninstall' || action === 'signIn' || action === 'refreshUsage' || action === 'copySignInUrl' || action === 'openSignInUrl' || action === 'addAgent' || action === 'removeAgent') {
+		if (action === 'install' || action === 'uninstall' || action === 'signIn' || action === 'cancelSignIn' || action === 'refreshUsage' || action === 'copySignInUrl' || action === 'openSignInUrl' || action === 'addAgent' || action === 'removeAgent') {
 			transport.send({ type: action, agentId });
 		}
 	});

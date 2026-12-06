@@ -270,7 +270,27 @@ export class ControlPage {
 				}
 				return;
 			case 'signIn':
-				await this.signIn(adapter);
+				if (!this.busy.has(adapter.id)) {
+					await this.signIn(adapter);
+				}
+				return;
+			case 'switchAccount': {
+				const switchAccount = this.control.switchAccount?.bind(this.control);
+				if (action.confirmed === true && switchAccount && !this.busy.has(adapter.id)) {
+					await this.runBusy(adapter, 'Switching account...', async () => {
+						const result = await switchAccount(adapter.id);
+						if (!result.ok) {
+							throw new Error(result.message ?? 'Sign-in did not complete.');
+						}
+					});
+				}
+				return;
+			}
+			case 'cancelSignIn':
+				if (!this.control.cancelSharedSignIn?.(adapter.id)) {
+					this.errors.set(adapter.id, 'There is no sign-in to cancel.');
+					await this.publish();
+				}
 				return;
 			case 'submitSignInCode':
 				if (!this.control.submitSignInCode(adapter.id, action.code)) {
@@ -529,6 +549,9 @@ export class ControlPage {
 	private async buildCard(adapter: AgentAdapter): Promise<AgentCardState> {
 		const installState = await this.control.installState(adapter.id);
 		const signedIn = await this.control.isSignedIn(adapter.id);
+		const sharedSignIn = installState === 'installed' && this.visibleAgents!.has(typeIdOf(adapter))
+			? this.control.sharedSignIn?.(adapter.id)
+			: undefined;
 		const signInNotice = this.control.signInNotice(adapter.id);
 		const usage = this.control.usage(adapter.id);
 		const settings = this.control.readSettings(adapter.id);
@@ -573,7 +596,9 @@ export class ControlPage {
 			...(adapter.exampleModels ? { exampleModels: [...adapter.exampleModels] } : {}),
 			install: this.installing.has(typeId) ? 'installing' : installState,
 			removable: !isAccount && canUninstall(adapter),
-			signedIn: signedIn === undefined ? 'unknown' : signedIn ? 'yes' : 'no',
+			signedIn: sharedSignIn?.email || signedIn === true ? 'yes' : signedIn === false ? 'no' : 'unknown',
+			...(sharedSignIn ? { canSwitchAccount: true, ...(sharedSignIn.email ? { signedInEmail: sharedSignIn.email } : {}) } : {}),
+			...(sharedSignIn?.signingIn && this.busy.has(adapter.id) ? { canCancelSignIn: true } : {}),
 			...(signInNotice ? { signInNotice } : {}),
 			enabled: this.control.isEnabled(adapter.id),
 			visible: this.visibleAgents!.has(typeId),

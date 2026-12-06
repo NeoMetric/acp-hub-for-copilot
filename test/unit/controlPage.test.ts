@@ -76,6 +76,29 @@ function setup(overrides: Partial<ControlSurface> = {}, usage?: UsageHistorySurf
 	return { ...surface, ...host, page, states, last, card };
 }
 
+it('only switches after confirmation and publishes the new signed-in email', async () => {
+	let email = 'old@example.test';
+	const switchAccount = vi.fn(async () => {
+		email = 'new@example.test';
+		return { ok: true };
+	});
+	const { page, card } = setup({
+		installState: async () => 'installed',
+		sharedSignIn: id => id === 'a' ? { email, signingIn: false } : undefined,
+		switchAccount,
+	});
+	await page.handle({ type: 'ready' });
+	expect(card('a')).toMatchObject({ signedIn: 'yes', signedInEmail: 'old@example.test', canSwitchAccount: true });
+	expect(card('b').canSwitchAccount).toBeUndefined();
+	const unconfirmed = JSON.parse('{"type":"switchAccount","agentId":"a"}');
+	await page.handle(unconfirmed);
+	expect(switchAccount).not.toHaveBeenCalled();
+
+	await page.handle({ type: 'switchAccount', agentId: 'a', confirmed: true });
+	expect(switchAccount).toHaveBeenCalledWith('a');
+	expect(card('a').signedInEmail).toBe('new@example.test');
+});
+
 describe('ControlPage usage history', () => {
 	const sample: UsageHistoryView = {
 		retentionDays: 30,
