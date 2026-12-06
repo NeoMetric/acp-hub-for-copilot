@@ -71,7 +71,8 @@ describe('notesSection', () => {
 			const notes = notesSection(agent).text;
 
 			expect(notes).toContain(`\`${prefix}\``);
-			expect(notes).toContain('VS Code adds that note');
+			expect(notes).toContain('with no label or note');
+			expect(notes).not.toContain('VS Code adds that note');
 			expect(notes).toContain('You are running inside Visual Studio Code');
 			expect(promptSectionsOf({ agentId: agent, guidance: 'g', files: [], tools: [] })![0]).toEqual(notesSection(agent));
 		}

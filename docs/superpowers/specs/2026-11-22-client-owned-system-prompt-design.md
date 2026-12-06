@@ -243,9 +243,9 @@ Per request, in `bodyOf()` (`requestMapping.ts`), which knows `agentId`:
    `<name> mode`, right after it.
 5. Add the extension's functional notes, in this order around the guidance:
    - `notes` (first): how the tools are named for this agent (from the
-     registry's tool-name format and the server's `hub` name), and that a tool result can end
-     with a note that the user sent a new message while the tool ran, which is
-     their newest message;
+     registry's tool-name format and the server's `hub` name), and that a message the
+     user sends while a tool runs arrives as the last text of that tool's result,
+     unlabelled, and is their newest message;
    - `instruction-files` (after the guidance): pointers to `*.instructions.md`
      and `*.prompt.md` files Copilot does not already name, as
      `customFilesSections` builds them today. Discovery moves here, using

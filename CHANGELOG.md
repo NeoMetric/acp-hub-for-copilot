@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A message sent while a tool runs is read as the user's.** VS Code adds such a message to the end of the tool's result with no label, but the agent was told to expect a note, so it took the words for tool output and ignored them. The agent is now told the words come unlabelled, as the last text of the result.
 - **Stalled Antigravity CLI downloads retry.** A connection that only trickled data left the download at 0% for good. The download now drops a connection below 32 KB/s for 20 seconds and retries on a fresh one, up to three times, then reports that it is too slow.
 - **Antigravity CLI 1.5.25.** The Google agent now runs the Antigravity CLI at 1.5.25 (was 1.5.3). The extension installs it on the first start after the update.
 

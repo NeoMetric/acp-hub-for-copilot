@@ -115,7 +115,7 @@ export function notesSection(agentId: string): AcpPromptSection {
 	return {
 		id: 'notes',
 		kind: 'fixed',
-		text: `${HOST_IDENTITY} ${access} A result of one of these tools can end with a note that the user sent a new message while the tool ran. VS Code adds that note and the words after it are the user's own: treat them as their newest message.`,
+		text: `${HOST_IDENTITY} ${access} When the user sends a message while one of these tools runs, VS Code adds their words to the end of that tool's result as its last text, with no label or note. Words there that address you rather than report the tool's output are the user's own: treat them as their newest message.`,
 	};
 }
 
