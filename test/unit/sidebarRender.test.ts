@@ -8,7 +8,8 @@ import type { AgentCardState, ControlAction, ControlState } from '../../src/ui/m
 import { mountPage } from '../../src/ui/page';
 import type { ControlTransport } from '../../src/ui/transport';
 import { renderDocsView } from '../../src/ui/docs';
-import { renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderUsageView } from '../../src/ui/render';
+import { attentionOf } from '../../src/ui/attention';
+import { renderAttention, renderCards, renderNav, renderServerDown, renderServerHeader, renderServerSettings, renderUsageView } from '../../src/ui/render';
 import type { ServerView, UsageHistoryView } from '../../src/ui/messages';
 
 function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
@@ -31,6 +32,21 @@ function card(overrides: Partial<AgentCardState> = {}): AgentCardState {
 const open = new Set(['one']);
 
 const SERVER: ServerView = { port: 8791, savedPort: 8791, url: 'http://127.0.0.1:8791/?token=abc', portFromEnv: false, alive: true };
+
+describe('managed runtime notices', () => {
+	it('uses one operation for banner and card updates and escapes the target version', () => {
+		const outdated = card({ installAction: { kind: 'update', version: '2<3' } });
+		const banner = renderAttention(attentionOf([outdated]));
+		expect(banner).toContain('data-action="install" data-agent="one"');
+		expect(banner).toContain('>Update</button>');
+		expect(banner).toContain('2&lt;3');
+		expect(renderCards([outdated], open)).toContain('>Update 2&lt;3</button>');
+	});
+	it('shows install for an available runtime, but not for externally managed commands', () => {
+		expect(renderCards([card({ install: 'not-installed', installAction: { kind: 'install', version: '1' } })], open)).toContain('>Install 1</button>');
+		expect(renderCards([card({ install: 'not-installed', removable: false })], open)).not.toContain('data-action="install"');
+	});
+});
 
 describe('the page nav', () => {
 	it('always offers Docs, right after Usage, and Server settings last when the host has a server', () => {
@@ -199,7 +215,7 @@ describe('renderCards', () => {
 	});
 
 	it('shows an install button for a not-installed agent', () => {
-		const html = renderCards([card({ install: 'not-installed' })]);
+		const html = renderCards([card({ install: 'not-installed', installAction: { kind: 'install', version: '1' } })]);
 		expect(html).toContain('data-action="install"');
 		expect(html).toContain('Agent One');
 	});

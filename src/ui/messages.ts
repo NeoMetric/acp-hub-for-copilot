@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import type { UsageWindow } from '../core/adapter';
+import type { AgentInstallAction } from '../core/installers';
 
 export type SettingValue = string | number | boolean | string[];
 
@@ -37,6 +38,8 @@ export interface AgentCardState {
 	id: string;
 	displayName: string;
 	install: InstallView;
+	/** Server-detected managed install/update, shared by all hosts. Extra accounts have none. */
+	installAction?: AgentInstallAction;
 	/** Whether the extension installed the agent and so can uninstall it. */
 	removable: boolean;
 	signedIn: SignedInView;

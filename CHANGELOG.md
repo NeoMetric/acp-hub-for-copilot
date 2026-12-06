@@ -2,10 +2,11 @@
 
 ## Unreleased
 
+- **Agent installs and updates share one path, with a banner.** A managed agent that has an update (a newer pinned CLI or adapter), or that you added to the page and have not installed, now shows **Update** or **Install** in the attention banner and on its card, always for the release the extension pins. Checks never download unasked. Until you update, the agent keeps its previous runtime, and the runtime it replaces is kept for windows still using it. npm agents compare the lockfile digest too, so dependency-only rebuilds are offered. Custom commands and externally installed CLIs stay yours.
 - **Switch Antigravity accounts from the agent card.** On Windows, the Google Agent card shows the signed-in email and has a **Switch account** button. Antigravity keeps one Google sign-in per Windows user, so switching asks first, signs out and lets you sign in with another account; saved chats are kept.
 - **A message sent while a tool runs is read as the user's.** VS Code adds such a message to the end of the tool's result with no label, but the agent was told to expect a note, so it took the words for tool output and ignored them. The agent is now told the words come unlabelled, as the last text of the result.
 - **Stalled Antigravity CLI downloads retry.** A connection that only trickled data left the download at 0% for good. The download now drops a connection below 32 KB/s for 20 seconds and retries on a fresh one, up to three times, then reports that it is too slow.
-- **Antigravity CLI 1.5.25.** The Google agent now runs the Antigravity CLI at 1.5.25 (was 1.5.3). The extension installs it on the first start after the update.
+- **Antigravity CLI 1.5.25.** The Google agent now runs the Antigravity CLI at 1.5.25 (was 1.5.3). After you update the extension, the attention banner and the agent's card offer **Update 1.5.25**; until you take it, the agent keeps using its previous CLI.
 
 ## 2.0.0
 

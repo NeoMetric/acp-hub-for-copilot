@@ -90,12 +90,12 @@ export class AgyInstaller {
 		return undefined;
 	}
 
-	/** Whether something older is installed (an earlier CLI, or the ACP server earlier releases ran), so the pinned version is worth fetching unasked. */
+	/** Whether something older is installed, so the shared UI can offer the pinned version. */
 	async hasOlderInstall(): Promise<boolean> {
 		return (await this.olderVersionFolders()).length > 0;
 	}
 
-	/** Downloads, checks and installs the pinned version unless it is already there, then removes older installs. */
+	/** Downloads, checks and installs the pinned version, then removes older installs except the newest of them. */
 	async install(onProgress?: DownloadProgress): Promise<string> {
 		const existing = await this.find();
 		if (existing) {
@@ -175,9 +175,9 @@ export class AgyInstaller {
 		return names.filter(name => /^v\d+(\.\d+)*$/.test(name) && name !== current).sort(compareVersionsNewestFirst);
 	}
 
-	/** Best effort: a window still running an older version may hold its files open. */
+	/** Best effort, and the newest older version stays: a window still running it may hold its files open. */
 	private async removeOlderInstalls(): Promise<void> {
-		for (const name of await this.olderVersionFolders()) {
+		for (const name of (await this.olderVersionFolders()).slice(1)) {
 			await fs.promises.rm(path.join(this.root, name), { recursive: true, force: true }).catch(error => {
 				this.log(`Could not remove the old files "${name}": ${error instanceof Error ? error.message : String(error)}`, 'warn');
 			});

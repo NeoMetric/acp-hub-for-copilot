@@ -170,14 +170,35 @@ describe('ControlService', () => {
 	it('reports and changes the install state, forwarding the install progress', async () => {
 		const { service, host } = setup();
 		expect(await service.installState('a')).toBe('not-installed');
+		expect(await service.installAction('a')).toEqual({ kind: 'install', version: '1' });
 
 		const progress: Array<{ message: string; fraction?: number }> = [];
 		await service.install('a', (message, fraction) => { progress.push({ message, fraction }); });
 
 		expect(progress).toEqual([{ message: 'Downloading', fraction: 0.5 }, { message: 'Starting the agent...', fraction: undefined }]);
 		expect(await service.installState('a')).toBe('installed');
+		expect(await service.installAction('a')).toBeUndefined();
+		expect(host.closeSessions).not.toHaveBeenCalled();
+		expect(host.restartAgent).not.toHaveBeenCalled();
 		expect(host.refreshAgent).toHaveBeenCalledWith('a');
 		expect(host.publishModels).toHaveBeenCalledWith('a');
+	});
+
+	it('never replaces a configured command through a managed install', async () => {
+		const custom = { ...installable('a'), findCommandOverride: () => 'custom-agent' };
+		const { service } = setup({ adapters: [custom] });
+		expect(await service.installAction('a')).toBeUndefined();
+		await expect(service.install('a', () => {})).rejects.toThrow('managed externally');
+	});
+
+	it('refreshes every account sharing the updated runtime', async () => {
+		const base = installable('a');
+		const extra = accountAdapter(base, 'a-work', () => ({ id: 'a-work', name: 'Work', prefix: 'a-work', aliases: [] }));
+		const { service, host } = setup({ adapters: [base, extra] });
+		await service.install('a', () => {});
+		expect(host.refreshAgent).toHaveBeenCalledWith('a');
+		expect(host.refreshAgent).toHaveBeenCalledWith('a-work');
+		expect(host.restartAgent).not.toHaveBeenCalled();
 	});
 
 	it('asks before uninstalling, stops the agent and reloads it', async () => {

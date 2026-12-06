@@ -27,6 +27,7 @@ function fake(overrides: Partial<ControlSurface> = {}) {
 		visibleAgents: () => ['a', 'b'],
 		saveVisibleAgents: async () => { },
 		installState: async id => installed.get(id) ?? 'not-installed',
+		installAction: async () => undefined,
 		install: vi.fn(async (id: string) => { installed.set(id, 'installed'); }),
 		uninstall: vi.fn(async (id: string) => { installed.set(id, 'not-installed'); return true; }),
 		isSignedIn: async () => undefined,
@@ -100,6 +101,16 @@ it('only switches after confirmation and publishes the new signed-in email', asy
 });
 
 describe('ControlPage usage history', () => {
+	it('carries server install actions for hidden agents without a banner, and exposes them after install', async () => {
+		const { page, control, last } = setup({ visibleAgents: () => [], installAction: async () => ({ kind: 'install', version: '2' }) });
+		await page.handle({ type: 'ready' });
+		expect(last().agents[0].installAction).toEqual({ kind: 'install', version: '2' });
+		expect(attentionOf(last().agents)).toBeUndefined();
+		await page.handle({ type: 'install', agentId: 'a' });
+		expect(control.install).toHaveBeenCalledWith('a', expect.any(Function));
+		expect(last().agents[0].visible).toBe(true);
+	});
+
 	const sample: UsageHistoryView = {
 		retentionDays: 30,
 		agents: [{ id: 'a', name: 'Agent a' }],

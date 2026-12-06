@@ -47,6 +47,16 @@ function provider(id: string, over: Partial<ProviderCardState> = {}): ProviderCa
 }
 
 describe('attentionOf', () => {
+	it('offers updates once per type, including hidden agents, before new installations', () => {
+		const missing = agent('new', { install: 'not-installed', installAction: { kind: 'install', version: '1' } });
+		const outdated = agent('old', { visible: false, installAction: { kind: 'update', version: '2' } });
+		expect(attentionOf([missing, outdated])).toMatchObject({ kind: 'update', targetId: 'old', text: 'Agent old: ACP agent update available (2)' });
+		expect(attentionOf([missing])).toMatchObject({ kind: 'install', targetId: 'new' });
+		expect(attentionOf([{ ...missing, visible: false }])).toBeUndefined();
+		expect(attentionOf([{ ...outdated, accountOf: 'base' }])).toBeUndefined();
+		expect(attentionOf([{ ...outdated, busy: 'Installing...' }])).toBeUndefined();
+	});
+
 	it('names a signed-out agent that is installed, enabled and visible', () => {
 		expect(attentionOf([agent('a', { signedIn: 'no' })])).toEqual({
 			kind: 'signIn',

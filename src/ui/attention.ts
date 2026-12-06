@@ -6,7 +6,7 @@
 import type { AgentCardState, ProviderCardState } from './messages';
 
 export interface AttentionItem {
-	kind: 'signIn' | 'addAccount' | 'keyRejected' | 'error';
+	kind: 'signIn' | 'addAccount' | 'keyRejected' | 'error' | 'install' | 'update';
 	targetId: string;
 	name: string;
 	text: string;
@@ -34,7 +34,7 @@ function needsAccount(agent: AgentCardState, agents: readonly AgentCardState[]):
 		&& !agent.added && !agents.some(other => other.accountOf === agent.id && other.added);
 }
 
-/** The one thing that most needs the user: a sign-in, an agent with no account, a rejected key, then an error. */
+/** One shared notice stream: authentication, errors, then runtime updates and installations. */
 export function attentionOf(
 	agents: readonly AgentCardState[],
 	providers: readonly ProviderCardState[] = [],
@@ -70,6 +70,15 @@ export function attentionOf(
 			name: failedProvider.displayName,
 			text: `${failedProvider.displayName}: ${failedProvider.error}`,
 		};
+	}
+	// Updates are always worth a notice; an install only for an agent the user has added to the page.
+	const available = agents.filter(a => !a.accountOf && !a.busy && a.install !== 'installing' && a.installAction
+		&& (a.installAction.kind === 'update' || a.visible));
+	const runtime = available.find(a => a.installAction!.kind === 'update') ?? available[0];
+	if (runtime) {
+		const action = runtime.installAction!;
+		return { kind: action.kind, targetId: runtime.id, name: runtime.displayName,
+			text: `${runtime.displayName}: ACP agent ${action.kind === 'update' ? 'update available' : 'available to install'} (${action.version})` };
 	}
 	return undefined;
 }

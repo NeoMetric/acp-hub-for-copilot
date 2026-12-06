@@ -105,8 +105,9 @@ describe('AgyInstaller', () => {
 		expect(await installer.hasOlderInstall()).toBe(true);
 	});
 
-	it('downloads, checks and installs the program, then removes older installs', async () => {
+	it('downloads, checks and installs the program, then removes older installs except the newest', async () => {
 		installed('1.4.5', 'agy_acp_server.exe');
+		installed('1.3.0', 'agy_acp_server.exe');
 		const fetchTo = serving(program);
 		const installer = new AgyInstaller(temp, vi.fn(), exeRelease, fetchTo);
 
@@ -116,7 +117,7 @@ describe('AgyInstaller', () => {
 		expect(file).toBe(path.join(temp, `v${AGY_VERSION}`, 'agy.exe'));
 		expect(fs.readFileSync(file)).toEqual(program);
 		expect(await installer.find()).toBe(file);
-		expect(fs.readdirSync(temp)).toEqual([`v${AGY_VERSION}`]);
+		expect(fs.readdirSync(temp).sort()).toEqual(['v1.4.5', `v${AGY_VERSION}`].sort());
 	});
 
 	it('refuses a download whose checksum does not match, and leaves nothing behind', async () => {

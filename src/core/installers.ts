@@ -7,6 +7,12 @@ import { NpmInstaller } from './npmInstaller';
 
 export type InstallState = 'installed' | 'not-installed';
 
+/** A managed runtime operation offered to a user, never performed by a status probe. */
+export interface AgentInstallAction {
+	kind: 'install' | 'update';
+	version: string;
+}
+
 /** Where an agent's files go and where the extension's own files are. */
 export interface InstallEnvironment {
 	/** The extension's global storage folder; each agent gets a folder of its own inside. */
@@ -47,6 +53,11 @@ function npmInstallerFor(adapter: AgentAdapter, env: InstallEnvironment, progres
 	);
 }
 
+/** The version folder under the installer's root that holds the entry, and with it `node_modules`. */
+function npmInstallDir(installer: NpmInstaller, entry: string): string {
+	return path.join(installer.root, path.relative(installer.root, entry).split(path.sep)[0]);
+}
+
 function contextFor(adapter: AgentAdapter, env: InstallEnvironment): InstallContext {
 	return { storageDir: path.join(env.storageDir, typeIdOf(adapter)), log: env.log, progress: env.progress };
 }
@@ -78,7 +89,7 @@ export async function findInstalled(adapter: AgentAdapter, env: InstallEnvironme
 	if (spec.kind === 'npm') {
 		const installer = npmInstallerFor(adapter, env);
 		const entry = await installer?.findUsable();
-		return entry && installer ? { entryPath: entry, installDir: installer.root } : undefined;
+		return entry && installer ? { entryPath: entry, installDir: npmInstallDir(installer, entry) } : undefined;
 	}
 	if (spec.kind === 'download') {
 		const context = contextFor(adapter, env);
@@ -92,10 +103,26 @@ export async function findInstalled(adapter: AgentAdapter, env: InstallEnvironme
 /** Whether an older install of the agent is in use and the current version still has to be fetched. A command the user set is never replaced. */
 export async function needsUpdate(adapter: AgentAdapter, env: InstallEnvironment): Promise<boolean> {
 	const spec = adapter.install;
-	if (spec.kind !== 'download' || !spec.needsUpdate || adapter.findCommandOverride?.(env.settings ?? {})) {
+	if (adapter.findCommandOverride?.(env.settings ?? {})) {
 		return false;
 	}
-	return spec.needsUpdate(contextFor(adapter, env));
+	if (spec.kind === 'npm') {
+		const installer = npmInstallerFor(adapter, env)!;
+		return !await installer.findInstalled() && !!await installer.findUsable();
+	}
+	return spec.kind === 'download' && spec.needsUpdate ? spec.needsUpdate(contextFor(adapter, env)) : false;
+}
+
+/** One discovery pathway for every managed installer, including agents added to the registry later. */
+export async function getInstallAction(adapter: AgentAdapter, env: InstallEnvironment): Promise<AgentInstallAction | undefined> {
+	const spec = adapter.install;
+	if (isExtraAccount(adapter) || spec.kind === 'existing-cli' || adapter.findCommandOverride?.(env.settings ?? {})) {
+		return undefined;
+	}
+	if (!await findInstalled(adapter, env)) {
+		return { kind: 'install', version: spec.version };
+	}
+	return await needsUpdate(adapter, env) ? { kind: 'update', version: spec.version } : undefined;
 }
 
 export async function getInstallState(adapter: AgentAdapter, env: InstallEnvironment): Promise<InstallState> {
@@ -150,7 +177,7 @@ async function performInstall(adapter: AgentAdapter, env: InstallEnvironment): P
 			throw new Error('No npm installer for this agent.');
 		}
 		const entry = await installer.install();
-		return { entryPath: entry, installDir: installer.root };
+		return { entryPath: entry, installDir: npmInstallDir(installer, entry) };
 	}
 	if (spec.kind === 'download') {
 		const program = await spec.install(contextFor(adapter, env));

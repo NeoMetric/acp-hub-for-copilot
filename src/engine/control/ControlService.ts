@@ -9,7 +9,7 @@ import { ACCOUNTS_ENABLED_KEY, PER_ACCOUNT_SETTINGS, accountAdapter, accountsKey
 import { aliasesAfterRename, newAccountKey, nameProblem, prefixFor, type PrefixOwner } from '../../core/accountNames';
 import type { AgentAdapter, AgentSettings, LaunchContext } from '../../core/adapter';
 import { ModelNames } from '../models/modelNames';
-import { getInstallState, installAgent, uninstallAgent, type InstallEnvironment, type InstallState } from '../../core/installers';
+import { getInstallAction, getInstallState, installAgent, uninstallAgent, type AgentInstallAction, type InstallEnvironment, type InstallState } from '../../core/installers';
 import type { ProviderRecord } from '../../core/providerRecords';
 import { readAgentSettings, settingKey } from '../../core/settings';
 import type { UsageState, UsageStore } from '../chat/usage';
@@ -97,6 +97,8 @@ export interface ControlSurface {
 	visibleAgents(): string[] | undefined;
 	saveVisibleAgents(agentIds: string[]): Promise<void>;
 	installState(agentId: string): Promise<InstallState>;
+	/** The pinned runtime operation available now; status checks never install or stop agents. */
+	installAction(agentId: string): Promise<AgentInstallAction | undefined>;
 	/** Rejects when the install fails. */
 	install(agentId: string, onProgress: InstallProgress): Promise<void>;
 	/** Resolves to false when the user declines to uninstall. */
@@ -233,13 +235,26 @@ export class ControlService implements ControlSurface {
 		return getInstallState(adapter, this.installEnvironment(adapter));
 	}
 
+	async installAction(agentId: string): Promise<AgentInstallAction | undefined> {
+		const adapter = this.adapter(agentId);
+		return getInstallAction(adapter, this.installEnvironment(adapter));
+	}
+
 	async install(agentId: string, onProgress: InstallProgress): Promise<void> {
 		const adapter = this.adapter(agentId);
+		if (isExtraAccount(adapter)) {
+			throw new Error('Install or update the agent type, not an individual account.');
+		}
+		if (adapter.install.kind === 'existing-cli' || adapter.findCommandOverride?.(this.readSettings(agentId))) {
+			throw new Error(`${adapter.displayName} is managed externally; update its configured command yourself.`);
+		}
 		await installAgent(adapter, this.options.install, update => {
 			if (update.state === 'progress') { onProgress(update.message, update.fraction); }
 		});
 		onProgress('Starting the agent...');
-		this.options.host.refreshAgent?.(agentId);
+		for (const account of this.options.adapters.filter(item => typeIdOf(item) === typeIdOf(adapter))) {
+			this.options.host.refreshAgent?.(account.id);
+		}
 		await this.options.host.publishModels?.(agentId);
 	}
 

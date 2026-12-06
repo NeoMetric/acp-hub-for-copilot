@@ -147,6 +147,7 @@ function fakeControl(overrides: Partial<ControlSurface> = {}) {
 		visibleAgents: () => ['a', 'b'],
 		saveVisibleAgents: async () => { },
 		installState: async id => installed.get(id) ?? 'not-installed',
+		installAction: async () => undefined,
 		install: vi.fn(async (id: string) => { installed.set(id, 'installed'); }),
 		uninstall: vi.fn(async (id: string) => { installed.set(id, 'not-installed'); return true; }),
 		isSignedIn: async () => undefined,
@@ -378,11 +379,27 @@ describe('the control transport', () => {
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ type: 'install', agentId: 'a' }),
 		});
+
 		expect(response.status).toBe(200);
 		expect(control.install).toHaveBeenCalledWith('a', expect.any(Function));
 
 		const after = await (await fetch(`${url}${STATE_ROUTE}`)).json() as ControlState;
 		expect(after.agents.find(agent => agent.id === 'a')!.install).toBe('installed');
+	});
+
+	it('offers server-detected updates over the ordinary control contract and clears them after installation', async () => {
+		let pending = true;
+		const { control } = fakeControl({
+			installAction: async id => id === 'a' && pending ? { kind: 'update', version: '2' } : undefined,
+			install: vi.fn(async () => { pending = false; }),
+		});
+		const url = await start(control);
+		const before = await (await fetch(`${url}${STATE_ROUTE}`)).json() as ControlState;
+		expect(before.agents[0].installAction).toEqual({ kind: 'update', version: '2' });
+		await fetch(`${url}${ACTION_ROUTE}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'install', agentId: 'a' }) });
+		const after = await (await fetch(`${url}${STATE_ROUTE}`)).json() as ControlState;
+		expect(after.agents[0].installAction).toBeUndefined();
+		expect(control.install).toHaveBeenCalledTimes(1);
 	});
 
 	it('streams the state over /api/events', async () => {

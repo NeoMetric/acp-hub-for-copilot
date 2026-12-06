@@ -110,6 +110,10 @@ The control page distinguishes **ACP agents**, which run local processes, from *
 
 Google tool argument validation with Tool search on supports JSON Schema draft-07, 2019-09 and 2020-12, including local references. Relative and absolute references to schemas in the same document use the same compatibility checks. A schema without `$schema` uses draft-07. Declare a supported `$schema` when using newer constraints such as `prefixItems` or `unevaluatedProperties`; Hub reports incompatible keywords rather than silently ignoring them. Unsupported or mixed dialects, asynchronous schemas and unresolved external references return tool errors. Numbers that overflow the supported finite range are rejected before forwarding, including in nested data without numeric constraints. Hub preserves the original definitions and argument values.
 
+## Agent installs and updates
+
+The extension shows managed ACP runtime updates, and installs for agents you have added to the page, in the attention banner and on agent cards. **Update** and **Install** always use the release the extension pins, not the latest package on the network, and checks never download unasked. Updates keep your account data. Until you update, the agent keeps using its previous runtime; the runtime it replaces is kept for windows still using it, and older ones are removed. Custom commands and externally installed CLIs stay under your control.
+
 ## Privacy and permissions
 
 Requests (conversation, file contents, tool definitions and results) go to the selected agent, which sends them to its provider under that provider's terms ([Anthropic](https://www.anthropic.com/legal/privacy), [OpenAI](https://openai.com/policies/privacy-policy/), [Google](https://policies.google.com/privacy)). ACP Hub also contacts services to install agents and read models and usage. Third-party agents may make their own network requests or collect telemetry.

@@ -209,7 +209,7 @@ async function findCli(ctx: InstallContext): Promise<string | undefined> {
 	return await found.find() ?? await found.findPrevious();
 }
 
-/** Whether something older is installed and the pinned CLI is not, so the update is worth fetching unasked. */
+/** Whether something older is installed and the shared UI should offer the pinned CLI. */
 async function cliNeedsUpdate(ctx: InstallContext): Promise<boolean> {
 	const found = installer(ctx);
 	return await found.find() === undefined && await found.hasOlderInstall();
